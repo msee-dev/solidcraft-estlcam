@@ -1,0 +1,9 @@
+{
+ "entry": "gcode",
+ "design": "chamfer.sc",
+ "params": {},
+ "expect": {
+  "error": "unsupported",
+  "message": "Fase"
+ }
+}

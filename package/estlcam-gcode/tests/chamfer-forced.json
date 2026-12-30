@@ -1,0 +1,12 @@
+{
+ "entry": "gcode",
+ "design": "chamfer.sc",
+ "params": {
+  "ignore": true
+ },
+ "expect": {
+  "files": [
+   "gcode/Fase.nc"
+  ]
+ }
+}

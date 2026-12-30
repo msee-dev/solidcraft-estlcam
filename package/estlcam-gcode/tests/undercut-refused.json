@@ -1,0 +1,9 @@
+{
+ "entry": "gcode",
+ "design": "undercut.sc",
+ "params": {},
+ "expect": {
+  "error": "unsupported",
+  "message": "Hinterschnitt"
+ }
+}

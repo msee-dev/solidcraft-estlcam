@@ -1,0 +1,9 @@
+{
+ "entry": "gcode",
+ "design": "narrow.sc",
+ "params": {},
+ "expect": {
+  "error": "unsupported",
+  "message": "passt nicht"
+ }
+}

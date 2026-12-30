@@ -1,0 +1,22 @@
+{
+ "entry": "gcode",
+ "design": "two.sc",
+ "params": {
+  "parts": [
+   {
+    "type": "body",
+    "name": "Rechts"
+   }
+  ]
+ },
+ "expect": {
+  "reply": {
+   "result": {
+    "file": "Rechts.nc"
+   }
+  },
+  "files": [
+   "gcode/Rechts.nc"
+  ]
+ }
+}

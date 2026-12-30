@@ -1,0 +1,11 @@
+{
+ "entry": "gcode",
+ "design": "upright.sc",
+ "params": {
+  "side": "-X"
+ },
+ "expect": {
+  "error": "unsupported",
+  "message": "Unterseite"
+ }
+}

@@ -1,0 +1,18 @@
+{
+ "entry": "gcode",
+ "design": "upright.sc",
+ "params": {
+  "side": "+X",
+  "diameter": 4
+ },
+ "expect": {
+  "reply": {
+   "result": {
+    "file": "Wange.nc"
+   }
+  },
+  "files": [
+   "gcode/Wange.nc"
+  ]
+ }
+}

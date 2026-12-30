@@ -1,0 +1,20 @@
+{
+ "entry": "gcode",
+ "design": "plate.sc",
+ "params": {},
+ "expect": {
+  "reply": {
+   "result": {
+    "file": "Platte.nc",
+    "written": true,
+    "warnings": []
+   }
+  },
+  "files": [
+   "gcode/Platte.nc"
+  ],
+  "model": {
+   "body_count": 1
+  }
+ }
+}

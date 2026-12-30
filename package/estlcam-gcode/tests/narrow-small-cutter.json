@@ -1,0 +1,17 @@
+{
+ "entry": "gcode",
+ "design": "narrow.sc",
+ "params": {
+  "diameter": 3
+ },
+ "expect": {
+  "reply": {
+   "result": {
+    "warnings": []
+   }
+  },
+  "files": [
+   "gcode/Schlitz.nc"
+  ]
+ }
+}
