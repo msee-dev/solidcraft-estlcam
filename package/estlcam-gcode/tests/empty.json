@@ -1,8 +1,0 @@
-{
- "entry": "gcode",
- "params": {},
- "expect": {
-  "error": "unsupported",
-  "message": "keinen sichtbaren"
- }
-}

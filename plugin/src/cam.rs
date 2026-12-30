@@ -1,7 +1,8 @@
-//! Turns features into tool movements and checks them against the model.
+//! Turns one operation at a time into tool movements.
 
+use crate::drop::{Part, Shape as Form};
 use crate::geom::*;
-use crate::model::{Feature, Kind, Model};
+use crate::model::{Chamfer, Feature, Kind};
 use cavalier_contours::polyline::{PlineSource, PlineSourceMut, PlineVertex, Polyline};
 use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
 use std::collections::HashMap;
@@ -9,34 +10,50 @@ use std::collections::HashMap;
 /// How much closer than its radius the cutter may run to a wall, so a slot as wide as the cutter
 /// still has a path.
 const FIT: f64 = 0.005;
-/// The slope of a ramp into the material: 3 degrees.
-const RAMP: f64 = 0.0524;
-/// How far above the workpiece a rapid move down stops.
+/// How far above the material a rapid move down stops.
 const CLEAR: f64 = 1.0;
 
 #[derive(Clone, Debug)]
-pub struct Settings {
-    pub tool: u32,
+pub struct Tool {
+    pub number: u32,
+    pub name: String,
+    /// The library's type.
+    pub kind: String,
+    pub form: Form,
     pub diameter: f64,
     pub rpm: u32,
+    pub flute_length: f64,
+    pub shank: f64,
+    /// From the tip to the collet.
+    pub reach: f64,
+}
+
+/// How an operation cuts. Lengths in mm, feeds in mm/min.
+#[derive(Clone, Debug)]
+pub struct Cut {
+    pub tool: Tool,
     pub feed: f64,
     pub plunge: f64,
     pub step_down: f64,
-    /// Fraction of the diameter.
     pub step_over: f64,
     pub climb: bool,
-    /// How far below the workpiece a cut goes through.
+    /// Left on walls and on floors.
+    pub wall_stock: f64,
+    pub floor_stock: f64,
+    /// Rough with this on the walls, then take it off in one pass at full depth.
+    pub finish: Option<f64>,
+    /// The slope of a ramp into the material.
+    pub ramp: f64,
+    /// The radius of the arcs onto and off a finished wall.
+    pub lead: f64,
     pub through: f64,
-    pub safe: f64,
     pub tabs: usize,
     pub tab_width: f64,
     pub tab_height: f64,
-    /// Drill holes up to this diameter with drills instead of milling them.
-    pub drill_max: Option<f64>,
-    pub drill_tool: u32,
-    pub drill_rpm: u32,
-    pub drill_feed: f64,
-    pub drill_peck: f64,
+    pub peck: f64,
+    /// Where the material starts, and where rapid moves sideways are safe.
+    pub top: f64,
+    pub safe: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,30 +72,6 @@ impl Move {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum OpKind {
-    Drill,
-    Pocket,
-    Cutout,
-    Outline,
-}
-
-#[derive(Clone, Debug)]
-pub struct Tool {
-    pub number: u32,
-    pub diameter: f64,
-    pub rpm: u32,
-    pub drill: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct Op {
-    pub kind: OpKind,
-    pub name: String,
-    pub tool: Tool,
-    pub moves: Vec<Move>,
-}
-
 /// The arc segment that a circular move makes from `from`.
 pub fn arc_seg(from: [f64; 3], to: [f64; 3], c: P2, cw: bool) -> Seg {
     let a = (from[1] - c[1]).atan2(from[0] - c[0]);
@@ -91,31 +84,47 @@ pub fn arc_seg(from: [f64; 3], to: [f64; 3], c: P2, cw: bool) -> Seg {
     Seg { a: [from[0], from[1]], b: [to[0], to[1]], bulge: if cw { -bulge } else { bulge } }
 }
 
-struct Out<'a> {
-    s: &'a Settings,
-    top: f64,
-    at: [f64; 3],
-    moves: Vec<Move>,
+pub struct Out<'a> {
+    pub c: &'a Cut,
+    pub at: [f64; 3],
+    pub moves: Vec<Move>,
 }
 
-impl Out<'_> {
+impl<'a> Out<'a> {
+    pub fn new(c: &'a Cut, at: P2) -> Out<'a> {
+        Out { c, at: [at[0], at[1], c.safe], moves: Vec::new() }
+    }
     fn push(&mut self, m: Move) {
         self.at = m.to();
         self.moves.push(m);
     }
+    fn here(&self) -> P2 {
+        [self.at[0], self.at[1]]
+    }
     fn line(&mut self, p: P2, z: f64, feed: f64) {
-        if dist(p, [self.at[0], self.at[1]]) > 1e-6 || (z - self.at[2]).abs() > 1e-6 {
+        if dist(p, self.here()) > 1e-6 || (z - self.at[2]).abs() > 1e-6 {
             self.push(Move::Line([p[0], p[1], z], feed));
         }
     }
-    fn retract(&mut self) {
-        self.push(Move::Rapid([self.at[0], self.at[1], self.top + self.s.safe]));
+    fn seg(&mut self, s: &Seg, z: f64, feed: f64) {
+        if s.is_arc() {
+            self.push(Move::Arc([s.b[0], s.b[1], z], s.center(), s.bulge < 0.0, feed));
+        } else {
+            self.line(s.b, z, feed);
+        }
     }
-    /// Over `p` at the safe height, then down to `z`; from just above the workpiece at the feed.
-    fn enter(&mut self, p: P2, z: f64) {
-        self.push(Move::Rapid([p[0], p[1], self.top + self.s.safe]));
-        self.push(Move::Rapid([p[0], p[1], self.top + CLEAR.min(self.s.safe)]));
-        self.line(p, z, self.s.plunge);
+    fn retract(&mut self) {
+        if self.at[2] < self.c.safe - 1e-9 {
+            self.push(Move::Rapid([self.at[0], self.at[1], self.c.safe]));
+        }
+    }
+    /// Over `p` at the safe height, then down to `z`; from just above `from` at the feed.
+    fn enter(&mut self, p: P2, from: f64, z: f64) {
+        self.retract();
+        self.push(Move::Rapid([p[0], p[1], self.c.safe]));
+        let near = (from + CLEAR).min(self.c.safe);
+        self.push(Move::Rapid([p[0], p[1], near]));
+        self.line(p, z, self.c.plunge);
     }
 }
 
@@ -151,8 +160,7 @@ impl Track {
         let depth = |s: f64| if s1 - s0 < 1e-12 { z1 } else { z0 + (z1 - z0) * ((s - s0) / (s1 - s0)).clamp(0.0, 1.0) };
         // Corners, and both ends of each tab, on every lap it covers.
         let mut stops = vec![s0, s1];
-        let laps = (s0 / self.length).floor() as i64..=(s1 / self.length).floor() as i64;
-        for lap in laps {
+        for lap in (s0 / self.length).floor() as i64..=(s1 / self.length).floor() as i64 {
             let base = lap as f64 * self.length;
             let tabs = self.tabs.spans.iter().flat_map(|t| [t.0, t.1]);
             stops.extend(self.ends.iter().copied().chain(tabs).map(|e| base + e).filter(|e| *e > s0 + 1e-7 && *e < s1 - 1e-7));
@@ -168,18 +176,14 @@ impl Track {
             let part = seg.part(t(w[0]), t(w[1]));
             let on_tab = self.tabs.spans.iter().any(|s| middle > s.0 && middle < s.1);
             let z = |s: f64| if on_tab { depth(s).max(self.tabs.top) } else { depth(s) };
-            // Up onto a tab or down behind it.
-            out.line(part.a, z(w[0]), self_feed(out, z(w[0]), feed));
+            // Up onto a tab, or down behind it at the plunge feed.
+            let down = if z(w[0]) < out.at[2] - 1e-6 { out.c.plunge } else { feed };
+            out.line(part.a, z(w[0]), down);
             if level || on_tab && z(w[0]) == z(w[1]) {
-                if part.is_arc() {
-                    let to = [part.b[0], part.b[1], z(w[1])];
-                    out.push(Move::Arc(to, part.center(), part.bulge < 0.0, feed));
-                } else {
-                    out.line(part.b, z(w[1]), feed);
-                }
+                out.seg(&part, z(w[1]), feed);
             } else {
                 // Estlcam's arcs are level, so a ramp is made of short lines.
-                let n = chords(&part, 0.01).max(if on_tab { (part.len()).ceil() as usize } else { 1 });
+                let n = chords(&part, 0.01).max(if on_tab { part.len().ceil() as usize } else { 1 });
                 for k in 1..=n {
                     let f = k as f64 / n as f64;
                     out.line(part.at(f), z(w[0] + (w[1] - w[0]) * f), feed);
@@ -193,28 +197,19 @@ impl Track {
         let drop = z0 - z;
         if self.length < 0.1 {
             // No room to move: straight down.
-            out.line(self.segs[0].a, z, out.s.plunge);
+            out.line(self.segs[0].a, z, out.c.plunge);
             return 0.0;
         }
         let mut at = s;
         if drop > 1e-9 {
-            let ramp = (drop / RAMP).min(5.0 * self.length);
+            let ramp = (drop / out.c.ramp).min(5.0 * self.length);
             // The vertical part of the feed stays within the plunge feed.
-            let feed = out.s.feed.min(out.s.plunge * ramp.hypot(drop) / drop);
+            let feed = out.c.feed.min(out.c.plunge * ramp.hypot(drop) / drop);
             self.run(out, at, at + ramp, z0, z, feed);
             at += ramp;
         }
-        self.run(out, at, at + self.length, z, z, out.s.feed);
+        self.run(out, at, at + self.length, z, z, out.c.feed);
         (at + self.length).rem_euclid(self.length)
-    }
-}
-
-/// A vertical move uses the plunge feed.
-fn self_feed(out: &Out, z: f64, feed: f64) -> f64 {
-    if z < out.at[2] - 1e-6 {
-        out.s.plunge
-    } else {
-        feed
     }
 }
 
@@ -237,20 +232,20 @@ fn area(shape: &Shape<f64>) -> f64 {
     loops(shape).iter().map(Loop::area).sum()
 }
 
+/// The angle between the segments at the end of segment `i`, positive to the left.
+fn turn(l: &Loop, i: usize) -> f64 {
+    let (u, v) = (l.0[i].tangent(1.0), l.0[(i + 1) % l.0.len()].tangent(0.0));
+    (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1])
+}
+
 /// What a round cutter of radius `r` has to leave in the sharp corners of `l`, on the side to its
 /// left.
 fn corner_rest(l: &Loop, r: f64) -> f64 {
-    let n = l.0.len();
-    (0..n)
-        .map(|i| {
-            let (u, v) = (l.0[i].tangent(1.0), l.0[(i + 1) % n].tangent(0.0));
-            let turn = (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]);
-            if turn < 1e-3 {
-                return 0.0;
-            }
-            r * r * ((turn / 2.0).tan() - turn / 2.0)
-        })
-        .sum()
+    let rest = |i: usize| {
+        let turn = turn(l, i);
+        if turn < 1e-3 { 0.0 } else { r * r * ((turn / 2.0).tan() - turn / 2.0) }
+    };
+    (0..l.0.len()).map(rest).sum()
 }
 
 /// The contour with its open stretches moved out by `by`, so the cutter clears the edge.
@@ -294,263 +289,504 @@ fn run_out(contour: &Loop, open: &[bool], by: f64) -> Option<Loop> {
     Some(Loop(out))
 }
 
-fn label(f: &Feature, top: f64) -> String {
-    let b = f.contour.bbox();
-    let size = match f.contour.circle() {
-        Some((_, r)) => format!("D{:.2}", 2.0 * r),
-        None => format!("{:.1} x {:.1}", b[2] - b[0], b[3] - b[1]),
-    };
-    format!("{size}, Tiefe {:.2}", top - f.to)
+/// An area to clear: outer borders counter-clockwise, islands clockwise.
+struct Region {
+    borders: Vec<Loop>,
+    shape: Shape<f64>,
+    walls: Grid,
 }
 
-fn clear_pocket(out: &mut Out, f: &Feature, to: f64) -> Result<Vec<String>, String> {
-    let r = out.s.diameter / 2.0 - FIT;
-    let contour = run_out(&f.contour, &f.open, out.s.diameter / 2.0 + 0.5)
-        .ok_or("eine zum Rand offene Tasche ist zu verwinkelt")?;
-    let mut borders = vec![contour];
-    borders.extend(f.islands.iter().map(Loop::reversed));
-    let region = Shape::from_plines(borders.iter().map(Loop::to_pline));
-    let first = offsets(&region, r);
-    let mut warnings = Vec::new();
-    if loops(&first).is_empty() {
-        return Err("der Fräser passt nicht hinein".into());
-    }
-    let rest = area(&region) - area(&offsets(&first, -r)) - borders.iter().map(|b| corner_rest(b, r)).sum::<f64>();
-    if rest > (area(&region) * 0.002).max(0.5) {
-        warnings.push(format!("der Fräser kommt nicht in alle Engstellen, etwa {rest:.0} mm² bleiben stehen"));
-    }
-    // In a sharp corner neighbouring paths are further apart: narrow the step so none is left.
-    let sharpest = borders.iter().flat_map(|l| {
-        (0..l.0.len()).map(|i| {
-            let (u, v) = (l.0[i].tangent(1.0), l.0[(i + 1) % l.0.len()].tangent(0.0));
-            std::f64::consts::PI - (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]).abs()
-        })
-    });
-    let sharpest = sharpest.fold(std::f64::consts::PI, f64::min);
-    let step = (out.s.diameter * out.s.step_over).min(1.8 * r * (sharpest / 2.0).sin()).max(0.2 * r);
-    let mut rings = vec![loops(&first)];
-    for k in 1..20_000 {
-        let next = loops(&offsets(&region, r + step * k as f64));
-        if next.is_empty() {
-            break;
-        }
-        rings.push(next);
-    }
-    let walls: Vec<(P2, P2)> = borders
-        .iter()
-        .flat_map(|l| {
+impl Region {
+    fn new(borders: Vec<Loop>, reach: f64) -> Region {
+        let edges = borders.iter().flat_map(|l| {
             let p = l.points(0.01);
             (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).collect::<Vec<_>>()
-        })
-        .collect();
-    let walls = Grid::new(walls.into_iter(), r);
-    let direct = |a: P2, b: P2| {
-        let n = (dist(a, b) / 0.5).ceil().max(1.0) as usize;
-        (0..=n).all(|i| walls.nearest(add(a, sub(b, a), i as f64 / n as f64), r - 0.02).is_none())
-    };
-    let mut from = f.from;
-    for z in passes(f.from, to, out.s.step_down) {
+        });
+        Region { shape: Shape::from_plines(borders.iter().map(Loop::to_pline)), walls: Grid::new(edges, reach), borders }
+    }
+
+    /// Clears one level from `from` down to `z`, `keep` away from the walls, from the middle out.
+    /// False when the cutter fits nowhere.
+    /// `coarse` paths leave out corners of less than 0.01 mm.
+    fn clear(&self, out: &mut Out, keep: f64, from: f64, z: f64, coarse: bool) -> bool {
+        // In a sharp corner neighbouring paths are further apart: narrow the step so none is left.
+        let sharp = self.borders.iter().flat_map(|l| (0..l.0.len()).map(|i| std::f64::consts::PI - turn(l, i).abs()));
+        // Chords of a curve are no corners.
+        let sharpest = sharp.filter(|a| *a < 2.6).fold(std::f64::consts::PI, f64::min);
+        let r = out.c.tool.diameter / 2.0 - FIT;
+        let step = out.c.step_over.min(1.8 * r * (sharpest / 2.0).sin()).max(0.2 * r);
+        let mut rings = Vec::new();
+        for k in 0..20_000 {
+            let mut next = loops(&offsets(&self.shape, r + keep + step * k as f64));
+            if coarse {
+                next = next.iter().map(straightened).filter(|l| l.0.len() > 2).collect();
+            }
+            if next.is_empty() {
+                break;
+            }
+            rings.push(next);
+        }
+        let limit = r + keep - 0.02;
+        let direct = |a: P2, b: P2| {
+            let n = (dist(a, b) / 0.5).ceil().max(1.0) as usize;
+            dist(a, b) < 4.0 * r && (0..=n).all(|i| self.walls.nearest(add(a, sub(b, a), i as f64 / n as f64), limit).is_none())
+        };
         let mut down = false;
-        // From the middle out.
         for ring in rings.iter().rev() {
             let mut left: Vec<&Loop> = ring.iter().collect();
             while !left.is_empty() {
-                let here = [out.at[0], out.at[1]];
-                let near = |l: &Loop| l.points(0.1).iter().map(|p| dist(*p, here)).fold(f64::MAX, f64::min);
+                let here = out.here();
+                let near = |l: &Loop| l.0.iter().map(|s| dist(s.a, here)).fold(f64::MAX, f64::min);
                 let i = (0..left.len()).min_by(|a, b| near(left[*a]).total_cmp(&near(left[*b]))).unwrap_or(0);
                 let l = left.swap_remove(i);
-                let l = if out.s.climb { l.clone() } else { l.reversed() }.started_near(here);
+                let l = if out.c.climb { l.clone() } else { l.reversed() }.started_near(here);
                 let track = Track::new(&l, Tabs::default());
                 let start = l.0[0].a;
                 if down && direct(here, start) {
-                    out.line(start, z, out.s.feed);
+                    out.line(start, z, out.c.feed);
                     track.pass(out, 0.0, z, z);
                 } else {
-                    out.retract();
-                    out.enter(start, from);
+                    out.enter(start, from, from);
                     track.pass(out, 0.0, from, z);
                 }
                 down = true;
             }
         }
-        from = z;
+        !rings.is_empty()
+    }
+
+    /// Once along every wall at `z`, with arcs onto and off it.
+    fn finish(&self, out: &mut Out, keep: f64, from: f64, z: f64) {
+        let r = out.c.tool.diameter / 2.0 - FIT + keep;
+        for l in loops(&offsets(&self.shape, r)) {
+            let l = if out.c.climb { l } else { l.reversed() };
+            let free = |p: P2| self.walls.nearest(p, r - 0.02).is_none() && inside(&self.borders, p);
+            wall_pass(out, &l, out.c.climb, &free, from, z);
+        }
+    }
+}
+
+/// A path from a mesh's many short pieces, as fewer lines.
+fn straightened(l: &Loop) -> Loop {
+    let p = crate::model::thin(&l.points(0.005), 0.01);
+    Loop((0..p.len()).map(|i| Seg { a: p[i], b: p[(i + 1) % p.len()], bulge: 0.0 }).collect())
+}
+
+fn inside(borders: &[Loop], p: P2) -> bool {
+    borders.iter().fold(false, |i, l| i ^ l.contains(p))
+}
+
+/// Goes around `l` at `z` once. The arcs on and off lie on its left or right, as far as `free`
+/// allows.
+fn wall_pass(out: &mut Out, l: &Loop, left: bool, free: &dyn Fn(P2) -> bool, from: f64, z: f64) {
+    let longest = l.0.iter().max_by(|a, b| a.len().total_cmp(&b.len())).map(|s| s.at(0.5)).unwrap_or_default();
+    let l = l.started_near(longest);
+    let (p, t) = (l.0[0].a, l.0[0].tangent(0.0));
+    let side = if left { 1.0 } else { -1.0 };
+    let n = [-t[1] * side, t[0] * side];
+    let quarter = (std::f64::consts::PI / 8.0).tan() * side;
+    let arcs = |lead: f64| {
+        let c = add(p, n, lead);
+        (Seg { a: add(c, t, -lead), b: p, bulge: quarter }, Seg { a: p, b: add(c, t, lead), bulge: quarter })
+    };
+    let fits = |lead: f64| {
+        let (on, off) = arcs(lead);
+        (0..=8).all(|k| free(on.at(k as f64 / 8.0)) && free(off.at(k as f64 / 8.0)))
+    };
+    let lead = [1.0, 0.5, 0.25].iter().map(|k| k * out.c.lead).find(|&k| k > 0.05 && fits(k));
+    if let Some((on, off)) = lead.map(arcs) {
+        out.enter(on.a, from, z);
+        out.seg(&on, z, out.c.feed);
+        l.0.iter().for_each(|s| out.seg(s, z, out.c.feed));
+        out.seg(&off, z, out.c.feed);
+    } else {
+        out.enter(p, from, from);
+        Track::new(&l, Tabs::default()).pass(out, 0.0, from, z);
+    }
+}
+
+/// Clears a pocket or a cut-out whole. Returns what stays standing.
+pub fn pocket(out: &mut Out, f: &Feature, from: f64, bottom: f64) -> Result<Vec<String>, String> {
+    let c = out.c;
+    let through = f.kind == Kind::Cutout;
+    let to = if through { bottom - c.through } else { f.to + c.floor_stock };
+    if to >= from - 1e-6 {
+        return Ok(vec![]);
+    }
+    let r = c.tool.diameter / 2.0 - FIT;
+    let contour = run_out(&f.contour, &f.open, c.tool.diameter / 2.0 + 0.5).ok_or("eine zum Rand offene Tasche ist zu verwinkelt")?;
+    let mut borders = vec![contour];
+    borders.extend(f.islands.iter().map(Loop::reversed));
+    let corners: f64 = borders.iter().map(|b| corner_rest(b, r)).sum();
+    let region = Region::new(borders, c.tool.diameter / 2.0 + c.wall_stock + c.finish.unwrap_or(0.0));
+    let first = offsets(&region.shape, r + c.wall_stock);
+    if loops(&first).is_empty() {
+        return Err("der Fräser passt nicht hinein".into());
+    }
+    let mut warnings = Vec::new();
+    if c.wall_stock == 0.0 {
+        let whole = area(&region.shape);
+        let rest = whole - area(&offsets(&first, -r)) - corners;
+        if rest > (whole * 0.002).max(0.5) {
+            warnings.push(format!("der Fräser kommt nicht in alle Engstellen, etwa {rest:.0} mm² bleiben stehen"));
+        }
+    }
+    let rough = c.wall_stock + c.finish.unwrap_or(0.0);
+    // Too tight for the allowance: rough to the wall instead.
+    let rough = if loops(&offsets(&region.shape, r + rough)).is_empty() { c.wall_stock } else { rough };
+    let mut at = from;
+    for z in passes(from, to, c.step_down) {
+        region.clear(out, rough, at, z, false);
+        at = z;
+    }
+    if rough > c.wall_stock {
+        region.finish(out, c.wall_stock, from, to);
     }
     out.retract();
     Ok(warnings)
 }
 
-fn place_tabs(l: &Loop, s: &Settings, bottom: f64) -> Tabs {
-    let length = l.length();
-    // The cutter's own width comes off both ends.
-    let span = s.tab_width + s.diameter;
-    let count = s.tabs.min((length / (2.0 * span)) as usize);
-    let mut spans = Vec::new();
-    let mut ends = Vec::new();
-    let mut sum = 0.0;
-    for seg in &l.0 {
-        ends.push((sum, sum + seg.len(), seg.is_arc()));
-        sum += seg.len();
+/// Clears everything above `to` inside `border`.
+pub fn face(out: &mut Out, border: Loop, from: f64, to: f64) {
+    let grown = run_out(&border, &vec![true; border.0.len()], out.c.step_over.max(0.5)).unwrap_or(border);
+    let region = Region::new(vec![grown], out.c.tool.diameter);
+    let mut at = from;
+    for z in passes(from, to, out.c.step_down) {
+        region.clear(out, 0.0, at, z, false);
+        at = z;
     }
-    for i in 0..count {
-        let mut at = (i as f64 + 0.5) / count as f64 * length;
-        // Off a corner, when the straight it is on has the room.
-        if let Some(e) = ends.iter().find(|e| at >= e.0 && at < e.1 && !e.2 && e.1 - e.0 >= span) {
-            at = at.clamp(e.0 + span / 2.0, e.1 - span / 2.0);
-        }
-        spans.push(((at - span / 2.0).max(0.0), (at + span / 2.0).min(length)));
-    }
-    Tabs { spans, top: bottom + s.tab_height }
+    out.retract();
 }
 
-fn follow(out: &mut Out, contour: &Loop, outside: bool, from: f64, to: f64, bottom: f64) -> Result<Vec<String>, String> {
-    let r = out.s.diameter / 2.0 - if outside { 0.0 } else { FIT };
+/// The middles of a contour's tabs.
+fn tab_places(l: &Loop, c: &Cut) -> Vec<P2> {
+    let length = l.length();
+    // The cutter's own width comes off both ends.
+    let span = c.tab_width + c.tool.diameter;
+    let count = c.tabs.min((length / (2.0 * span)) as usize);
+    let place = |i: usize| {
+        let mut left = (i as f64 + 0.5) / count as f64 * length;
+        for s in &l.0 {
+            let len = s.len();
+            if left <= len {
+                // Off a corner, when the straight it is on has the room.
+                let at = if !s.is_arc() && len >= span { left.clamp(span / 2.0, len - span / 2.0) } else { left };
+                return s.at(at / len);
+            }
+            left -= len;
+        }
+        l.0[0].a
+    };
+    (0..count).map(place).collect()
+}
+
+/// The tabs around `places` on a loop near them.
+fn tabs_on(l: &Loop, places: &[P2], c: &Cut, bottom: f64) -> Tabs {
+    let (length, half) = (l.length(), (c.tab_width + c.tool.diameter) / 2.0);
+    let mut spans = Vec::new();
+    for p in places {
+        let (mut best, mut sum) = ((f64::MAX, 0.0), 0.0);
+        for s in &l.0 {
+            let n = (s.len() / 0.2).ceil().max(1.0) as usize;
+            for k in 0..n {
+                let t = k as f64 / n as f64;
+                let d = dist(s.at(t), *p);
+                if d < best.0 {
+                    best = (d, sum + t * s.len());
+                }
+            }
+            sum += s.len();
+        }
+        let (a, b) = (best.1 - half, best.1 + half);
+        spans.push((a.max(0.0), b.min(length)));
+        // Over the loop's start.
+        if a < 0.0 {
+            spans.push((length + a, length));
+        }
+        if b > length {
+            spans.push((0.0, b - length));
+        }
+    }
+    Tabs { spans, top: bottom + c.tab_height }
+}
+
+/// Follows a contour, outside an outline and inside anything else.
+pub fn contour(out: &mut Out, f: &Feature, from: f64, bottom: f64, part: &Part) -> Result<Vec<String>, String> {
+    let c = out.c;
+    let outside = f.kind == Kind::Outline;
+    let to = if f.kind == Kind::Pocket { f.to + c.floor_stock } else { bottom - c.through };
+    if to >= from - 1e-6 {
+        return Ok(vec![]);
+    }
+    let fit = if outside { 0.0 } else { FIT };
+    let r = c.tool.diameter / 2.0 - fit;
     let side = if outside { -1.0 } else { 1.0 };
-    let paths: Vec<Polyline<f64>> = contour.to_pline().parallel_offset(side * r);
-    let paths: Vec<&Polyline<f64>> = paths.iter().filter(|p| p.area() > 0.0).collect();
-    if paths.is_empty() {
+    let line = f.contour.to_pline();
+    let paths = |keep: f64| -> Vec<Loop> {
+        let all: Vec<Polyline<f64>> = line.parallel_offset(side * (r + keep));
+        // Climb milling with a clockwise spindle keeps the part on the right.
+        let turned = |l: Loop| if outside == c.climb { l.reversed() } else { l };
+        all.iter().filter(|p| p.area() > 0.0).map(|p| turned(Loop::from_pline(p))).collect()
+    };
+    let last = paths(c.wall_stock);
+    if last.is_empty() {
         return Err("der Fräser passt nicht hinein".into());
     }
     let mut warnings = Vec::new();
-    let back: f64 = paths.iter().flat_map(|p| PlineSource::parallel_offset(*p, -side * r)).map(|p: Polyline<f64>| p.area()).sum();
-    let corners = if outside { &contour.reversed() } else { contour };
-    let rest = side * (contour.area() - back) - corner_rest(corners, r);
-    if rest > (contour.area() * 0.0005).max(0.5) {
-        warnings.push(format!("der Fräser kommt nicht in alle Engstellen, etwa {rest:.0} mm² bleiben stehen"));
+    if c.wall_stock == 0.0 {
+        let reversed;
+        let corners = if outside {
+            reversed = f.contour.reversed();
+            &reversed
+        } else {
+            &f.contour
+        };
+        let back: f64 = last.iter().flat_map(|p| {
+            let p = if p.area() < 0.0 { p.reversed() } else { p.clone() };
+            p.to_pline().parallel_offset(-side * r)
+        }).map(|p: Polyline<f64>| p.area()).sum();
+        let rest = side * (f.contour.area() - back) - corner_rest(corners, r);
+        if rest > (f.contour.area() * 0.0005).max(0.5) {
+            warnings.push(format!("der Fräser kommt nicht in alle Engstellen, etwa {rest:.0} mm² bleiben stehen"));
+        }
     }
-    for p in paths {
-        // Climb milling with a clockwise spindle keeps the part on the right.
-        let l = Loop::from_pline(p);
-        let l = if outside == out.s.climb { l.reversed() } else { l };
+    let through = f.kind != Kind::Pocket;
+    let extra = c.finish.unwrap_or(0.0);
+    let rough = if extra > 0.0 { paths(c.wall_stock + extra) } else { Vec::new() };
+    let finish = !rough.is_empty();
+    let mut places: Vec<P2> = Vec::new();
+    for l in if finish { &rough } else { &last } {
         // Start in the middle of the longest straight, away from corners.
         let longest = l.0.iter().max_by(|a, b| a.len().total_cmp(&b.len())).map(|s| s.at(0.5)).unwrap_or_default();
         let l = l.started_near(longest);
-        let tabs = place_tabs(&l, out.s, bottom);
-        if tabs.spans.is_empty() && out.s.tabs > 0 {
+        let mine = if through { tab_places(&l, c) } else { vec![] };
+        let tabs = tabs_on(&l, &mine, c, bottom);
+        places.extend(mine);
+        if through && tabs.spans.is_empty() && c.tabs > 0 {
             warnings.push("die Kontur ist zu kurz für Haltestege, das Teil löst sich beim letzten Durchgang".into());
         }
         let track = Track::new(&l, tabs);
-        out.enter(l.0[0].a, from);
+        out.enter(l.0[0].a, from, from);
         let (mut s, mut z0) = (0.0, from);
-        for z in passes(from, to, out.s.step_down) {
+        for z in passes(from, to, c.step_down) {
             s = track.pass(out, s, z0, z);
             z0 = z;
         }
         out.retract();
     }
+    if finish {
+        for l in &last {
+            // The tabs roughing left stay.
+            let near = |p: &&P2| l.points(0.05).iter().zip(l.points(0.05).iter().cycle().skip(1)).any(|(a, b)| point_seg(**p, *a, *b) < extra + 0.1);
+            let mine: Vec<P2> = places.iter().filter(near).copied().collect();
+            let tabs = tabs_on(l, &mine, c, bottom);
+            // Outside, arcs and part are on opposite sides of the path.
+            let left = l.area() > 0.0;
+            let left = if outside { !left } else { left };
+            if tabs.spans.is_empty() {
+                let free = |p: P2| part.height(p, r + c.wall_stock - 0.03, c.tool.form, f64::MIN) <= to + 1e-3;
+                wall_pass(out, l, left, &free, from, to);
+            } else {
+                let track = Track::new(l, tabs);
+                out.enter(l.0[0].a, from, from);
+                track.pass(out, 0.0, from, to);
+            }
+            out.retract();
+        }
+    }
     Ok(warnings)
 }
 
-fn drill(out: &mut Out, at: P2, to: f64) {
-    let top = out.top;
-    out.push(Move::Rapid([at[0], at[1], top + out.s.safe]));
-    out.push(Move::Rapid([at[0], at[1], top + CLEAR.min(out.s.safe)]));
+/// Drills one hole from `top` down to `to`, lifting out after each `peck`.
+pub fn drill(out: &mut Out, at: P2, top: f64, to: f64) {
+    let near = (top + CLEAR).min(out.c.safe);
+    out.retract();
+    out.push(Move::Rapid([at[0], at[1], out.c.safe]));
+    out.push(Move::Rapid([at[0], at[1], near]));
     let mut last = top;
-    for z in passes(top, to, out.s.drill_peck) {
+    for z in passes(top, to, out.c.peck) {
         if last < top {
             // Clear the chips, then back down to just above the ground.
-            out.push(Move::Rapid([at[0], at[1], top + CLEAR.min(out.s.safe)]));
-            out.push(Move::Rapid([at[0], at[1], (last + 0.5).min(top + CLEAR.min(out.s.safe))]));
+            out.push(Move::Rapid([at[0], at[1], near]));
+            out.push(Move::Rapid([at[0], at[1], (last + 0.5).min(near)]));
         }
-        out.push(Move::Line([at[0], at[1], z], out.s.drill_feed));
+        out.push(Move::Line([at[0], at[1], z], out.c.plunge));
         last = z;
     }
     out.retract();
 }
 
-pub struct Plan {
-    pub ops: Vec<Op>,
-    /// What stays uncut.
-    pub warnings: Vec<String>,
+/// Runs a pointed cutter along a chamfer, its tip `below` the lower edge.
+pub fn chamfer(out: &mut Out, f: &Chamfer, below: f64) -> Result<(), String> {
+    let c = out.c;
+    let Form::Cone { angle, tip } = c.tool.form else { return Err("eine Fase braucht einen V-Fräser".into()) };
+    if (angle / 2.0 - f.angle).abs() > 0.1 {
+        return Err(format!("Fase mit {:.1}° zur Spindel, der Fräser hat {:.1}°", f.angle, angle / 2.0));
+    }
+    let slope = f.angle.to_radians().tan();
+    if tip + (f.high - f.low - 1e-6) * slope > c.tool.diameter / 2.0 {
+        return Err(format!("der Fräser ist zu klein für {:.2} mm hohe Fasen", f.high - f.low));
+    }
+    let below = below.min((c.tool.diameter / 2.0 - tip) / slope - (f.high - f.low)).max(0.0);
+    // The axis stands off the lower edge by the cutter's radius at that height.
+    let away = tip + below * slope;
+    let line = Loop(f.edge.clone());
+    // A countersink narrower than the offset is made by plunging.
+    if let (true, Some((centre, r))) = (f.closed, line.circle()) {
+        if line.area() < 0.0 && r <= away + 1e-6 {
+            if r < tip {
+                return Err("die Spitze des Fräsers ist breiter als das Loch".into());
+            }
+            out.enter(centre, f.high, f.low - (r - tip) / slope);
+            out.retract();
+            return Ok(());
+        }
+    }
+    let mut p = if f.closed { line.to_pline() } else { Polyline::new() };
+    if !f.closed {
+        f.edge.iter().for_each(|s| p.add_vertex(PlineVertex::new(s.a[0], s.a[1], s.bulge)));
+        let end = f.edge[f.edge.len() - 1].b;
+        p.add_vertex(PlineVertex::new(end[0], end[1], 0.0));
+    }
+    // The part is on the left of the edge, the tool goes on the right.
+    let paths: Vec<Polyline<f64>> = if away > 1e-6 { p.parallel_offset(-away) } else { vec![p] };
+    if paths.is_empty() {
+        return Err("der Fräser passt nicht in die Fase".into());
+    }
+    for p in &paths {
+        let mut segs: Vec<Seg> = segs_of(p).into_iter().filter(|s| s.len() > 1e-7).collect();
+        if c.climb {
+            segs = segs.iter().rev().map(Seg::reversed).collect();
+        }
+        let z = f.low - below;
+        out.enter(segs[0].a, f.high, z);
+        segs.iter().for_each(|s| out.seg(s, z, c.feed));
+        out.retract();
+    }
+    Ok(())
 }
 
-/// Plans all cuts: drilling first, then pockets from the top down, cut-outs, and outlines last.
-pub fn plan(model: &Model, s: &Settings) -> Result<Plan, String> {
-    let mill = Tool { number: s.tool, diameter: s.diameter, rpm: s.rpm, drill: false };
-    let (mut ops, mut warnings): (Vec<Op>, Vec<String>) = (Vec::new(), Vec::new());
-    let (top, bottom) = (model.top, model.bottom);
-    let fresh = |at: [f64; 3]| Out { s, top, at, moves: Vec::new() };
-
-    let hole = |f: &Feature| match (s.drill_max, f.contour.circle()) {
-        (Some(max), Some((c, r))) if f.kind != Kind::Outline && f.islands.is_empty() && !f.open.contains(&true) && 2.0 * r <= max + 1e-6 => Some((c, r)),
-        _ => None,
-    };
-    let mut drills: Vec<(f64, Vec<(P2, f64)>)> = Vec::new();
-    let mut milled: Vec<&Feature> = Vec::new();
-    for f in &model.features {
-        let Some((c, r)) = hole(f) else {
-            milled.push(f);
-            continue;
-        };
-        // A drill's point (118 degrees) is 0.3 diameters long.
-        let to = if f.to <= bottom + 1e-3 { bottom - s.through - 0.6 * r } else { f.to };
-        match drills.iter_mut().find(|d| (d.0 - 2.0 * r).abs() < 0.01) {
-            Some(d) => d.1.push((c, to)),
-            None => drills.push((2.0 * r, vec![(c, to)])),
+/// Roughs in level steps around the part's cross-sections, from `from` down to `to`.
+pub fn rough(out: &mut Out, triangles: &[[[f64; 3]; 3]], border: &Loop, around: bool, from: f64, to: f64, floors: &[f64]) -> Result<(), String> {
+    let c = out.c;
+    let border = if around { run_out(border, &vec![true; border.0.len()], c.tool.diameter / 2.0 + 0.5).ok_or("Rohteil nicht lesbar")? } else { border.clone() };
+    // Stop at every flat floor, so each is cut to its height.
+    let mut stops: Vec<f64> = floors.iter().map(|f| f + c.floor_stock).filter(|f| *f < from - 1e-3 && *f > to + 1e-3).collect();
+    stops.push(to);
+    stops.sort_by(|a, b| b.total_cmp(a));
+    stops.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+    let (mut at, mut cut) = (from, false);
+    for stop in stops {
+        for z in passes(at, stop, c.step_down) {
+            let mut borders = vec![border.clone()];
+            borders.extend(crate::model::section(triangles, z - c.floor_stock)?.iter().map(Loop::reversed));
+            let region = Region::new(borders, c.tool.diameter / 2.0 + c.wall_stock);
+            cut |= region.clear(out, c.wall_stock, at, z, true);
+            at = z;
         }
     }
-    drills.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut number = s.drill_tool;
-    for (diameter, mut holes) in drills {
-        while number == s.tool {
-            number += 1;
-        }
-        let tool = Tool { number, diameter, rpm: s.drill_rpm, drill: true };
-        number += 1;
-        let mut out = fresh([0.0, 0.0, top + s.safe]);
-        let count = holes.len();
-        while !holes.is_empty() {
-            let here = [out.at[0], out.at[1]];
-            let i = (0..holes.len()).min_by(|a, b| dist(holes[*a].0, here).total_cmp(&dist(holes[*b].0, here))).unwrap_or(0);
-            let (at, to) = holes.swap_remove(i);
-            drill(&mut out, at, to);
-        }
-        ops.push(Op { kind: OpKind::Drill, name: format!("{count} x Bohrung D{diameter:.2}"), tool, moves: out.moves });
-    }
+    out.retract();
+    if cut { Ok(()) } else { Err("der Fräser findet nichts zu räumen".into()) }
+}
 
-    let rank = |f: &Feature| match f.kind {
-        Kind::Pocket => 0,
-        Kind::Cutout => 1,
-        Kind::Outline => 2,
-    };
-    let mut at = [0.0, 0.0, top + s.safe];
-    while !milled.is_empty() {
-        // Within a group, floors that others start from come first; then the nearest.
-        let order = |f: &&Feature| (rank(f), (-f.from * 1e3).round() as i64);
-        let group = milled.iter().map(|f| order(f)).min().unwrap_or_default();
-        let gap = |f: &Feature| {
-            let b = f.contour.bbox();
-            dist([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0], [at[0], at[1]])
-        };
-        let candidates = (0..milled.len()).filter(|&i| order(&milled[i]) == group);
-        let i = candidates.min_by(|a, b| gap(milled[*a]).total_cmp(&gap(milled[*b]))).unwrap_or(0);
-        let f = milled.swap_remove(i);
-        let mut out = fresh(at);
-        let b = f.contour.bbox();
-        let deep = bottom - s.through;
-        let (kind, title, done) = match f.kind {
-            Kind::Pocket => (OpKind::Pocket, "Tasche", clear_pocket(&mut out, f, f.to)),
-            // A small cut-out is cleared whole, so no loose piece meets the cutter.
-            Kind::Cutout if (b[2] - b[0]).min(b[3] - b[1]) <= 3.0 * s.diameter => {
-                (OpKind::Cutout, "Durchbruch", clear_pocket(&mut out, f, deep))
-            }
-            Kind::Cutout => (OpKind::Cutout, "Ausschnitt", follow(&mut out, &f.contour, false, f.from, deep, bottom)),
-            Kind::Outline => (OpKind::Outline, "Aussenkontur", follow(&mut out, &f.contour, true, f.from, deep, bottom)),
-        };
-        let name = format!("{title} {}", label(f, top));
-        match done {
-            Ok(w) => warnings.extend(w.into_iter().map(|w| format!("{name}: {w}"))),
-            Err(e) => {
-                warnings.push(format!("{name}: {e} (Fräser D{:.2})", s.diameter));
+/// Finishes slopes and curved faces with parallel lines, `angle` radians from X. Only where
+/// `wanted`, and no deeper than `floor`.
+pub fn parallel(out: &mut Out, part: &Part, box_: [f64; 4], angle: f64, wanted: &dyn Fn(P2) -> bool, floor: f64) -> Result<(), String> {
+    let c = out.c;
+    let r = c.tool.diameter / 2.0;
+    let (s, k) = angle.sin_cos();
+    let (u, v) = ([k, s], [-s, k]);
+    let dot = |a: P2, b: P2| a[0] * b[0] + a[1] * b[1];
+    let corners = [[box_[0], box_[1]], [box_[2], box_[1]], [box_[2], box_[3]], [box_[0], box_[3]]];
+    let range = |d: P2| corners.iter().map(|p| dot(*p, d)).fold((f64::MAX, f64::MIN), |m, x| (m.0.min(x), m.1.max(x)));
+    let ((u0, u1), (v0, v1)) = (range(u), range(v));
+    let rows = ((v1 - v0) / c.step_over).ceil().max(1.0) as usize;
+    let step = (r / 8.0).clamp(0.05, 0.4);
+    let count = ((u1 - u0) / step).ceil().max(1.0) as usize;
+    let mut any = false;
+    for row in 0..=rows {
+        let y = v0 + (v1 - v0) * row as f64 / rows as f64;
+        let mut runs: Vec<Vec<[f64; 3]>> = Vec::new();
+        let mut open = false;
+        for i in 0..=count {
+            let x = u0 + (u1 - u0) * i as f64 / count as f64;
+            let p = [u[0] * x + v[0] * y, u[1] * x + v[1] * y];
+            if !wanted(p) {
+                open = false;
                 continue;
             }
+            let z = part.height(p, r, c.tool.form, floor) + c.floor_stock;
+            if !open {
+                runs.push(Vec::new());
+                open = true;
+            }
+            if let Some(run) = runs.last_mut() {
+                run.push([p[0], p[1], z]);
+            }
         }
-        at = out.at;
-        ops.push(Op { kind, name, tool: mill.clone(), moves: out.moves });
+        // There and back.
+        if row % 2 == 1 {
+            runs.reverse();
+            runs.iter_mut().for_each(|r| r.reverse());
+        }
+        for run in runs {
+            let run = simplify(&run, 0.003);
+            let first = run[0];
+            let start = [first[0], first[1]];
+            let gap = dist(out.here(), start);
+            // Along the surface to the next line, when it is right beside.
+            let n = (gap / step).ceil().max(1.0) as usize;
+            let from = out.here();
+            if any && out.at[2] < c.safe && gap < 3.0 * c.step_over + step {
+                for j in 1..=n {
+                    let p = add(from, sub(start, from), j as f64 / n as f64);
+                    let z = part.height(p, r, c.tool.form, floor) + c.floor_stock;
+                    out.line(p, z, c.feed);
+                }
+            } else {
+                // The stock may still be whole here.
+                out.enter(start, c.top.max(first[2]), first[2]);
+            }
+            for p in &run[1..] {
+                out.line([p[0], p[1]], p[2], c.feed);
+            }
+            any = true;
+        }
     }
-    if ops.is_empty() {
-        return Err(format!("Es gibt nichts zu fräsen. {}", warnings.join("; ")));
+    out.retract();
+    if any { Ok(()) } else { Err("es gibt keine geneigten Flächen im gewählten Bereich".into()) }
+}
+
+/// Leaves out points within `tol` of the line past them.
+fn simplify(p: &[[f64; 3]], tol: f64) -> Vec<[f64; 3]> {
+    let mut out = vec![p[0]];
+    let mut from = 0;
+    while from + 1 < p.len() {
+        // The furthest end reached in doubling steps, then narrowed down.
+        let fits = |to: usize| {
+            let (a, b) = (p[from], p[to]);
+            let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let l2 = d.iter().map(|c| c * c).sum::<f64>().max(1e-18);
+            p[from + 1..to].iter().all(|q| {
+                let t = (0..3).map(|k| (q[k] - a[k]) * d[k]).sum::<f64>() / l2;
+                (0..3).map(|k| (a[k] + d[k] * t - q[k]).powi(2)).sum::<f64>() <= tol * tol
+            })
+        };
+        let (mut good, mut step) = (from + 1, 1);
+        while good + step < p.len() && step < 256 && fits(good + step) {
+            good += step;
+            step *= 2;
+        }
+        while step > 0 {
+            if good + step < p.len() && fits(good + step) {
+                good += step;
+            }
+            step /= 2;
+        }
+        out.push(p[good]);
+        from = good;
     }
-    Ok(Plan { ops, warnings })
+    out
 }
 
 /// Edges in square cells, to find those near a point.
@@ -586,43 +822,45 @@ impl Grid {
     }
 }
 
-/// Follows every movement below the top of the workpiece and refuses one that would cut into a
-/// part. It uses the model's cross-sections, not the contours the paths were made from.
-pub fn check(model: &Model, ops: &[Op]) -> Result<(), String> {
-    let mut grids: HashMap<u64, Vec<Grid>> = HashMap::new();
-    for op in ops {
-        let r = op.tool.diameter / 2.0;
-        let grids = grids.entry(r.to_bits()).or_insert_with(|| model.slabs.iter().map(|s| Grid::new(s.edges.iter().copied(), r)).collect());
-        let limit = r - 0.03 - model.tolerance;
-        let test = |p: P2, z: f64, inside: bool| -> Result<(), String> {
-            for (slab, grid) in model.slabs.iter().zip(grids.iter()).filter(|(s, _)| s.hi > z + 2e-3) {
-                let hit = grid.nearest(p, limit).map(|d| r - d);
-                if hit.is_some() || inside && slab.solid(p) {
-                    return Err(format!(
-                        "Kollisionsprüfung: \"{}\" würde bei X{:.2} Y{:.2} (Modellkoordinaten der Ansicht) {:.2} mm tief ins Teil schneiden. Es wurde kein G-Code erzeugt",
-                        op.name, p[0], p[1], hit.unwrap_or(r)
-                    ));
-                }
-            }
-            Ok(())
+/// Follows every movement and refuses one that would cut into the part, by more than
+/// `tolerance` sideways or down. It asks the part's triangles, not the contours the paths came from.
+pub fn check(name: &str, tool: &Tool, moves: &[Move], part: &Part, top: f64, tolerance: f64) -> Result<(), String> {
+    let r = tool.diameter / 2.0;
+    let side = 0.03 + tolerance;
+    let mut at: Option<[f64; 3]> = None;
+    for m in moves {
+        let to = m.to();
+        let from = at.unwrap_or([to[0], to[1], to[2].max(top)]);
+        at = Some(to);
+        if from[2].min(to[2]) >= top - 1e-6 {
+            continue;
+        }
+        let seg = match m {
+            Move::Arc(_, c, cw, _) => arc_seg(from, to, *c, *cw),
+            _ => Seg { a: [from[0], from[1]], b: [to[0], to[1]], bulge: 0.0 },
         };
-        let mut at: Option<[f64; 3]> = None;
-        for m in &op.moves {
-            let to = m.to();
-            let from = at.unwrap_or([to[0], to[1], model.top + 1.0]);
-            at = Some(to);
-            let z = from[2].min(to[2]);
-            if z >= model.top - 1e-6 {
-                continue;
-            }
-            let seg = match m {
-                Move::Arc(_, c, cw, _) => arc_seg(from, to, *c, *cw),
-                _ => Seg { a: [from[0], from[1]], b: [to[0], to[1]], bulge: 0.0 },
+        let n = (seg.len() / 0.5_f64.min(r / 4.0)).ceil().max(1.0) as usize;
+        for k in 0..=n {
+            let t = k as f64 / n as f64;
+            let p = if seg.len() < 1e-9 { seg.b } else { seg.at(t) };
+            let z = from[2] + (to[2] - from[2]) * t;
+            // A pointed or round cutter leaning on a slope is off by the same amount in height.
+            let slack = match tool.form {
+                Form::Flat => 2e-3,
+                Form::Ball | Form::Bull(_) => side,
+                Form::Cone { angle, .. } => side * (1.0 + 1.0 / (angle.to_radians() / 2.0).tan()),
             };
-            test(seg.a, z, true)?;
-            let n = (seg.len() / 0.5_f64.min(r / 4.0)).ceil() as usize;
-            for k in 1..=n {
-                test(seg.at(k as f64 / n as f64), z, false)?;
+            let shrink = if matches!(tool.form, Form::Flat | Form::Bull(_)) { side } else { 0.0 };
+            let floor = part.height(p, (r - shrink).max(0.01), tool.form, f64::MIN);
+            if floor > z + slack {
+                return Err(format!("Kollisionsprüfung: \"{name}\" würde bei X{:.2} Y{:.2} Z{z:.2} (Modell) {:.2} mm tief ins Teil schneiden", p[0], p[1], floor - z));
+            }
+            // Above its flutes the tool is as thick as its shank.
+            if tool.shank > tool.diameter + 0.01 {
+                let wide = part.height(p, tool.shank / 2.0 - side, Form::Flat, f64::MIN);
+                if wide > z + tool.flute_length {
+                    return Err(format!("Kollisionsprüfung: Bei \"{name}\" streift der Schaft (D{:.2}) das Teil bei X{:.2} Y{:.2} Z{z:.2} (Modell). Ein Fräser mit längerer Schneide hilft", tool.shank, p[0], p[1]));
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 //! Reads bodies through SolidCraft's read-only commands and finds what a 2.5D cut from above
-//! has to make: outlines, cut-outs, pockets and holes.
+//! can make: outlines, cut-outs, pockets, holes and chamfers. Slopes and curved faces stay in
+//! the triangles, for the 3D operations and the collision check.
 
 use crate::geom::*;
 use serde_json::{json, Value};
@@ -71,13 +72,27 @@ pub struct Feature {
     pub to: f64,
 }
 
+/// A slope between two level edges, which a pointed cutter of the same angle makes in one pass.
+#[derive(Clone, Debug)]
+pub struct Chamfer {
+    /// The lower edge, with the part on its left.
+    pub edge: Vec<Seg>,
+    pub closed: bool,
+    pub low: f64,
+    pub high: f64,
+    /// Between the slope and the spindle, in degrees.
+    pub angle: f64,
+}
+
 #[derive(Debug)]
 pub struct Model {
     pub features: Vec<Feature>,
+    pub chamfers: Vec<Chamfer>,
+    pub triangles: Vec<[[f64; 3]; 3]>,
     pub slabs: Vec<Slab>,
     pub top: f64,
     pub bottom: f64,
-    /// What the G-code would leave out or make wrong.
+    /// What could not be read, or cannot be reached from above.
     pub issues: Vec<String>,
     /// How far the cross-sections may be off.
     pub tolerance: f64,
@@ -147,20 +162,6 @@ impl Mesh {
         }
         None
     }
-
-    /// Whether a triangle is neither flat nor upright, outside the circles in `except`.
-    fn tilted(&self, except: &[(P2, f64)]) -> bool {
-        self.triangles.iter().any(|t| {
-            let [a, b, c] = t.map(|i| self.points[i]);
-            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            let middle = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0];
-            let up = (n[2] / l).abs();
-            l > 1e-4 && up > 0.02 && up < 0.9998 && !except.iter().any(|e| dist(e.0, middle) < e.1)
-        })
-    }
 }
 
 fn num(v: &Value) -> f64 {
@@ -197,6 +198,8 @@ pub fn read(run: &mut Run, bodies: &[String], frame: Frame) -> Result<Model, Str
                     return Err(format!("\"{body}\" liegt auf einer anderen Höhe oder ist anders dick als die übrigen Körper. Gemeinsam gefräste Teile müssen aus einer Platte kommen; sonst einzeln auswählen"));
                 }
                 a.features.extend(m.features);
+                a.chamfers.extend(m.chamfers);
+                a.triangles.extend(m.triangles);
                 a.slabs.extend(m.slabs);
                 a.issues.extend(m.issues);
                 a.tolerance = a.tolerance.max(m.tolerance);
@@ -227,7 +230,7 @@ fn read_mesh(run: &mut Run, body: &str, frame: Frame) -> Result<(Mesh, f64), Str
 }
 
 /// A flat edge of the body: start, middle, end, height, length.
-struct Edge(P2, P2, P2, f64, f64);
+struct Edge(P2, P2, P2, f64, f64, String);
 
 fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
     let (mesh, tolerance) = read_mesh(run, body, frame)?;
@@ -243,31 +246,23 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
     };
 
     // Levels: the heights of the flat faces square to the spindle.
-    let (mut up, mut down, mut cones) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut slanted, mut freeform) = (0, false);
+    let (mut up, mut down) = (Vec::new(), Vec::new());
+    // Slopes: the face's name, and its angle to the spindle.
+    let mut slopes: Vec<(String, f64)> = Vec::new();
     let upright = |v: &Value| p3(v).map(|a| frame.map(a)).is_some_and(|a| a[2].abs() > 1.0 - 1e-7);
     for f in list(&faces["faces"]) {
-        let kind = f["surface_type"].as_str().unwrap_or_default();
+        let name = f["name"].as_str().unwrap_or_default().to_string();
         if let Some(n) = p3(&f["plane_normal"]).map(|n| frame.map(n)) {
             let at = p3(&f["point"]).or_else(|| p3(&f["centroid"])).map(|p| frame.map(p)[2]);
             match at {
                 Some(z) if n[2] > 1.0 - 1e-7 => up.push(z),
                 Some(z) if n[2] < -1.0 + 1e-7 => down.push(z),
-                _ if n[2].abs() < 1e-4 => {}
-                _ => slanted += 1,
+                _ if n[2] > 1e-4 => slopes.push((name, n[2].min(1.0).asin().to_degrees())),
+                _ => {}
             }
-        } else if kind == "cone" && upright(&f["cone"]["axis"]) {
-            cones.push(p3(&f["cone"]["apex"]).map(|p| flat(frame.map(p))).unwrap_or([f64::NAN; 2]));
-        } else if kind == "spline" || kind == "other" {
-            freeform = true;
-        } else if kind != "cylinder" || !upright(&f["cylinder"]["axis"]) {
-            slanted += 1;
+        } else if f["surface_type"] == "cone" && upright(&f["cone"]["axis"]) {
+            slopes.push((name, num(&f["cone"]["half_angle_deg"])));
         }
-    }
-    let top = up.iter().copied().fold(f64::MIN, f64::max);
-    let bottom = down.iter().copied().fold(f64::MAX, f64::min);
-    if up.is_empty() || down.is_empty() || top - bottom < 0.01 {
-        return Err(format!("\"{body}\" hat keine ebene Ober- und Unterseite quer zur Spindel. Ist die richtige Seite als Oberseite gewählt?"));
     }
     let mut mesh_box = ([f64::MAX; 3], [f64::MIN; 3]);
     for p in &mesh.points {
@@ -275,6 +270,10 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
             mesh_box.0[k] = mesh_box.0[k].min(p[k]);
             mesh_box.1[k] = mesh_box.1[k].max(p[k]);
         }
+    }
+    let (bottom, top) = (mesh_box.0[2], mesh_box.1[2]);
+    if top - bottom < 0.01 {
+        return Err(format!("\"{body}\" hat in Fräsrichtung keine Dicke"));
     }
     let mut flat_edges = Vec::new();
     let mut in_frame = true;
@@ -285,17 +284,20 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
             in_frame &= (0..3).all(|k| p[k] > mesh_box.0[k] - 0.1 && p[k] < mesh_box.1[k] + 0.1);
         }
         if (a[2] - b[2]).abs() < EPS && (a[2] - m[2]).abs() < EPS {
-            flat_edges.push(Edge(flat(a), flat(m), flat(b), a[2], num(&e["length"])));
+            flat_edges.push(Edge(flat(a), flat(m), flat(b), a[2], num(&e["length"]), e["name"].as_str().unwrap_or_default().to_string()));
         }
     }
     if !in_frame {
         // `model.mesh` answers in the component's own frame.
         return Err(format!("\"{body}\" liegt in einer verschobenen Komponente. Bitte die Komponente selbst öffnen und dort fräsen"));
     }
-    if (mesh_box.0[2] - bottom).abs() > 0.02 || (mesh_box.1[2] - top).abs() > 0.02 {
-        return Err(format!("\"{body}\": Die höchste oder tiefste Stelle ist keine ebene Fläche. Das Plugin fräst nur 2,5D-Teile"));
-    }
     let mut levels: Vec<f64> = up.iter().chain(&down).copied().collect();
+    // A domed top or bottom has no flat face there.
+    for end in [bottom, top] {
+        if !levels.iter().any(|l| (l - end).abs() < 0.02) {
+            levels.push(end);
+        }
+    }
     levels.sort_by(f64::total_cmp);
     levels.dedup_by(|a, b| (*a - *b).abs() < EPS);
     let slab = |w: &[f64]| Slab { lo: w[0], hi: w[1], edges: mesh.slice((w[0] + w[1]) / 2.0) };
@@ -314,7 +316,7 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
     let mut rims: Vec<(f64, Loop)> = Vec::new();
     for (l, &z) in levels.iter().enumerate().take(levels.len() - 1) {
         let mut pieces: Vec<Vec<Seg>> = Vec::new();
-        for Edge(a, m, b, at, len) in flat_edges.iter().filter(|e| (e.3 - z).abs() < EPS) {
+        for Edge(a, m, b, at, len, _) in flat_edges.iter().filter(|e| (e.3 - z).abs() < EPS) {
             let Some(segs) = edge_segs(*a, *m, *b, *len).or_else(|| mesh.trace(*a, *m, *b, *at, *len)) else {
                 issue(format!("eine Kontur auf Höhe {z:.2} mm konnte nicht gelesen werden"));
                 continue;
@@ -369,7 +371,6 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
     }
 
     // Blind holes with a drill point have no flat floor: they come from the hole list.
-    let mut tips: Vec<(P2, f64)> = Vec::new();
     for h in list(&holes["holes"]) {
         let (Some(c), Some(axis)) = (p3(&h["center"]), p3(&h["axis"])) else { continue };
         let (c, axis) = (frame.map(c), frame.map(axis));
@@ -381,20 +382,63 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
         if features.iter().any(known) {
             continue;
         }
-        tips.push((flat(c), r + 0.01));
         let (a, b) = ([c[0] - r, c[1]], [c[0] + r, c[1]]);
         let contour = Loop(vec![Seg { a, b, bulge: 1.0 }, Seg { a: b, b: a, bulge: 1.0 }]);
         features.push(Feature { kind: Kind::Pocket, open: vec![false; 2], islands: vec![], from: top, to: c[2] - depth, contour });
     }
-    let odd = cones.iter().filter(|c| !tips.iter().any(|t| dist(t.0, **c) < 0.01)).count();
-    if odd > 0 {
-        issue(format!("{odd} Senkung(en) oder Kegelfläche(n) werden nicht gefräst"));
+    let mut chamfers: Vec<Chamfer> = Vec::new();
+    // Neighbouring slopes of one height and angle make one chamfer.
+    let mut groups: Vec<(f64, f64, f64, Vec<Vec<Seg>>)> = Vec::new();
+    for (name, angle) in slopes.iter().filter(|s| !s.0.is_empty()) {
+        // Only its own edges; the numbering of repeated names comes after a space or hash.
+        let own = |e: &&Edge| faces_of(&e.5).iter().any(|f| *f == name || f.strip_prefix(name.as_str()).is_some_and(|r| r.starts_with([' ', '#'])));
+        let mine: Vec<&Edge> = flat_edges.iter().filter(own).collect();
+        let low = mine.iter().map(|e| e.3).fold(f64::MAX, f64::min);
+        let high = mine.iter().map(|e| e.3).fold(f64::MIN, f64::max);
+        if high - low < 0.01 {
+            continue;
+        }
+        let away = (high - low) * angle.to_radians().tan();
+        for Edge(a, m, b, _, len, _) in mine.iter().filter(|e| (e.3 - low).abs() < EPS) {
+            let Some(mut segs) = edge_segs(*a, *m, *b, *len) else { continue };
+            // The upper edge lies over the part: turn the lower one so it is on the left.
+            let (at, t) = (segs[0].at(0.5), segs[0].tangent(0.5));
+            let over = |k: f64| {
+                let p = add(at, [-t[1], t[0]], k * away * 0.5);
+                slabs.iter().any(|s| s.lo < low + (high - low) * 0.5 && s.hi > low + EPS && s.solid(p))
+            };
+            match (over(1.0), over(-1.0)) {
+                (true, false) => {}
+                (false, true) => segs = segs.iter().rev().map(Seg::reversed).collect(),
+                _ => continue,
+            }
+            let same = |g: &&mut (f64, f64, f64, Vec<Vec<Seg>>)| (g.0 - low).abs() < EPS && (g.1 - high).abs() < EPS && (g.2 - angle).abs() < 0.05;
+            match groups.iter_mut().find(same) {
+                Some(g) => g.3.push(segs),
+                None => groups.push((low, high, *angle, vec![segs])),
+            }
+        }
     }
-    if slanted > 0 {
-        issue(format!("{slanted} schräge oder gewölbte Fläche(n) (Fase, Rundung, 3D-Form) werden nicht gefräst"));
-    }
-    if freeform && mesh.tilted(&tips) {
-        issue("Freiformflächen werden nicht gefräst".into());
+    for (low, high, angle, mut pieces) in groups {
+        while let Some(mut edge) = pieces.pop() {
+            loop {
+                let (start, end) = (edge[0].a, edge[edge.len() - 1].b);
+                if dist(start, end) < EPS {
+                    break;
+                }
+                if let Some(i) = pieces.iter().position(|p| dist(p[0].a, end) < EPS) {
+                    edge.extend(pieces.swap_remove(i));
+                } else if let Some(i) = pieces.iter().position(|p| dist(p[p.len() - 1].b, start) < EPS) {
+                    let mut first = pieces.swap_remove(i);
+                    first.extend(edge);
+                    edge = first;
+                } else {
+                    break;
+                }
+            }
+            let closed = dist(edge[0].a, edge[edge.len() - 1].b) < EPS;
+            chamfers.push(Chamfer { edge, closed, low, high, angle });
+        }
     }
 
     // A feature entered through another one's floor starts there.
@@ -409,14 +453,95 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
             f.from = top;
         }
     }
-    let outline = features.iter().filter(|f| f.kind == Kind::Outline).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, f| {
-        let c = f.contour.bbox();
-        [b[0].min(c[0]), b[1].min(c[1]), b[2].max(c[2]), b[3].max(c[3])]
-    });
-    if (0..2).any(|k| mesh_box.0[k] < outline[k] - 0.05 || mesh_box.1[k] > outline[k + 2] + 0.05) {
-        issue("der Körper ist oben breiter als unten (Hinterschnitt)".into());
+    let triangles = mesh.triangles.iter().map(|t| t.map(|i| mesh.points[i])).collect();
+    Ok(Model { features, chamfers, triangles, slabs, top, bottom, issues, tolerance })
+}
+
+/// A closed polygon with fewer corners, all left out ones within `tol` of it.
+pub fn thin(points: &[P2], tol: f64) -> Vec<P2> {
+    let n = points.len();
+    let mut kept: Vec<P2> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        kept.push(points[i]);
+        let fits = |j: usize| (i + 1..j).all(|k| point_seg(points[k], points[i], points[j % n]) < tol);
+        let mut j = i + 1;
+        while j < n && fits(j + 1) {
+            j += 1;
+        }
+        i = j;
     }
-    Ok(Model { features, slabs, top, bottom, issues, tolerance })
+    kept
+}
+
+/// The part's cross-section just above `z`, as loops with the material on their left.
+pub fn section(triangles: &[[[f64; 3]; 3]], z: f64) -> Result<Vec<Loop>, String> {
+    // Off any corner, so no triangle is cut through one.
+    let h = z + 1.37e-4;
+    let key = |p: P2| ((p[0] * 1e5).round() as i64, (p[1] * 1e5).round() as i64);
+    let mut next: BTreeMap<(i64, i64), Vec<(P2, P2)>> = BTreeMap::new();
+    for t in triangles {
+        let cut = |a: [f64; 3], b: [f64; 3]| {
+            let (a, b) = if (a[0], a[1], a[2]) < (b[0], b[1], b[2]) { (a, b) } else { (b, a) };
+            let k = (h - a[2]) / (b[2] - a[2]);
+            [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]
+        };
+        let (mut enter, mut leave) = (None, None);
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if a[2] <= h && b[2] > h {
+                enter = Some(cut(a, b));
+            } else if a[2] > h && b[2] <= h {
+                leave = Some(cut(a, b));
+            }
+        }
+        // Triangles run counter-clockwise seen from outside.
+        if let (Some(a), Some(b)) = (leave, enter) {
+            if key(a) != key(b) {
+                next.entry(key(a)).or_default().push((a, b));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    while let Some(start) = next.keys().next().copied() {
+        let mut points: Vec<P2> = Vec::new();
+        let mut at = start;
+        while let Some(list) = next.get_mut(&at) {
+            let Some((a, b)) = list.pop() else { break };
+            if list.is_empty() {
+                next.remove(&at);
+            }
+            points.push(a);
+            at = key(b);
+        }
+        if at != start {
+            return Err(format!("Der Querschnitt bei Z{z:.2} (Modell) ist nicht geschlossen"));
+        }
+        let kept = thin(&points, 0.01);
+        if kept.len() >= 3 {
+            let m = kept.len();
+            out.push(Loop((0..m).map(|i| Seg { a: kept[i], b: kept[(i + 1) % m], bulge: 0.0 }).collect()));
+        }
+    }
+    Ok(out)
+}
+
+/// The two faces in an edge's name. A face made from others has their names in brackets.
+fn faces_of(edge: &str) -> Vec<&str> {
+    let (mut depth, mut start, mut out) = (0, 0, Vec::new());
+    for (i, c) in edge.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '|' if depth == 0 => {
+                out.push(&edge[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&edge[start..]);
+    out
 }
 
 /// Joins edges end to end into counter-clockwise loops. The flag says that something stayed open.

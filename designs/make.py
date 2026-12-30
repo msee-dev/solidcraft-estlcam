@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the test designs with solidcraft-cli: make.py <path to solidcraft-cli>
 
-Writes package/estlcam-gcode/tests/*.sc, which the test cases there open.
+Writes package/estlcam-cam/tests/*.sc, which the test cases there open.
 """
 import json
 import pathlib
@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 root = pathlib.Path(__file__).parent.parent
-out = root / "package/estlcam-gcode/tests"
+out = root / "package/estlcam-cam/tests"
 
 
 def box(x, y, z, l, w, h, **more):
@@ -54,7 +54,7 @@ designs = {
     # A free-form outline.
     "spline": [
         ("sketch.create", {"plane": "XY", "name": "Form"}),
-        ("sketch.spline.fit_point", {"points": [[0, 0], [40, -10], [80, 5], [70, 45], [30, 55], [-5, 35]], "closed": True}),
+        ("sketch.spline.fit_point", {"points": [[0, 0], [40, -10], [80, 5], [70, 45], [30, 55], [-5, 35], [0, 0]]}),
         ("sketch.finish", {}),
         ("solid.extrude", {"distance": 12, "body_name": "Freiform"}),
     ],
@@ -84,3 +84,17 @@ for name, commands in designs.items():
         f.flush()
         done = subprocess.run([cli, "run", f.name, "--save", out / f"{name}.sc", "--quiet"], capture_output=True, text=True)
         print(name, "ok" if done.returncode == 0 else done.stdout + done.stderr)
+
+# What SolidCraft answers about two of them, for the plugin's own tests.
+answers = root / "plugin/tests/answers"
+answers.mkdir(exist_ok=True)
+for name, body in (("plate", "Platte"), ("chamfer", "Fase")):
+    if only and name not in only:
+        continue
+    said = {}
+    for command, params in (("document.inspect", {"timeline": False}), ("model.faces", {"body": body}), ("model.edges", {"body": body}),
+                            ("inspect.holes", {"body": body}), ("model.mesh", {"body": body, "tolerance": 0.01})):
+        done = subprocess.run([cli, "exec", "--in", out / f"{name}.sc", command, json.dumps(params)], capture_output=True, text=True, check=True)
+        said[command] = json.loads(done.stdout)
+    said["document.inspect"] = {"bodies": said["document.inspect"]["bodies"]}
+    (answers / f"{name}.json").write_text(json.dumps(said, separators=(",", ":")) + "\n")

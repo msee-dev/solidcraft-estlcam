@@ -1,6 +1,7 @@
-//! The milling preview: the workpiece as the movements leave it, and the paths, as meshes.
+//! The simulation: the workpiece as the movements leave it, and the paths, as meshes.
 
-use crate::cam::{arc_seg, Move, Op, OpKind};
+use crate::cam::{arc_seg, Move, Tool};
+use crate::drop::Shape;
 use crate::geom::*;
 
 #[derive(Default)]
@@ -10,9 +11,19 @@ pub struct Mesh {
     /// x, y, z per corner.
     pub points: Vec<[f64; 3]>,
     pub triangles: Vec<[u32; 3]>,
+    /// Edges drawn without a line.
+    pub plain: Vec<[u32; 2]>,
 }
 
 impl Mesh {
+    /// A quad drawn without its outline: the app leaves out a marked edge only between exactly two
+    /// triangles, so the quad gets a back, split along the other diagonal.
+    fn clean_quad(&mut self, q: [[f64; 3]; 4]) {
+        let n = self.points.len() as u32;
+        self.quad(q);
+        self.triangles.extend([[n, n + 3, n + 1], [n + 1, n + 3, n + 2]]);
+        self.plain.extend([[n, n + 1], [n + 1, n + 2], [n + 2, n + 3], [n + 3, n]]);
+    }
     fn quad(&mut self, q: [[f64; 3]; 4]) {
         let n = self.points.len() as u32;
         self.points.extend(q);
@@ -28,6 +39,7 @@ pub struct Stock {
     pub ny: usize,
     pub heights: Vec<f64>,
     pub bottom: f64,
+    pub top: f64,
 }
 
 impl Stock {
@@ -36,53 +48,95 @@ impl Stock {
         let (w, h) = (bbox[2] - bbox[0] + 2.0 * margin, bbox[3] - bbox[1] + 2.0 * margin);
         let cell = (w.max(h) / cells as f64).max(0.25);
         let (nx, ny) = ((w / cell).ceil() as usize, (h / cell).ceil() as usize);
-        Stock { origin: [bbox[0] - margin, bbox[1] - margin], cell, nx, ny, heights: vec![top; nx * ny], bottom }
+        Stock { origin: [bbox[0] - margin, bbox[1] - margin], cell, nx, ny, heights: vec![top; nx * ny], bottom, top }
     }
     pub fn center(&self, i: usize, j: usize) -> P2 {
         [self.origin[0] + (i as f64 + 0.5) * self.cell, self.origin[1] + (j as f64 + 0.5) * self.cell]
     }
-    fn sweep(&mut self, a: P2, b: P2, r: f64, z: f64) {
+    fn sweep(&mut self, a: [f64; 3], b: [f64; 3], r: f64, shape: Shape) {
         let index = |v: f64, k: usize, max: usize| (((v - self.origin[k]) / self.cell).max(0.0) as usize).min(max);
         let (i0, i1) = (index(a[0].min(b[0]) - r, 0, self.nx), index(a[0].max(b[0]) + r + self.cell, 0, self.nx));
         let (j0, j1) = (index(a[1].min(b[1]) - r, 1, self.ny), index(a[1].max(b[1]) + r + self.cell, 1, self.ny));
+        let (d, low) = ([b[0] - a[0], b[1] - a[1]], a[2].min(b[2]));
+        let l2 = d[0] * d[0] + d[1] * d[1];
         for j in j0..j1 {
             for i in i0..i1 {
                 let k = j * self.nx + i;
-                if self.heights[k] > z && point_seg(self.center(i, j), a, b) <= r {
-                    self.heights[k] = z;
+                if self.heights[k] <= low {
+                    continue;
+                }
+                let p = self.center(i, j);
+                let t = if l2 < 1e-12 { 1.0 } else { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) };
+                let away = (p[0] - a[0] - d[0] * t).hypot(p[1] - a[1] - d[1] * t);
+                if away <= r {
+                    let z = if l2 < 1e-12 { low } else { a[2] + (b[2] - a[2]) * t };
+                    self.heights[k] = self.heights[k].min(z + shape.rise(r, away));
                 }
             }
         }
     }
-    pub fn cut(&mut self, ops: &[Op]) {
-        for op in ops {
-            let r = op.tool.diameter / 2.0;
-            let mut at: Option<[f64; 3]> = None;
-            for m in &op.moves {
-                let to = m.to();
-                let from = at.unwrap_or(to);
-                at = Some(to);
-                if matches!(m, Move::Rapid(_)) {
+
+    /// Cuts with one tool. The error is a rapid move that would hit material.
+    pub fn cut(&mut self, tool: &Tool, moves: &[Move]) -> Result<(), String> {
+        let r = tool.diameter / 2.0;
+        let mut at: Option<[f64; 3]> = None;
+        let mut hit = None;
+        for m in moves {
+            let to = m.to();
+            let from = at.unwrap_or(to);
+            at = Some(to);
+            if matches!(m, Move::Rapid(_)) {
+                // Straight up the tool leaves the way it came.
+                if to[2] >= from[2] && dist([from[0], from[1]], [to[0], to[1]]) < 1e-9 {
                     continue;
                 }
-                let seg = match m {
-                    Move::Arc(_, c, cw, _) => arc_seg(from, to, *c, *cw),
-                    _ => Seg { a: [from[0], from[1]], b: [to[0], to[1]], bulge: 0.0 },
-                };
-                // Along a slope, in steps; a sideways move cuts no deeper than its higher end.
-                let slope = (from[2] - to[2]).abs() > 1e-6 && seg.len() > 1e-6;
-                let n = chords(&seg, 0.05).max(if slope { (seg.len() / self.cell).ceil() as usize } else { 1 });
-                for k in 0..n {
-                    let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
-                    let z = |t: f64| from[2] + (to[2] - from[2]) * t;
-                    let z = if seg.len() > 1e-6 { z(t0).max(z(t1)) } else { to[2] };
-                    self.sweep(seg.at(t0), seg.at(t1), r, z);
+                // A cell's middle may lie beside a pointed tip.
+                let slack = 0.05 + tool.form.rise(r, (0.71 * self.cell).min(r));
+                let n = (dist([from[0], from[1]], [to[0], to[1]]) / self.cell).ceil().max(1.0) as usize;
+                for k in 0..=n {
+                    let p = [0, 1, 2].map(|c| from[c] + (to[c] - from[c]) * k as f64 / n as f64);
+                    let c = |v: f64, k: usize| ((v - self.origin[k]) / self.cell).floor();
+                    let (i, j) = (c(p[0], 0), c(p[1], 1));
+                    let on = i >= 0.0 && j >= 0.0 && (i as usize) < self.nx && (j as usize) < self.ny;
+                    if on && self.heights[j as usize * self.nx + i as usize] > p[2] + slack {
+                        hit.get_or_insert(p);
+                    }
                 }
+                continue;
             }
+            if from[2].min(to[2]) >= self.top {
+                continue;
+            }
+            let seg = match m {
+                Move::Arc(_, c, cw, _) => arc_seg(from, to, *c, *cw),
+                _ => Seg { a: [from[0], from[1]], b: [to[0], to[1]], bulge: 0.0 },
+            };
+            let n = chords(&seg, 0.05);
+            let p = |k: usize| {
+                let t = k as f64 / n as f64;
+                let q = seg.at(t);
+                [q[0], q[1], from[2] + (to[2] - from[2]) * t]
+            };
+            (0..n).for_each(|k| self.sweep(p(k), p(k + 1), r, tool.form));
         }
-        for h in &mut self.heights {
-            *h = if *h <= self.bottom + 1e-3 { self.bottom } else { (*h * 100.0).round() / 100.0 };
+        match hit {
+            Some(p) => Err(format!("Eilgang durch Material bei X{:.2} Y{:.2} Z{:.2} (Modell)", p[0], p[1], p[2])),
+            None => Ok(()),
         }
+    }
+
+    /// Heights for the picture: small steps, as on ramps, join the nearest large level.
+    pub fn rounded(&self) -> Stock {
+        let mut count = std::collections::BTreeMap::<i64, usize>::new();
+        let key = |h: f64| (h.max(self.bottom) * 100.0).round() as i64;
+        self.heights.iter().for_each(|h| *count.entry(key(*h)).or_default() += 1);
+        let levels: Vec<i64> = count.into_iter().filter(|c| c.1 * 200 > self.heights.len()).map(|c| c.0).collect();
+        let round = |h: &f64| {
+            let k = key(*h);
+            let near = levels.iter().copied().min_by_key(|l| (l - k).abs()).filter(|l| (l - k).abs() <= 30);
+            if *h <= self.bottom + 1e-3 { self.bottom } else { near.unwrap_or((k + 12) / 25 * 25) as f64 / 100.0 }
+        };
+        Stock { heights: self.heights.iter().map(round).collect(), ..*self }
     }
 
     pub fn mesh(&self, name: &str) -> Mesh {
@@ -114,8 +168,8 @@ impl Stock {
                     done[row * self.nx + i..row * self.nx + i1].fill(true);
                 }
                 let (a, b, c, d, u) = (x(i), x(i1), y(j), y(j1), self.bottom);
-                m.quad([[a, c, z], [b, c, z], [b, d, z], [a, d, z]]);
-                m.quad([[a, c, u], [a, d, u], [b, d, u], [b, c, u]]);
+                m.clean_quad([[a, c, z], [b, c, z], [b, d, z], [a, d, z]]);
+                m.clean_quad([[a, c, u], [a, d, u], [b, d, u], [b, c, u]]);
             }
         }
         // Walls between neighbours, joined along straight runs of the same step.
@@ -139,7 +193,8 @@ impl Stock {
                     let p = |k: usize, z: f64| if flip { [x(k), y(line), z] } else { [x(line), y(k), z] };
                     let q = [p(start, s.0.min(s.1)), p(k, s.0.min(s.1)), p(k, s.0.max(s.1)), p(start, s.0.max(s.1))];
                     // Facing the lower side.
-                    m.quad(if (s.0 > s.1) != flip { q } else { [q[3], q[2], q[1], q[0]] });
+                    let q = if (s.0 > s.1) != flip { q } else { [q[3], q[2], q[1], q[0]] };
+                    if (s.0 - s.1).abs() < 0.6 { m.clean_quad(q) } else { m.quad(q) }
                 }
             }
         }
@@ -147,63 +202,60 @@ impl Stock {
     }
 }
 
-/// Paths by kind of cut and rapid moves, as thin bars. Beyond `limit` bars only the deepest pass
-/// of each cut is drawn; the flag says so.
-pub fn paths(ops: &[Op], width: f64, limit: usize) -> (Vec<Mesh>, bool) {
+/// One operation's paths as thin bars: rapid moves, moves down or on a slope, and cuts. Beyond
+/// `limit` bars only the deepest of passes above each other are drawn; the flag says so.
+pub fn paths(moves: &[Move], width: f64, limit: usize) -> (Vec<Mesh>, bool) {
     type Bar = ([f64; 3], [f64; 3]);
-    let collect = |deepest_only: bool| {
-        let mut groups: Vec<(&str, [f64; 3], Vec<Bar>)> = vec![
-            ("Eilgang", [0.95, 0.80, 0.10], vec![]),
-            ("Bohren", [0.80, 0.20, 0.80], vec![]),
-            ("Taschen", [0.10, 0.45, 0.95], vec![]),
-            ("Ausschnitte", [0.95, 0.45, 0.10], vec![]),
-            ("Aussenkontur", [0.10, 0.70, 0.30], vec![]),
-        ];
+    let place = |a: [f64; 3], b: [f64; 3]| [a[0], a[1], b[0], b[1]].map(|v| (v * 10.0).round() as i32);
+    let mut deepest = std::collections::HashMap::new();
+    for w in moves.windows(2) {
+        let (a, b) = (w[0].to(), w[1].to());
+        let z = deepest.entry(place(a, b)).or_insert(f64::MAX);
+        *z = a[2].min(b[2]).min(*z);
+    }
+    let collect = |all: bool| {
+        let mut groups: [(&str, [f64; 3], Vec<Bar>); 3] =
+            [("Eilgang", [0.95, 0.80, 0.10], vec![]), ("Eintauchen", [0.85, 0.15, 0.15], vec![]), ("Schnitt", [0.10, 0.40, 0.95], vec![])];
         let mut at: Option<[f64; 3]> = None;
-        for op in ops {
-            let deepest = op.moves.iter().map(|m| m.to()[2]).fold(f64::MAX, f64::min);
-            let group = match op.kind {
-                OpKind::Drill => 1,
-                OpKind::Pocket => 2,
-                OpKind::Cutout => 3,
-                OpKind::Outline => 4,
+        for m in moves {
+            let to = m.to();
+            let from = at.unwrap_or(to);
+            at = Some(to);
+            let group = match m {
+                Move::Rapid(_) => 0,
+                _ if from[2] - to[2] > 1e-6 => 1,
+                _ => 2,
             };
-            for m in &op.moves {
-                let to = m.to();
-                let from = at.unwrap_or(to);
-                at = Some(to);
-                let cut = !matches!(m, Move::Rapid(_));
-                if deepest_only && cut && op.kind != OpKind::Drill && from[2].min(to[2]) > deepest + 1e-3 {
-                    continue;
-                }
-                let seg = match m {
-                    Move::Arc(_, c, cw, _) => arc_seg(from, to, *c, *cw),
-                    _ => Seg { a: [from[0], from[1]], b: [to[0], to[1]], bulge: 0.0 },
+            if !all && deepest.get(&place(from, to)).is_some_and(|z| from[2].min(to[2]) > z + 1e-3) {
+                continue;
+            }
+            let seg = match m {
+                Move::Arc(_, c, cw, _) => arc_seg(from, to, *c, *cw),
+                _ => Seg { a: [from[0], from[1]], b: [to[0], to[1]], bulge: 0.0 },
+            };
+            let count = chords(&seg, 0.08);
+            for k in 0..count {
+                let p = |t: f64| {
+                    let q = seg.at(t);
+                    [q[0], q[1], from[2] + (to[2] - from[2]) * t]
                 };
-                let count = chords(&seg, 0.08);
-                for k in 0..count {
-                    let p = |t: f64| {
-                        let q = seg.at(t);
-                        [q[0], q[1], from[2] + (to[2] - from[2]) * t]
-                    };
-                    let bar = (p(k as f64 / count as f64), p((k + 1) as f64 / count as f64));
-                    if (0..3).any(|i| (bar.0[i] - bar.1[i]).abs() > 1e-4) {
-                        groups[if cut { group } else { 0 }].2.push(bar);
-                    }
+                let bar = (p(k as f64 / count as f64), p((k + 1) as f64 / count as f64));
+                if (0..3).any(|i| (bar.0[i] - bar.1[i]).abs() > 1e-4) {
+                    groups[group].2.push(bar);
                 }
             }
         }
         groups
     };
-    let size = |g: &[(&str, [f64; 3], Vec<Bar>)]| g.iter().map(|g| g.2.len()).sum::<usize>();
-    let mut groups = collect(false);
+    let size = |g: &[(&str, [f64; 3], Vec<Bar>); 3]| g.iter().map(|g| g.2.len()).sum::<usize>();
+    let mut groups = collect(true);
     let reduced = size(&groups) > limit;
     if reduced {
-        groups = collect(true);
-        let mut left = limit;
-        for g in groups.iter_mut().rev() {
-            g.2.truncate(left);
-            left -= g.2.len();
+        groups = collect(false);
+        // Still too many: every n-th, evenly.
+        let every = size(&groups).div_ceil(limit).max(1);
+        if every > 1 {
+            groups.iter_mut().for_each(|g| g.2 = g.2.iter().step_by(every).copied().collect());
         }
     }
     let mut out = Vec::new();
@@ -212,13 +264,51 @@ pub fn paths(ops: &[Op], width: f64, limit: usize) -> (Vec<Mesh>, bool) {
         for (i, chunk) in bars.chunks(2500).enumerate() {
             let name = if i == 0 { name.to_string() } else { format!("{name} {}", i + 1) };
             let mut m = Mesh { name, color, ..Mesh::default() };
-            for (a, b) in chunk {
-                bar(&mut m, *a, *b, width);
-            }
+            chunk.iter().for_each(|(a, b)| bar(&mut m, *a, *b, width));
             out.push(m);
         }
     }
     (out, reduced)
+}
+
+/// A tool as a solid with its tip at `at`.
+pub fn tool_mesh(tool: &Tool, at: [f64; 3], length: f64) -> Mesh {
+    let mut m = Mesh { name: "Werkzeug".into(), color: [0.75, 0.75, 0.80], ..Mesh::default() };
+    const N: u32 = 24;
+    let r = tool.diameter / 2.0;
+    let mut profile: Vec<(f64, f64)> = match tool.form {
+        Shape::Flat => vec![(r, 0.0)],
+        Shape::Ball => (1..=8).map(|k| (r * (k as f64 / 8.0 * std::f64::consts::FRAC_PI_2).sin(), 0.0)).map(|(d, _)| (d, tool.form.rise(r, d))).collect(),
+        Shape::Bull(c) => std::iter::once((r - c, 0.0)).chain((1..=6).map(|k| r - c + c * (k as f64 / 6.0 * std::f64::consts::FRAC_PI_2).sin()).map(|d| (d, tool.form.rise(r, d)))).collect(),
+        Shape::Cone { tip, .. } => vec![(tip, 0.0), (r, tool.form.rise(r, r))],
+    };
+    profile.retain(|p| p.0 > 1e-6);
+    let flutes = tool.flute_length.min(length).max(profile[profile.len() - 1].1);
+    profile.push((r, flutes));
+    if length > flutes + 0.1 {
+        profile.extend([(tool.shank / 2.0, flutes), (tool.shank / 2.0, length)]);
+    }
+    m.points.push(at);
+    for (d, z) in &profile {
+        for k in 0..N {
+            let (s, c) = (k as f64 / N as f64 * std::f64::consts::TAU).sin_cos();
+            m.points.push([at[0] + d * c, at[1] + d * s, at[2] + z]);
+        }
+    }
+    let rings = profile.len() as u32;
+    for k in 0..N {
+        let n = (k + 1) % N;
+        m.triangles.push([0, 1 + n, 1 + k]);
+        for ring in 0..rings - 1 {
+            let (a, b) = (1 + ring * N, 1 + (ring + 1) * N);
+            m.triangles.extend([[a + k, a + n, b + n], [a + k, b + n, b + k]]);
+        }
+    }
+    let lid = m.points.len() as u32;
+    m.points.push([at[0], at[1], at[2] + length]);
+    let last = 1 + (rings - 1) * N;
+    (0..N).for_each(|k| m.triangles.push([lid, last + k, last + (k + 1) % N]));
+    m
 }
 
 /// A closed three-sided bar.
@@ -244,4 +334,8 @@ fn bar(m: &mut Mesh, a: [f64; 3], b: [f64; 3], width: f64) {
         m.triangles.extend([[i, j, j + 3], [i, j + 3, i + 3]]);
     }
     m.triangles.extend([[n, n + 2, n + 1], [n + 3, n + 4, n + 5]]);
+    for k in 0..3 {
+        let next = (k + 1) % 3;
+        m.plain.extend([[n + k, n + next], [n + 3 + k, n + 3 + next], [n + k, n + 3 + k]]);
+    }
 }

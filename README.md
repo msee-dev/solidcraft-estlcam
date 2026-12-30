@@ -1,94 +1,78 @@
-# Estlcam G-Code für SolidCraft
+# Estlcam CAM für SolidCraft
 
-SolidCraft-Plugin, das aus 2,5D-Körpern **fertigen G-Code für die Estlcam-Steuerung** erzeugt und das
-Ergebnis vorher als **Fräsvorschau** in der Ansicht zeigt. Estlcam muss die Bahnen nicht mehr berechnen,
-nur noch das Programm abfahren.
-
-> **Vor dem ersten Einsatz:** Der G-Code ist in Software geprüft (siehe [Prüfungen](#prüfungen)), aber
-> weder in Estlcam geladen noch auf einer Maschine gefahren. Bitte zuerst die Vorschau in Estlcam ansehen
-> und einen Luftschnitt mit hochgesetztem Z-Nullpunkt fahren.
+Ein CAM-Arbeitsbereich in SolidCraft, der fertigen G-Code für Estlcam schreibt. Der Ablauf ist wie in Fusion 360:
+Setup → Operationen → Simulation → Postprozessor.
 
 ## Installieren
 
-1. `estlcam-gcode-<version>.zip` aus `dist/` nehmen (bauen: siehe unten).
-2. In SolidCraft **Preferences > Plugins** das Paket installieren.
-3. Beim Bestätigen den Ordner wählen, in den das Plugin die `.nc`-Dateien schreiben darf. Auf andere
-   Ordner und auf das Netz hat es keinen Zugriff.
+1. `./build.sh` baut `dist/estlcam-cam-0.1.0.zip`.
+2. In SolidCraft (ab 0.78) unter **Plugins** das Zip installieren.
+3. Bei der Freigabe zwei Ordner wählen: `gcode` (Programme und Einrichteblatt) und `werkzeuge` (`werkzeuge.csv`).
+4. Den Arbeitsbereich **Fertigen** öffnen.
 
-Benötigt SolidCraft 0.78.0 oder neuer.
+## Ablauf
 
-## Benutzen
+1. **Setup**: Körper, Z-Achse, Material, Rohteilaufmaß, Nullpunkt, Sicherheitshöhe. Die Vorschau zeigt Rohteil und Nullpunkt.
+2. **Operationen** anlegen. Jede hat Werkzeug, Schnittwerte, Geometrie, Durchgänge und Verknüpfung und zeigt ihre Bahnen als
+   Vorschau: Eilgang gelb, Eintauchen rot, Schnitt blau.
+3. **CAM-Browser**: bearbeiten, duplizieren, löschen, verschieben, unterdrücken, Werkzeug zuordnen, neu berechnen.
+4. **Simulation**: Werkstück und Werkzeug bei 0 bis 100 % der Laufzeit, oder alle Bahnen mit einer Farbe je Werkzeug.
+5. **Postprozessor**: `.nc` und ein Einrichteblatt (HTML), auf Wunsch je Werkzeug eine Datei.
 
-1. **File > Estlcam G-Code** öffnen, Körper anklicken (oder leer lassen: alle sichtbaren).
-2. Fräser, Zustellung, Nullpunkt und Stege einstellen. Mit eingeschaltetem **Preview** rechnet SolidCraft
-   die Vorschau bei jeder Änderung neu.
-3. **G-Code speichern** schreibt `<Dateiname>.nc` in den freigegebenen Ordner. Eine gleichnamige Datei wird
-   überschrieben. Die Zeichnung bleibt unverändert.
-4. In Estlcam müssen CNC-Programme auf **mm** und **mm/min** eingestellt sein.
+| Operation | Werkzeuge | Ohne Auswahl |
+| --- | --- | --- |
+| Planfräsen | Planfräser, Schaftfräser, Torusfräser | Aufmaß oben |
+| 2D-Tasche | Schaftfräser, Torusfräser | alle Taschen und kleinen Durchbrüche |
+| 2D-Kontur | Schaftfräser, Torusfräser | Außenkontur, mit Haltestegen |
+| 2D-Fase | V-Fräser, Gravierstichel, Zentrierbohrer | alle Fasen und Senkungen |
+| Bohren, Zentrieren | Bohrer; Zentrierbohrer, V-Fräser | Löcher mit dem Durchmesser des Bohrers |
+| 3D-Schruppen | Schaftfräser, Torusfräser | ganzes Rohteil |
+| 3D-Parallel | Kugelfräser, Torusfräser | geneigte Flächen |
 
-### Fräsvorschau
+## Werkzeugbibliothek
 
-| Farbe | Bedeutung |
-|---|---|
-| Gelb | Eilgang |
-| Violett | Bohren |
-| Blau | Taschen |
-| Orange | Durchbrüche und Ausschnitte |
-| Grün | Außenkontur |
+- Acht Typen: Schaft-, Torus-, Kugel-, V- und Planfräser, Gravierstichel, Bohrer, Zentrierbohrer.
+- Je Werkzeug: Geometrie samt Schneidenlänge, Schaft und Ausspannlänge, Hersteller, Artikelnummer und Schnittwerte für acht
+  Materialien. Das Setup wählt das Material; ein Wert in der Operation geht vor.
+- **Aus Katalog** übernimmt gängige Größen. Import und Export laufen über `werkzeuge.csv` (Semikolon, Dezimalkomma, UTF-8);
+  der Import ersetzt Werkzeuge mit gleicher Nummer. Platz ist für etwa 120 Werkzeuge.
+- **Die Schnittwerte sind gerechnete Startwerte, keine Herstellerangaben.** Vor dem Fräsen an Maschine und Fräser anpassen.
 
-Neben dem Teil liegt das **simulierte Werkstück**: die Platte, wie sie nach dem Programm aussieht, mit
-Stegen und Resten in den Ecken. Es ist in höchstens 200 × 200 Zellen gerechnet, Wände sehen deshalb stufig
-aus. Bei sehr langen Programmen zeigt die Vorschau nur den tiefsten Durchgang.
+## Fräser zuordnen
 
-## Was gefräst wird
+- In der Operation das Werkzeug wählen oder **Automatisch**: das größte, das nichts stehen lässt und nirgends anstößt.
+- **Werkzeug zuordnen** ändert mehrere Bahnen auf einmal: die Zeilen im CAM-Browser, alle, eine einzelne, oder überall, wo ein
+  bestimmtes Werkzeug verwendet wird. Passt es bei einer nicht, bleibt alles, wie es war.
+- Die Bibliothek zeigt unter „Verwendet in“, welche Operationen ein Werkzeug benutzen.
+- Der Entwurf behält eine Kopie des Werkzeugs. Änderungen in der Bibliothek übernimmt **Neu berechnen**.
 
-- Außenkonturen, Ausschnitte, Taschen mit Inseln, Absätze, zum Rand offene Taschen und Löcher
-- Reihenfolge: Bohrungen, Taschen von oben nach unten, Durchbrüche, Außenkonturen
-- Eintauchen über eine 3°-Rampe; nur wo dafür kein Platz ist, senkrecht
-- Runde Löcher wahlweise gebohrt, je Durchmesser mit eigenem Werkzeugwechsel
+## Was geprüft wird
 
-Fasen, Rundungen, Senkungen, 3D-Flächen und Hinterschnitte werden nicht gefräst. Das Plugin bricht dann mit
-einer Meldung ab, ebenso wenn der Fräser nicht überall hineinpasst. **Trotzdem erzeugen** übergeht das.
-
-Vor dem Schreiben prüft das Plugin alle Bewegungen gegen die Querschnitte der Körper. Würde eine ins Teil
-schneiden, entsteht kein G-Code; das lässt sich nicht abschalten. Spannmittel und Fräserlänge kennt es nicht.
-
-Verschachtelte, verschobene Komponenten bitte einzeln öffnen und dort fräsen.
+Vor jeder Ausgabe: kein Schnitt ins Teil, kein Schaft am Teil, Zustellung und Tiefe passen zu Schneide und Ausspannung, kein
+Eilgang durch Material. Sonst wird nichts geschrieben. Spannmittel, Maschinenbett und Spannzange kennt das Plugin nicht.
 
 ## G-Code
 
-`G00`, `G01`, `G02`, `G03`, `M03`, `M05`, `M06`; ein G- oder M-Wort je Zeile, absolute Koordinaten, Bögen mit
-`I`/`J` und höchstens 180°, keine Zyklen.
+Nur G00 bis G03, M03, M05 und M06; ein Befehl je Zeile, absolute Koordinaten in mm, Bögen mit I/J bis 180°. Ein Programm mit mehr als
+20 000 Bewegungen wird auf mehrere Dateien verteilt, weil SolidCraft höchstens 1 MiB je Datei schreibt.
 
-```
-(Platte.nc)
-G00 Z5
-M06 T1 (Fraeser D6)
-M03 S18000
-G00 Z5
-(Tasche 50.0 x 40.0, Tiefe 8.00)
-G00 X33.68 Y30.995
-```
+## Grenzen
 
-## Bauen
+- Nicht in Estlcam selbst und nicht an einer Maschine erprobt. Das erste Programm in der Luft fahren.
+- Es fehlen: adaptives Räumen, Restmaterialbearbeitung, 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift,
+  4./5. Achse.
+- Alle Körper eines Setups müssen gleich dick sein und auf einer Höhe liegen.
+- Die Automatik wählt nur nach Geometrie, nicht nach Laufzeit.
 
-Braucht Rust mit dem Ziel `wasm32-unknown-unknown`, `wasm-tools` und Python 3.
+## Entwickeln
+
+`./build.sh` braucht Rust mit `wasm32-unknown-unknown`, `wasm-tools` und Python 3. Danach mit SolidCrafts CLI:
 
 ```sh
-rustup target add wasm32-unknown-unknown
-cargo install wasm-tools
-./build.sh          # Tests, WebAssembly, dist/estlcam-gcode-<version>.zip
+python3 designs/make.py <solidcraft-cli>     # Testteile und aufgezeichnete Antworten
+solidcraft-cli plugin check package/estlcam-cam
+python3 check_parts.py <solidcraft-cli>      # braucht numpy
 ```
 
-| Datei | Inhalt |
-|---|---|
-| `plugin/src/model.rs` | Körper lesen, Konturen und Taschen finden |
-| `plugin/src/cam.rs` | Fräsbahnen, Stege, Bohren, Kollisionsprüfung |
-| `plugin/src/post.rs` | G-Code für Estlcam |
-| `plugin/src/sim.rs` | Fräsvorschau |
-| `plugin/src/lib.rs` | Dialogwerte, Ablauf, Anbindung an SolidCraft |
-| `gen_manifest.py` | Dialogfelder und `plugin.json` |
-
-## Prüfungen
-
-PRUEFUNGEN
+`check_parts.py` installiert das Zip, fräst Testteile in SolidCraft und vergleicht das Ergebnis des G-Codes mit einem unabhängigen
+Simulator. Formulare und Panels stehen in `gen_manifest.py`, die Rechnung in `plugin/src/cam.rs`, der Dialekt in `plugin/src/post.rs`.

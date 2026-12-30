@@ -1,3 +1,5 @@
 plugin/target/
 dist/
 __pycache__/
+package/estlcam-cam/plugin.wasm
+*.sc.bak

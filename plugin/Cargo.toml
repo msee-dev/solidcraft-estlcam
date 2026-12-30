@@ -1,8 +1,8 @@
 [package]
-name = "estlcam-gcode"
+name = "estlcam-cam"
 version = "0.1.0"
 edition = "2021"
-description = "Estlcam G-code with a milling preview, as a SolidCraft plugin"
+description = "CAM for Estlcam inside SolidCraft: setups, operations, simulation, G-code"
 publish = false
 
 [workspace]

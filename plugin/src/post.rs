@@ -4,7 +4,7 @@
 //! per line, every G word written out, arcs with I and J from the start point, no cycles. Tool
 //! changes follow Estlcam 12: `M06 T1 (name)`. All coordinates are absolute, in mm.
 
-use crate::cam::{arc_seg, Move, Op};
+use crate::cam::{arc_seg, Move, Tool};
 use crate::geom::P2;
 
 /// Letters a controller and an old code page both read; no nested brackets.
@@ -34,13 +34,36 @@ fn n(v: f64) -> String {
     if t == "-0" { "0".into() } else { t.into() }
 }
 
-pub struct Program {
-    pub text: String,
-    pub minutes: f64,
+/// The speed assumed for rapid moves, in mm/min. Only the times shown depend on it.
+pub const RAPID: f64 = 3000.0;
+
+/// How long the movements take, in minutes, without acceleration.
+pub fn minutes(moves: &[Move]) -> f64 {
+    let mut at: Option<[f64; 3]> = None;
+    let mut sum = 0.0;
+    for m in moves {
+        let to = m.to();
+        let from = at.unwrap_or(to);
+        at = Some(to);
+        let way = (0..3).map(|k| (to[k] - from[k]).powi(2)).sum::<f64>().sqrt();
+        sum += match m {
+            Move::Rapid(_) => way / RAPID,
+            Move::Line(_, f) => way / f,
+            Move::Arc(_, c, cw, f) => arc_seg(from, to, *c, *cw).len() / f,
+        };
+    }
+    sum
+}
+
+/// One operation of a program.
+pub struct Step<'a> {
+    pub name: &'a str,
+    pub tool: &'a Tool,
+    pub moves: &'a [Move],
 }
 
 /// `zero` is the workpiece zero in the model's coordinates.
-pub fn write(title: &str, notes: &[String], ops: &[Op], zero: [f64; 3], safe: f64) -> Program {
+pub fn write(title: &str, notes: &[String], steps: &[Step], zero: [f64; 3], safe: f64) -> String {
     let mut text = String::new();
     let mut line = |s: String| {
         text.push_str(&s);
@@ -50,24 +73,27 @@ pub fn write(title: &str, notes: &[String], ops: &[Op], zero: [f64; 3], safe: f6
     for note in notes {
         line(format!("({})", plain(note)));
     }
-    let mut minutes = 0.0;
     let mut tool = None;
+    let mut rpm = 0;
     let mut at: Option<[f64; 3]> = None;
-    for op in ops {
+    for op in steps {
+        if tool == Some(op.tool.number) && rpm != op.tool.rpm {
+            line(format!("M03 S{}", op.tool.rpm));
+        }
+        rpm = op.tool.rpm;
         if tool != Some(op.tool.number) {
             line(format!("G00 Z{}", n(safe - zero[2])));
             if tool.is_some() {
                 line("M05".into());
             }
-            let kind = if op.tool.drill { "Bohrer" } else { "Fraeser" };
-            line(format!("M06 T{} ({kind} D{})", op.tool.number, n(op.tool.diameter)));
+            line(format!("M06 T{} ({} D{})", op.tool.number, plain(&op.tool.name), n(op.tool.diameter)));
             line(format!("M03 S{}", op.tool.rpm));
             line(format!("G00 Z{}", n(safe - zero[2])));
             tool = Some(op.tool.number);
             at = None;
         }
-        line(format!("({})", plain(&op.name)));
-        for m in &op.moves {
+        line(format!("({})", plain(op.name)));
+        for m in op.moves {
             let to = m.to();
             let p = [to[0] - zero[0], to[1] - zero[1], to[2] - zero[2]];
             let mut words = String::new();
@@ -77,23 +103,19 @@ pub fn write(title: &str, notes: &[String], ops: &[Op], zero: [f64; 3], safe: f6
                 }
             }
             let from = at.unwrap_or(to);
-            let way = (0..3).map(|k| (to[k] - from[k]).powi(2)).sum::<f64>().sqrt();
             match m {
                 Move::Rapid(_) => {
-                    minutes += way / 3000.0;
                     if !words.is_empty() {
                         line(format!("G00{words}"));
                     }
                 }
                 Move::Line(_, f) => {
-                    minutes += way / f;
                     if !words.is_empty() {
                         line(format!("G01{words} F{f:.0}"));
                     }
                 }
                 Move::Arc(_, c, cw, f) => {
                     let seg = arc_seg(from, to, *c, *cw);
-                    minutes += seg.len() / f;
                     if seg.radius() > 1000.0 || seg.radius() < 0.02 || seg.len() < 0.02 {
                         // Too flat or too small for the rounding of an arc's centre.
                         let count = crate::geom::chords(&seg, 0.005);
@@ -116,5 +138,5 @@ pub fn write(title: &str, notes: &[String], ops: &[Op], zero: [f64; 3], safe: f6
     }
     line(format!("G00 Z{}", n(safe - zero[2])));
     line("M05".into());
-    Program { text, minutes }
+    text
 }

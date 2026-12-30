@@ -1,0 +1,325 @@
+{
+ "ui_version": 1,
+ "panels": [
+  {
+   "id": "browser",
+   "title": "CAM-Browser",
+   "zones": [
+    "left",
+    "right",
+    "bottom"
+   ],
+   "layout": {
+    "root": 0,
+    "nodes": [
+     {
+      "widget": {
+       "group": [
+        1,
+        2,
+        3
+       ]
+      }
+     },
+     {
+      "widget": {
+       "toolbar": [
+        {
+         "label": "Bearbeiten",
+         "icon": null,
+         "entry": "edit"
+        },
+        {
+         "label": "Duplizieren",
+         "icon": null,
+         "entry": "copy"
+        },
+        {
+         "label": "Löschen",
+         "icon": null,
+         "entry": "delete"
+        }
+       ]
+      }
+     },
+     {
+      "widget": {
+       "toolbar": [
+        {
+         "label": "Werkzeug zuordnen",
+         "icon": null,
+         "entry": "assign-open"
+        },
+        {
+         "label": "Hoch",
+         "icon": null,
+         "entry": "up"
+        },
+        {
+         "label": "Runter",
+         "icon": null,
+         "entry": "down"
+        },
+        {
+         "label": "Unterdrücken",
+         "icon": null,
+         "entry": "toggle"
+        },
+        {
+         "label": "Neu berechnen",
+         "icon": null,
+         "entry": "recalc"
+        }
+       ]
+      }
+     },
+     {
+      "widget": {
+       "table": {
+        "bind": "/ops",
+        "row_id": "id",
+        "columns": [
+         {
+          "key": "name",
+          "label": "Operation",
+          "unit": null
+         },
+         {
+          "key": "tool",
+          "label": "Werkzeug",
+          "unit": null
+         },
+         {
+          "key": "time",
+          "label": "Zeit",
+          "unit": null
+         },
+         {
+          "key": "state",
+          "label": "Status",
+          "unit": null
+         }
+        ],
+        "select": "multi",
+        "on_select": null,
+        "on_edit": "edit"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "id": "tools",
+   "title": "Werkzeugbibliothek",
+   "zones": [
+    "bottom",
+    "right",
+    "left"
+   ],
+   "layout": {
+    "root": 0,
+    "nodes": [
+     {
+      "widget": {
+       "group": [
+        1,
+        2
+       ]
+      }
+     },
+     {
+      "widget": {
+       "toolbar": [
+        {
+         "label": "Neu",
+         "icon": null,
+         "entry": "tool-new"
+        },
+        {
+         "label": "Aus Katalog",
+         "icon": null,
+         "entry": "catalog-open"
+        },
+        {
+         "label": "Bearbeiten",
+         "icon": null,
+         "entry": "tool-edit"
+        },
+        {
+         "label": "Materialwerte",
+         "icon": null,
+         "entry": "tool-data-open"
+        },
+        {
+         "label": "Duplizieren",
+         "icon": null,
+         "entry": "tool-copy"
+        },
+        {
+         "label": "Löschen",
+         "icon": null,
+         "entry": "tool-delete"
+        },
+        {
+         "label": "Import CSV",
+         "icon": null,
+         "entry": "tool-import"
+        },
+        {
+         "label": "Export CSV",
+         "icon": null,
+         "entry": "tool-export"
+        }
+       ]
+      }
+     },
+     {
+      "widget": {
+       "table": {
+        "bind": "/tools",
+        "row_id": "id",
+        "columns": [
+         {
+          "key": "number",
+          "label": "Nr.",
+          "unit": null
+         },
+         {
+          "key": "name",
+          "label": "Name",
+          "unit": null
+         },
+         {
+          "key": "kind",
+          "label": "Typ",
+          "unit": null
+         },
+         {
+          "key": "diameter",
+          "label": "Ø mm",
+          "unit": null
+         },
+         {
+          "key": "flutes",
+          "label": "Z",
+          "unit": null
+         },
+         {
+          "key": "flute_length",
+          "label": "Schneide",
+          "unit": null
+         },
+         {
+          "key": "rpm",
+          "label": "U/min",
+          "unit": null
+         },
+         {
+          "key": "feed",
+          "label": "Vorschub",
+          "unit": null
+         },
+         {
+          "key": "plunge",
+          "label": "Eintauchen",
+          "unit": null
+         },
+         {
+          "key": "step_down",
+          "label": "Zustellung",
+          "unit": null
+         },
+         {
+          "key": "used",
+          "label": "Verwendet in",
+          "unit": null
+         }
+        ],
+        "select": "single",
+        "on_select": null,
+        "on_edit": "tool-edit"
+       }
+      }
+     }
+    ]
+   },
+   "initially_visible": false
+  }
+ ],
+ "workspaces": [
+  {
+   "id": "cam",
+   "name": "Fertigen",
+   "icon": "ws_design",
+   "applies_to": [
+    "part",
+    "assembly"
+   ],
+   "ribbon": [
+    {
+     "name": "Fräsen",
+     "groups": [
+      {
+       "name": "Setup",
+       "entries": [
+        "setup"
+       ]
+      },
+      {
+       "name": "2D",
+       "entries": [
+        "face",
+        "pocket",
+        "contour",
+        "chamfer"
+       ]
+      },
+      {
+       "name": "Bohren",
+       "entries": [
+        "drill"
+       ]
+      },
+      {
+       "name": "3D",
+       "entries": [
+        "rough",
+        "parallel"
+       ]
+      },
+      {
+       "name": "Aktionen",
+       "entries": [
+        "simulate",
+        "post"
+       ]
+      },
+      {
+       "name": "Verwalten",
+       "entries": [
+        "assign",
+        "tools",
+        "catalog",
+        "tool"
+       ]
+      }
+     ]
+    }
+   ],
+   "panels": [
+    [
+     "left",
+     [
+      "browser"
+     ]
+    ]
+   ],
+   "builtin_panels": [
+    "browser"
+   ],
+   "on_enter": "enter",
+   "on_exit": null
+  }
+ ]
+}

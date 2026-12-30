@@ -1,0 +1,292 @@
+//! The tool library: types, geometry, cutting data per material, the catalogue, and CSV files.
+
+use crate::cam::Tool;
+use crate::drop::Shape;
+use crate::{number, text};
+use serde_json::{json, Map, Value};
+
+pub const END: &str = "Schaftfräser";
+pub const BULL: &str = "Torusfräser";
+pub const BALL: &str = "Kugelfräser";
+pub const V: &str = "V-Fräser";
+pub const ENGRAVER: &str = "Gravierstichel";
+pub const FACE: &str = "Planfräser";
+pub const DRILL: &str = "Bohrer";
+pub const SPOT: &str = "Zentrierbohrer";
+pub const KINDS: [&str; 8] = [END, BULL, BALL, V, ENGRAVER, FACE, DRILL, SPOT];
+
+/// Name, cutting speed in m/min, chip per tooth and cut depth as parts of the diameter.
+///
+/// These are cautious general starting values for hobby and light routers, not a maker's data.
+struct Material(&'static str, f64, f64, f64);
+
+const MATERIALS: [Material; 8] = [
+    Material("Weichholz", 500.0, 0.010, 0.50),
+    Material("Hartholz", 400.0, 0.008, 0.40),
+    Material("MDF / Multiplex", 450.0, 0.010, 0.50),
+    Material("Kunststoff (POM, PE)", 300.0, 0.010, 0.50),
+    Material("Acrylglas", 250.0, 0.008, 0.30),
+    Material("Aluminium", 150.0, 0.004, 0.15),
+    Material("Messing", 120.0, 0.004, 0.15),
+    Material("GFK / CFK", 150.0, 0.005, 0.25),
+];
+
+pub fn is_material(name: &str) -> bool {
+    MATERIALS.iter().any(|m| m.0 == name)
+}
+
+/// Fastest spindle speed that the starting values use.
+const MAX_RPM: f64 = 24000.0;
+
+/// `[rpm, feed, plunge, step down, step over in %]` to start from.
+fn starting_values(kind: &str, d: f64, flutes: f64, m: &Material) -> [f64; 5] {
+    let drill = kind == DRILL || kind == SPOT;
+    let speed = if drill { m.1 / 5.0 } else { m.1 };
+    let rpm = ((speed * 1000.0 / (std::f64::consts::PI * d)).min(MAX_RPM) / 100.0).round().max(10.0) * 100.0;
+    // Thin and pointed tools cut with little of their diameter.
+    let effective = match kind {
+        V => d * 0.5,
+        ENGRAVER => d * 0.2,
+        FACE => d * 0.3,
+        _ => d,
+    };
+    let chip = (m.2 * effective).clamp(0.003, 0.12);
+    let feed = (rpm * chip * if drill { 1.0 } else { flutes } / 10.0).round().max(2.0) * 10.0;
+    let plunge = if drill { feed } else { (feed * 0.25 / 10.0).round().max(1.0) * 10.0 };
+    let down = match kind {
+        FACE => (m.3 * 2.0).min(1.0),
+        DRILL => d,
+        SPOT => d * 0.25,
+        _ => m.3 * effective,
+    };
+    let over = match kind {
+        BALL => 8.0,
+        FACE => 70.0,
+        _ => 40.0,
+    };
+    [rpm, feed, plunge, (down * 20.0).round().max(1.0) / 20.0, over]
+}
+
+/// A complete tool with cutting data for every material.
+fn catalogue_tool(kind: &str, d: f64, angle: f64, corner: f64, tip: f64) -> Value {
+    let flutes = match kind {
+        END | BULL | BALL | V | DRILL | SPOT => 2.0,
+        FACE => 3.0,
+        _ => 1.0,
+    };
+    let (flute, shank) = match kind {
+        DRILL => ((d * 6.0 + 15.0).round(), d),
+        FACE => (10.0, 8.0),
+        V | SPOT | ENGRAVER => ((d / 2.0 / (angle.to_radians() / 2.0).tan()).ceil() + 2.0, d.min(6.0)),
+        _ => ((d * 3.0 + 3.0).round(), if d <= 3.175 { 3.175 } else { d }),
+    };
+    let size = d.to_string().replace('.', ",");
+    let name = match kind {
+        V | ENGRAVER | SPOT => format!("{kind} {size} mm {angle}°"),
+        BULL => format!("{kind} {size} mm R{}", corner.to_string().replace('.', ",")),
+        _ => format!("{kind} {size} mm"),
+    };
+    let mut presets = Map::new();
+    for m in &MATERIALS {
+        presets.insert(m.0.into(), json!(starting_values(kind, d, flutes, m)));
+    }
+    let base = starting_values(kind, d, flutes, &MATERIALS[1]);
+    json!({
+        "name": name, "kind": kind, "diameter": d, "flutes": flutes, "flute_length": flute, "shank": shank,
+        "reach": flute + 5.0, "corner": corner, "angle": angle, "tip": tip,
+        "rpm": base[0], "feed": base[1], "plunge": base[2], "step_down": base[3], "step_over": base[4], "presets": presets,
+    })
+}
+
+/// Writes whole numbers without their ".0", so more tools fit into the user's storage.
+pub fn compact(v: &mut Value) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(compact),
+        Value::Object(o) => o.values_mut().for_each(compact),
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 1e9) {
+                *v = json!(f as i64);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Common sizes of every type.
+pub fn catalogue(kind: &str) -> Vec<Value> {
+    let plain = |sizes: &[f64]| sizes.iter().map(|&d| catalogue_tool(kind, d, 90.0, 0.0, 0.0)).collect();
+    match kind {
+        END => plain(&[0.8, 1.0, 1.5, 2.0, 2.5, 3.0, 3.175, 4.0, 5.0, 6.0, 6.35, 8.0, 10.0, 12.0, 16.0]),
+        BALL => plain(&[1.0, 1.5, 2.0, 3.0, 3.175, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0]),
+        FACE => plain(&[16.0, 20.0, 22.0, 25.0, 30.0, 40.0, 50.0]),
+        DRILL => (2..=26).map(|k| catalogue_tool(kind, k as f64 / 2.0, 118.0, 0.0, 0.0)).collect(),
+        BULL => [(3.0, 0.5), (4.0, 0.5), (6.0, 0.5), (6.0, 1.0), (8.0, 1.0), (10.0, 1.0), (10.0, 2.0), (12.0, 2.0)].iter().map(|t| catalogue_tool(kind, t.0, 90.0, t.1, 0.0)).collect(),
+        V => [(6.0, 30.0), (6.0, 45.0), (6.0, 60.0), (6.0, 90.0), (12.0, 60.0), (12.0, 90.0), (16.0, 90.0), (20.0, 90.0), (20.0, 120.0), (32.0, 90.0)].iter().map(|t| catalogue_tool(kind, t.0, t.1, 0.0, 0.0)).collect(),
+        ENGRAVER => [(3.175, 20.0, 0.1), (3.175, 30.0, 0.1), (3.175, 30.0, 0.2), (3.175, 45.0, 0.1), (3.175, 60.0, 0.2), (6.0, 30.0, 0.2)].iter().map(|t| catalogue_tool(kind, t.0, t.1, 0.0, t.2)).collect(),
+        SPOT => [(3.0, 90.0), (6.0, 90.0), (8.0, 90.0), (10.0, 90.0), (6.0, 120.0), (10.0, 120.0)].iter().map(|t| catalogue_tool(kind, t.0, t.1, 0.0, 0.0)).collect(),
+        _ => vec![],
+    }
+}
+
+/// The library of a new user: one of each common tool.
+pub fn starter() -> Value {
+    let picks = [(END, 6.0), (END, 3.0), (END, 8.0), (BALL, 6.0), (BALL, 3.0), (V, 12.0), (DRILL, 3.0), (DRILL, 5.0), (DRILL, 8.0), (SPOT, 6.0), (FACE, 22.0)];
+    let mut out = Vec::new();
+    for (kind, d) in picks {
+        let fits = |t: &Value| t["diameter"] == json!(d) && (kind != V || t["angle"] == json!(90.0));
+        if let Some(mut t) = catalogue(kind).into_iter().find(fits) {
+            t["number"] = json!(out.len() + 1);
+            out.push(t);
+        }
+    }
+    Value::Array(out)
+}
+
+pub fn title(t: &Value) -> String {
+    format!("T{} {}", t["number"], text(t, "name", "?"))
+}
+
+/// Checks a tool's fields and gives what the calculation needs.
+pub fn read(t: &Value) -> Result<Tool, String> {
+    let kind = text(t, "kind", END);
+    let d = number(t, "diameter", 6.0, 0.1, 100.0)?;
+    let form = match kind {
+        END | FACE | DRILL => Shape::Flat,
+        BALL => Shape::Ball,
+        BULL => {
+            let corner = number(t, "corner", 0.5, 0.0, 50.0)?;
+            if corner > d / 2.0 {
+                return Err("Der Eckenradius ist größer als der halbe Durchmesser".into());
+            }
+            Shape::Bull(corner)
+        }
+        V | ENGRAVER | SPOT => {
+            let tip = number(t, "tip", 0.0, 0.0, 50.0)?;
+            if tip >= d {
+                return Err("Die Spitze ist breiter als der Durchmesser".into());
+            }
+            Shape::Cone { angle: number(t, "angle", 90.0, 5.0, 175.0)?, tip: tip / 2.0 }
+        }
+        k => return Err(format!("Unbekannter Werkzeugtyp {k}")),
+    };
+    let name = text(t, "name", "").trim();
+    let flute_length = number(t, "flute_length", 1000.0, 0.1, 1000.0)?;
+    let reach = number(t, "reach", 1000.0, 0.1, 1000.0)?;
+    if reach < flute_length {
+        return Err("Die Ausspannlänge ist kürzer als die Schneide".into());
+    }
+    Ok(Tool {
+        number: number(t, "number", 1.0, 1.0, 999.0)? as u32,
+        name: if name.is_empty() { kind.into() } else { name.into() },
+        kind: kind.into(),
+        form,
+        diameter: d,
+        rpm: number(t, "rpm", 18000.0, 1.0, 100000.0)? as u32,
+        flute_length,
+        shank: number(t, "shank", d, 0.1, 100.0)?,
+        reach,
+    })
+}
+
+/// A cutting value: the material's, or the tool's own.
+pub fn value(t: &Value, material: &str, key: &str) -> Option<f64> {
+    let at = ["rpm", "feed", "plunge", "step_down", "step_over"].iter().position(|k| *k == key)?;
+    t["presets"][material][at].as_f64().or_else(|| t[key].as_f64()).filter(|v| *v > 0.0)
+}
+
+/// The columns of a CSV file, and whether each is a number.
+const COLUMNS: [(&str, &str, bool); 19] = [
+    ("number", "Nummer", true), ("name", "Name", false), ("kind", "Typ", false), ("diameter", "Durchmesser", true),
+    ("flutes", "Schneiden", true), ("flute_length", "Schneidenlaenge", true), ("shank", "Schaft", true), ("reach", "Ausspannlaenge", true),
+    ("corner", "Eckenradius", true), ("angle", "Spitzenwinkel", true), ("tip", "Spitzenbreite", true), ("rpm", "Drehzahl", true),
+    ("feed", "Vorschub", true), ("plunge", "Eintauchvorschub", true), ("step_down", "Zustellung", true), ("step_over", "Bahnabstand", true),
+    ("maker", "Hersteller", false), ("article", "Artikelnummer", false), ("note", "Bemerkung", false),
+];
+
+/// Semicolons and decimal commas, as a German spreadsheet reads it. A column per material holds
+/// its cutting data, separated by slashes.
+pub fn to_csv(list: &Value) -> String {
+    let quote = |s: &str| if s.contains([';', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
+    let plain = |v: &Value| v.as_f64().map(|n| n.to_string().replace('.', ",")).unwrap_or_default();
+    let mut head: Vec<String> = COLUMNS.iter().map(|c| c.1.to_string()).collect();
+    head.extend(MATERIALS.iter().map(|m| m.0.to_string()));
+    let mut out = format!("\u{feff}{}\r\n", head.join(";"));
+    for t in list.as_array().map(Vec::as_slice).unwrap_or_default() {
+        let mut row: Vec<String> = COLUMNS.iter().map(|c| if c.2 { plain(&t[c.0]) } else { quote(text(t, c.0, "")) }).collect();
+        let preset = |m: &Material| t["presets"][m.0].as_array().map(|a| a.iter().map(plain).collect::<Vec<_>>().join("/")).unwrap_or_default();
+        row.extend(MATERIALS.iter().map(preset));
+        out += &row.join(";");
+        out += "\r\n";
+    }
+    out
+}
+
+fn rows(data: &str) -> Vec<Vec<String>> {
+    let (mut all, mut row, mut cell, mut quoted) = (Vec::new(), Vec::new(), String::new(), false);
+    let mut chars = data.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cell.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            ';' if !quoted => row.push(std::mem::take(&mut cell)),
+            '\n' if !quoted => {
+                row.push(std::mem::take(&mut cell));
+                all.push(std::mem::take(&mut row));
+            }
+            '\r' if !quoted => {}
+            c => cell.push(c),
+        }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        all.push(row);
+    }
+    all
+}
+
+pub fn from_csv(data: &str) -> Result<Vec<Value>, String> {
+    let rows = rows(data);
+    let head = rows.first().ok_or("Die Datei ist leer")?;
+    let column = |name: &str| head.iter().position(|h| h.trim() == name);
+    for needed in ["Nummer", "Typ", "Durchmesser"] {
+        column(needed).ok_or_else(|| format!("In der ersten Zeile fehlt die Spalte \"{needed}\". Eine Vorlage liefert der Export"))?;
+    }
+    let mut out: Vec<Value> = Vec::new();
+    for (i, row) in rows.iter().enumerate().skip(1).filter(|r| r.1.iter().any(|c| !c.trim().is_empty())) {
+        let wrong = |what: String| format!("Zeile {}: {what}", i + 1);
+        let cell = |name: &str| column(name).and_then(|c| row.get(c)).map(|c| c.trim()).unwrap_or_default();
+        let parse = |c: &str| c.replace(',', ".").parse::<f64>().map_err(|_| wrong(format!("\"{c}\" ist keine Zahl")));
+        let mut t = json!({});
+        for (key, name, is_number) in COLUMNS {
+            let c = cell(name);
+            if !c.is_empty() {
+                t[key] = if is_number { json!(parse(c)?) } else { json!(c) };
+            }
+        }
+        for m in &MATERIALS {
+            let c = cell(m.0);
+            if !c.is_empty() {
+                let v = c.split('/').map(parse).collect::<Result<Vec<f64>, _>>()?;
+                if v.len() != 5 || v.iter().any(|x| !(*x > 0.0 && *x < 1e6)) {
+                    return Err(wrong(format!("{} braucht fünf Werte: Drehzahl/Vorschub/Eintauchen/Zustellung/Bahnabstand", m.0)));
+                }
+                t["presets"][m.0] = json!(v);
+            }
+        }
+        let made = read(&t).map_err(wrong)?;
+        t["number"] = json!(made.number);
+        t["name"] = json!(made.name);
+        t["kind"] = json!(made.kind);
+        for (key, v) in [("rpm", 18000.0), ("feed", 1000.0), ("plunge", 200.0), ("step_down", 1.0), ("step_over", 40.0)] {
+            t[key] = json!(number(&t, key, v, 0.001, 100000.0).map_err(wrong)?);
+        }
+        if out.iter().any(|o| o["number"] == t["number"]) {
+            return Err(wrong(format!("die Nummer T{} kommt zweimal vor", made.number)));
+        }
+        out.push(t);
+    }
+    if out.is_empty() { Err("Die Datei enthält keine Werkzeuge".into()) } else { Ok(out) }
+}

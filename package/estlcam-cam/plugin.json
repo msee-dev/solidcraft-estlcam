@@ -1,0 +1,2084 @@
+{
+ "id": "estlcam-cam",
+ "name": "Estlcam CAM",
+ "version": "0.1.0",
+ "description": "CAM für Estlcam: Setups, 2D- und 3D-Operationen, Werkzeugbibliothek, Simulation und G-Code.",
+ "min_host_version": "0.78.0",
+ "updates": {
+  "github": "msee-dev/solidcraft-estlcam"
+ },
+ "capabilities": [
+  "commands@0.2",
+  "dialog@0.1",
+  "forms@0.1",
+  "storage@0.1",
+  "ui@0.1",
+  "user-storage@0.1"
+ ],
+ "runtime": {
+  "module": "plugin.wasm",
+  "data_format": 1,
+  "entries": [
+   {
+    "name": "setup",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Setup"
+      },
+      "parts": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "body"
+        ]
+       },
+       "title": "Modell",
+       "description": "Zu fräsende Körper aus einer Platte. Leer: alle sichtbaren"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: fortlaufend. Auch Vorgabe für den Dateinamen"
+      },
+      "side": {
+       "type": "string",
+       "enum": [
+        "+Z",
+        "-Z",
+        "+X",
+        "-X",
+        "+Y",
+        "-Y"
+       ],
+       "default": "+Z",
+       "title": "Z-Achse",
+       "description": "Modellrichtung, die zur Spindel zeigt"
+      },
+      "stock_side": {
+       "type": "number",
+       "default": 5,
+       "minimum": 0,
+       "maximum": 500,
+       "unit": "mm",
+       "title": "Aufmaß seitlich",
+       "description": "Rings um das Modell",
+       "x-solidcraft-section": "Rohteil"
+      },
+      "stock_top": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Aufmaß oben",
+       "description": "Über dem Modell; entfernt eine Operation \"Planfräsen\""
+      },
+      "zero": {
+       "type": "string",
+       "enum": [
+        "Rohteil links vorne",
+        "Modell links vorne",
+        "Modell Mitte",
+        "Modellursprung"
+       ],
+       "default": "Rohteil links vorne",
+       "title": "XY",
+       "description": "Lage des Nullpunkts",
+       "x-solidcraft-section": "Werkstücknullpunkt"
+      },
+      "zero_z": {
+       "type": "string",
+       "enum": [
+        "Rohteil Oberseite",
+        "Modell Oberseite",
+        "Unterseite"
+       ],
+       "default": "Rohteil Oberseite",
+       "title": "Z",
+       "description": "Höhe des Nullpunkts"
+      },
+      "safe": {
+       "type": "number",
+       "default": 5,
+       "minimum": 0.5,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Sicherheitshöhe",
+       "description": "Über dem Rohteil, für Eilgänge",
+       "x-solidcraft-section": "Höhen"
+      },
+      "material": {
+       "type": "string",
+       "enum": [
+        "Werte des Werkzeugs",
+        "Weichholz",
+        "Hartholz",
+        "MDF / Multiplex",
+        "Kunststoff (POM, PE)",
+        "Acrylglas",
+        "Aluminium",
+        "Messing",
+        "GFK / CFK"
+       ],
+       "default": "Werte des Werkzeugs",
+       "title": "Material",
+       "description": "Wählt die Schnittwerte der Werkzeuge",
+       "x-solidcraft-section": "Material"
+      }
+     },
+     "title": "Setup"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "face",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Werkzeugbibliothek"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu die Operation gehört"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: Name der Operation"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Werkzeugs",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
+       "x-solidcraft-section-open": false
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Werkzeugs"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "step_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs"
+      },
+      "step_over": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
+      },
+      "direction": {
+       "type": "string",
+       "enum": [
+        "Gleichlauf",
+        "Gegenlauf"
+       ],
+       "default": "Gleichlauf",
+       "title": "Fräsrichtung",
+       "description": "Für eine rechtsdrehende Spindel",
+       "x-solidcraft-section": "Durchgänge"
+      },
+      "floor_stock": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Boden",
+       "description": "Bleibt über der Modelloberseite stehen"
+      },
+      "ramp": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.5,
+       "maximum": 45,
+       "title": "Rampenwinkel",
+       "description": "Beim Eintauchen, in Grad",
+       "x-solidcraft-section": "Verknüpfung",
+       "x-solidcraft-section-open": false
+      }
+     },
+     "title": "Planfräsen"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "pocket",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Werkzeugbibliothek"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu die Operation gehört"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: Name der Operation"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Werkzeugs",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
+       "x-solidcraft-section-open": false
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Werkzeugs"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "step_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs"
+      },
+      "step_over": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
+      },
+      "picks": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "face",
+         "edge"
+        ]
+       },
+       "title": "Taschen",
+       "description": "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche",
+       "x-solidcraft-section": "Geometrie"
+      },
+      "direction": {
+       "type": "string",
+       "enum": [
+        "Gleichlauf",
+        "Gegenlauf"
+       ],
+       "default": "Gleichlauf",
+       "title": "Fräsrichtung",
+       "description": "Für eine rechtsdrehende Spindel",
+       "x-solidcraft-section": "Durchgänge"
+      },
+      "wall_stock": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Wand",
+       "description": "Bleibt an den Wänden stehen"
+      },
+      "floor_stock": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Boden",
+       "description": "Bleibt am Boden stehen"
+      },
+      "finish": {
+       "type": "boolean",
+       "default": false,
+       "title": "Schlichtgang",
+       "description": "Wände erst mit Aufmaß schruppen, dann in einem Zug schlichten"
+      },
+      "finish_stock": {
+       "type": "number",
+       "default": 0.3,
+       "minimum": 0.01,
+       "maximum": 5,
+       "unit": "mm",
+       "title": "Schlichtaufmaß",
+       "description": "Was der Schlichtgang abnimmt",
+       "x-solidcraft-visible-when": {
+        "field": "finish",
+        "eq": true
+       }
+      },
+      "through": {
+       "type": "number",
+       "default": 0.2,
+       "minimum": 0,
+       "maximum": 10,
+       "unit": "mm",
+       "title": "Durchfrästiefe",
+       "description": "Bei Durchbrüchen unter das Teil"
+      },
+      "ramp": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.5,
+       "maximum": 45,
+       "title": "Rampenwinkel",
+       "description": "Beim Eintauchen, in Grad",
+       "x-solidcraft-section": "Verknüpfung",
+       "x-solidcraft-section-open": false
+      },
+      "lead": {
+       "type": "number",
+       "default": 1,
+       "minimum": 0,
+       "maximum": 50,
+       "unit": "mm",
+       "title": "An- und Abfahrradius",
+       "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
+      }
+     },
+     "title": "2D-Tasche"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "contour",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Werkzeugbibliothek"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu die Operation gehört"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: Name der Operation"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Werkzeugs",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
+       "x-solidcraft-section-open": false
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Werkzeugs"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "step_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs"
+      },
+      "picks": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "face",
+         "edge"
+        ]
+       },
+       "title": "Konturen",
+       "description": "Wände oder untere Kanten. Leer: Außenkontur",
+       "x-solidcraft-section": "Geometrie"
+      },
+      "direction": {
+       "type": "string",
+       "enum": [
+        "Gleichlauf",
+        "Gegenlauf"
+       ],
+       "default": "Gleichlauf",
+       "title": "Fräsrichtung",
+       "description": "Für eine rechtsdrehende Spindel",
+       "x-solidcraft-section": "Durchgänge"
+      },
+      "wall_stock": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Wand",
+       "description": "Bleibt an der Wand stehen"
+      },
+      "finish": {
+       "type": "boolean",
+       "default": false,
+       "title": "Schlichtgang",
+       "description": "Wände erst mit Aufmaß schruppen, dann in einem Zug schlichten"
+      },
+      "finish_stock": {
+       "type": "number",
+       "default": 0.3,
+       "minimum": 0.01,
+       "maximum": 5,
+       "unit": "mm",
+       "title": "Schlichtaufmaß",
+       "description": "Was der Schlichtgang abnimmt",
+       "x-solidcraft-visible-when": {
+        "field": "finish",
+        "eq": true
+       }
+      },
+      "through": {
+       "type": "number",
+       "default": 0.2,
+       "minimum": 0,
+       "maximum": 10,
+       "unit": "mm",
+       "title": "Durchfrästiefe",
+       "description": "Unter das Teil"
+      },
+      "tabs": {
+       "type": "integer",
+       "default": 4,
+       "minimum": 0,
+       "maximum": 50,
+       "title": "Anzahl",
+       "description": "Je Kontur. 0: keine",
+       "x-solidcraft-section": "Haltestege"
+      },
+      "tab_width": {
+       "type": "number",
+       "default": 6,
+       "minimum": 0.5,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Breite",
+       "description": "Stehenbleibende Breite"
+      },
+      "tab_height": {
+       "type": "number",
+       "default": 2,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Höhe",
+       "description": "Über der Unterseite"
+      },
+      "ramp": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.5,
+       "maximum": 45,
+       "title": "Rampenwinkel",
+       "description": "Beim Eintauchen, in Grad",
+       "x-solidcraft-section": "Verknüpfung",
+       "x-solidcraft-section-open": false
+      },
+      "lead": {
+       "type": "number",
+       "default": 1,
+       "minimum": 0,
+       "maximum": 50,
+       "unit": "mm",
+       "title": "An- und Abfahrradius",
+       "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
+      }
+     },
+     "title": "2D-Kontur"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "chamfer",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Werkzeugbibliothek"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu die Operation gehört"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: Name der Operation"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Werkzeugs",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
+       "x-solidcraft-section-open": false
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Werkzeugs"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "picks": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "face",
+         "edge"
+        ]
+       },
+       "title": "Fasen",
+       "description": "Fasenflächen oder ihre Kanten. Leer: alle Fasen und Senkungen",
+       "x-solidcraft-section": "Geometrie"
+      },
+      "direction": {
+       "type": "string",
+       "enum": [
+        "Gleichlauf",
+        "Gegenlauf"
+       ],
+       "default": "Gleichlauf",
+       "title": "Fräsrichtung",
+       "description": "Für eine rechtsdrehende Spindel",
+       "x-solidcraft-section": "Durchgänge"
+      },
+      "tip": {
+       "type": "number",
+       "default": 0.5,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Spitzenüberstand",
+       "description": "Wie weit die Spitze unter der Fase läuft"
+      }
+     },
+     "title": "2D-Fase"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "drill",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Werkzeugbibliothek"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu die Operation gehört"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: Name der Operation"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Werkzeugs",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
+       "x-solidcraft-section-open": false
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Werkzeugs"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "picks": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "face",
+         "edge"
+        ]
+       },
+       "title": "Löcher",
+       "description": "Lochwände oder Kanten. Leer: alle Löcher mit dem Durchmesser des Bohrers",
+       "x-solidcraft-section": "Geometrie"
+      },
+      "mode": {
+       "type": "string",
+       "enum": [
+        "Bohren",
+        "Zentrieren"
+       ],
+       "default": "Bohren",
+       "title": "Art",
+       "description": "Zentrieren bohrt nur an",
+       "x-solidcraft-section": "Zyklus"
+      },
+      "peck": {
+       "type": "number",
+       "default": 5,
+       "minimum": 0.1,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Spanbruchtiefe",
+       "description": "Danach fährt der Bohrer zum Entspanen auf",
+       "x-solidcraft-visible-when": {
+        "field": "mode",
+        "eq": "Bohren"
+       }
+      },
+      "through": {
+       "type": "number",
+       "default": 0.2,
+       "minimum": 0,
+       "maximum": 10,
+       "unit": "mm",
+       "title": "Durchbohrtiefe",
+       "description": "Unter das Teil, zuzüglich Bohrerspitze",
+       "x-solidcraft-visible-when": {
+        "field": "mode",
+        "eq": "Bohren"
+       }
+      },
+      "spot_depth": {
+       "type": "number",
+       "default": 1,
+       "minimum": 0.1,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Zentriertiefe",
+       "description": "Unter die Oberseite",
+       "x-solidcraft-visible-when": {
+        "field": "mode",
+        "eq": "Zentrieren"
+       }
+      }
+     },
+     "title": "Bohren"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "rough",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Werkzeugbibliothek"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu die Operation gehört"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: Name der Operation"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Werkzeugs",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
+       "x-solidcraft-section-open": false
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Werkzeugs"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "step_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs"
+      },
+      "step_over": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
+      },
+      "area": {
+       "type": "string",
+       "enum": [
+        "Ganzes Rohteil",
+        "Nur über dem Modell"
+       ],
+       "default": "Ganzes Rohteil",
+       "title": "Bereich",
+       "description": "Rohteil räumt auch rings um das Teil",
+       "x-solidcraft-section": "Geometrie"
+      },
+      "bottom": {
+       "type": "number",
+       "default": 0,
+       "minimum": -500,
+       "maximum": 500,
+       "unit": "mm",
+       "title": "Unterkante verschieben",
+       "description": "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer"
+      },
+      "direction": {
+       "type": "string",
+       "enum": [
+        "Gleichlauf",
+        "Gegenlauf"
+       ],
+       "default": "Gleichlauf",
+       "title": "Fräsrichtung",
+       "description": "Für eine rechtsdrehende Spindel",
+       "x-solidcraft-section": "Durchgänge"
+      },
+      "wall_stock": {
+       "type": "number",
+       "default": 0.5,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Wand",
+       "description": "Bleibt seitlich stehen"
+      },
+      "floor_stock": {
+       "type": "number",
+       "default": 0.3,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Boden",
+       "description": "Bleibt nach oben stehen"
+      },
+      "ramp": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.5,
+       "maximum": 45,
+       "title": "Rampenwinkel",
+       "description": "Beim Eintauchen, in Grad",
+       "x-solidcraft-section": "Verknüpfung",
+       "x-solidcraft-section-open": false
+      }
+     },
+     "title": "3D-Schruppen"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "parallel",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Werkzeugbibliothek"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu die Operation gehört"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: Name der Operation"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Werkzeugs",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
+       "x-solidcraft-section-open": false
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Werkzeugs"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "step_over": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
+      },
+      "area": {
+       "type": "string",
+       "enum": [
+        "Geneigte Flächen",
+        "Ganzes Modell"
+       ],
+       "default": "Geneigte Flächen",
+       "title": "Bereich",
+       "description": "Wo geschlichtet wird",
+       "x-solidcraft-section": "Geometrie"
+      },
+      "angle": {
+       "type": "number",
+       "default": 0,
+       "minimum": -180,
+       "maximum": 180,
+       "title": "Bahnwinkel",
+       "description": "Gegen die X-Achse, in Grad",
+       "x-solidcraft-section": "Durchgänge"
+      },
+      "floor_stock": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß",
+       "description": "Bleibt nach oben stehen"
+      }
+     },
+     "title": "3D-Parallel"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "simulate",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Was simuliert wird",
+       "x-solidcraft-section": "Simulation"
+      },
+      "progress": {
+       "type": "number",
+       "default": 100,
+       "minimum": 0,
+       "maximum": 100,
+       "title": "Fortschritt",
+       "description": "Anteil der Laufzeit in Prozent"
+      },
+      "show": {
+       "type": "string",
+       "enum": [
+        "Werkstück",
+        "Fräsbahnen nach Werkzeug"
+       ],
+       "default": "Werkstück",
+       "title": "Anzeige",
+       "description": "Das Werkstück nach dem Fräsen, oder alle Bahnen mit einer Farbe je Werkzeug"
+      },
+      "place": {
+       "type": "string",
+       "enum": [
+        "Neben dem Teil",
+        "Am Teil"
+       ],
+       "default": "Neben dem Teil",
+       "title": "Lage",
+       "description": "Am Teil verdeckt das Werkstück das Modell",
+       "x-solidcraft-visible-when": {
+        "field": "show",
+        "eq": "Werkstück"
+       }
+      }
+     },
+     "title": "Simulation"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "post",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "G-Code schreiben",
+     "properties": {
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Was ausgegeben wird",
+       "x-solidcraft-section": "Ausgabe"
+      },
+      "file": {
+       "type": "string",
+       "default": "",
+       "title": "Dateiname",
+       "description": "Ohne Endung. Leer: Name des Setups"
+      },
+      "split": {
+       "type": "string",
+       "enum": [
+        "Eine Datei",
+        "Je Werkzeug eine Datei"
+       ],
+       "default": "Eine Datei",
+       "title": "Dateien",
+       "description": "Je Werkzeug eine Datei braucht keinen Werkzeugwechsel im Programm"
+      },
+      "sheet": {
+       "type": "boolean",
+       "default": true,
+       "title": "Einrichteblatt",
+       "description": "Schreibt zusätzlich eine HTML-Seite mit Werkzeugen, Zeiten und Nullpunkt"
+      }
+     },
+     "title": "Postprozessor (Estlcam)",
+     "x-solidcraft-preview": false
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "tool",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "Speichern",
+     "properties": {
+      "old": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "number": {
+       "type": "integer",
+       "default": 1,
+       "minimum": 1,
+       "maximum": 999,
+       "title": "Nummer",
+       "description": "Im Werkzeugwechsel M06 T"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: der Typ"
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "Schaftfräser",
+        "Torusfräser",
+        "Kugelfräser",
+        "V-Fräser",
+        "Gravierstichel",
+        "Planfräser",
+        "Bohrer",
+        "Zentrierbohrer"
+       ],
+       "default": "Schaftfräser",
+       "title": "Typ",
+       "description": "Form der Schneide"
+      },
+      "diameter": {
+       "type": "number",
+       "default": 6,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Durchmesser",
+       "description": "Größter Schneidendurchmesser",
+       "x-solidcraft-section": "Geometrie"
+      },
+      "corner": {
+       "type": "number",
+       "default": 0.5,
+       "minimum": 0,
+       "maximum": 50,
+       "unit": "mm",
+       "title": "Eckenradius",
+       "description": "Radius an der Stirn",
+       "x-solidcraft-visible-when": {
+        "field": "kind",
+        "eq": "Torusfräser"
+       }
+      },
+      "angle": {
+       "type": "number",
+       "default": 90,
+       "minimum": 5,
+       "maximum": 175,
+       "title": "Spitzenwinkel",
+       "description": "Ganzer Winkel in Grad",
+       "x-solidcraft-visible-when": {
+        "field": "kind",
+        "in": [
+         "V-Fräser",
+         "Gravierstichel",
+         "Zentrierbohrer"
+        ]
+       }
+      },
+      "tip": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50,
+       "unit": "mm",
+       "title": "Spitzenbreite",
+       "description": "Durchmesser der flachen Spitze. 0: spitz",
+       "x-solidcraft-visible-when": {
+        "field": "kind",
+        "in": [
+         "V-Fräser",
+         "Gravierstichel",
+         "Zentrierbohrer"
+        ]
+       }
+      },
+      "flutes": {
+       "type": "integer",
+       "default": 2,
+       "minimum": 1,
+       "maximum": 20,
+       "title": "Schneiden",
+       "description": "Anzahl"
+      },
+      "flute_length": {
+       "type": "number",
+       "default": 20,
+       "minimum": 0.1,
+       "maximum": 1000,
+       "unit": "mm",
+       "title": "Schneidenlänge",
+       "description": "Bis zum Schaft"
+      },
+      "shank": {
+       "type": "number",
+       "default": 6,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Schaftdurchmesser",
+       "description": "Über der Schneide; wird gegen das Teil geprüft"
+      },
+      "reach": {
+       "type": "number",
+       "default": 25,
+       "minimum": 0.1,
+       "maximum": 1000,
+       "unit": "mm",
+       "title": "Ausspannlänge",
+       "description": "Von der Spitze bis zur Spannzange"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 18000,
+       "minimum": 1,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min",
+       "x-solidcraft-section": "Schnittwerte ohne Materialwahl"
+      },
+      "feed": {
+       "type": "number",
+       "default": 1000,
+       "minimum": 1,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 200,
+       "minimum": 1,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten, beim Bohrer der Bohrvorschub"
+      },
+      "step_down": {
+       "type": "number",
+       "default": 1,
+       "minimum": 0.01,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang"
+      },
+      "step_over": {
+       "type": "number",
+       "default": 40,
+       "minimum": 1,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers"
+      },
+      "maker": {
+       "type": "string",
+       "default": "",
+       "title": "Hersteller",
+       "description": "Freier Text",
+       "x-solidcraft-section": "Angaben",
+       "x-solidcraft-section-open": false
+      },
+      "article": {
+       "type": "string",
+       "default": "",
+       "title": "Artikelnummer",
+       "description": "Freier Text"
+      },
+      "note": {
+       "type": "string",
+       "default": "",
+       "title": "Bemerkung",
+       "description": "Freier Text"
+      }
+     },
+     "title": "Neues Werkzeug",
+     "x-solidcraft-preview": false
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "assign",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "Zuordnen",
+     "properties": {
+      "rows": {
+       "type": "string",
+       "default": "",
+       "title": "Auswahl",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug zuordnen"
+      },
+      "which": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Operationen",
+       "description": "Welche Fräsbahnen das Werkzeug bekommen"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Neues Werkzeug",
+       "description": "Automatisch nimmt je Operation das größte, das nichts stehen lässt"
+      }
+     },
+     "title": "Werkzeug zuordnen",
+     "x-solidcraft-preview": false
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "catalog",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "Übernehmen",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "Schaftfräser",
+        "Torusfräser",
+        "Kugelfräser",
+        "V-Fräser",
+        "Gravierstichel",
+        "Planfräser",
+        "Bohrer",
+        "Zentrierbohrer"
+       ],
+       "default": "Schaftfräser",
+       "title": "Typ",
+       "description": "Form der Schneide",
+       "x-solidcraft-section": "Normkatalog"
+      },
+      "size": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Größe",
+       "description": "Schnittwerte sind vorsichtig gerechnete Startwerte, keine Herstellerangaben"
+      }
+     },
+     "title": "Werkzeuge aus dem Katalog",
+     "x-solidcraft-preview": false
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "tool-data",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "Speichern",
+     "properties": {
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Bibliothek",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "material": {
+       "type": "string",
+       "enum": [
+        "Weichholz",
+        "Hartholz",
+        "MDF / Multiplex",
+        "Kunststoff (POM, PE)",
+        "Acrylglas",
+        "Aluminium",
+        "Messing",
+        "GFK / CFK"
+       ],
+       "default": "Weichholz",
+       "title": "Material",
+       "description": "Wofür die Werte gelten"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 18000,
+       "minimum": 1,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min",
+       "x-solidcraft-section": "Schnittwerte"
+      },
+      "feed": {
+       "type": "number",
+       "default": 1000,
+       "minimum": 1,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 200,
+       "minimum": 1,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten, beim Bohrer der Bohrvorschub"
+      },
+      "step_down": {
+       "type": "number",
+       "default": 1,
+       "minimum": 0.01,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang"
+      },
+      "step_over": {
+       "type": "number",
+       "default": 40,
+       "minimum": 1,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers"
+      }
+     },
+     "title": "Schnittwerte je Material",
+     "x-solidcraft-preview": false
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "tool-new",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Neues Werkzeug ..."
+    },
+    "slots": []
+   },
+   {
+    "name": "catalog-open",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Aus Katalog ..."
+    },
+    "slots": []
+   },
+   {
+    "name": "tool-data-open",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Materialwerte ..."
+    },
+    "slots": []
+   },
+   {
+    "name": "assign-open",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Werkzeug zuordnen ..."
+    },
+    "slots": []
+   },
+   {
+    "name": "tools",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Werkzeugbibliothek"
+    },
+    "slots": []
+   },
+   {
+    "name": "tool-edit",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Werkzeug bearbeiten"
+    },
+    "slots": []
+   },
+   {
+    "name": "tool-delete",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Werkzeug löschen"
+    },
+    "slots": []
+   },
+   {
+    "name": "tool-copy",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Werkzeug duplizieren"
+    },
+    "slots": []
+   },
+   {
+    "name": "tool-import",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Werkzeuge importieren"
+    },
+    "slots": []
+   },
+   {
+    "name": "tool-export",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Werkzeuge exportieren"
+    },
+    "slots": []
+   },
+   {
+    "name": "edit",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Bearbeiten"
+    },
+    "slots": []
+   },
+   {
+    "name": "copy",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Duplizieren"
+    },
+    "slots": []
+   },
+   {
+    "name": "delete",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Löschen"
+    },
+    "slots": []
+   },
+   {
+    "name": "up",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Nach oben"
+    },
+    "slots": []
+   },
+   {
+    "name": "down",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Nach unten"
+    },
+    "slots": []
+   },
+   {
+    "name": "toggle",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Unterdrücken"
+    },
+    "slots": []
+   },
+   {
+    "name": "recalc",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Neu berechnen"
+    },
+    "slots": []
+   },
+   {
+    "name": "enter",
+    "effect": "read",
+    "input_schema": {
+     "type": "object",
+     "properties": {},
+     "title": "Arbeitsbereich öffnen"
+    },
+    "slots": []
+   }
+  ],
+  "commands": [
+   "plugin.preview",
+   "document.inspect",
+   "model.mesh",
+   "model.faces",
+   "model.edges",
+   "inspect.holes",
+   "timeline.add",
+   "appearance.assign",
+   "view.fit",
+   "storage.get",
+   "storage.set"
+  ],
+  "limits": {
+   "deadline_ms": 30000,
+   "fuel": 100000000000,
+   "memory_mib": 128
+  },
+  "permissions": {
+   "files": [
+    {
+     "name": "gcode",
+     "write": true
+    },
+    {
+     "name": "werkzeuge",
+     "read": true,
+     "write": true
+    }
+   ]
+  },
+  "ui": {
+   "ui_version": 1,
+   "panels": [
+    {
+     "id": "browser",
+     "title": "CAM-Browser",
+     "zones": [
+      "left",
+      "right",
+      "bottom"
+     ],
+     "layout": {
+      "root": 0,
+      "nodes": [
+       {
+        "widget": {
+         "group": [
+          1,
+          2,
+          3
+         ]
+        }
+       },
+       {
+        "widget": {
+         "toolbar": [
+          {
+           "label": "Bearbeiten",
+           "icon": null,
+           "entry": "edit"
+          },
+          {
+           "label": "Duplizieren",
+           "icon": null,
+           "entry": "copy"
+          },
+          {
+           "label": "Löschen",
+           "icon": null,
+           "entry": "delete"
+          }
+         ]
+        }
+       },
+       {
+        "widget": {
+         "toolbar": [
+          {
+           "label": "Werkzeug zuordnen",
+           "icon": null,
+           "entry": "assign-open"
+          },
+          {
+           "label": "Hoch",
+           "icon": null,
+           "entry": "up"
+          },
+          {
+           "label": "Runter",
+           "icon": null,
+           "entry": "down"
+          },
+          {
+           "label": "Unterdrücken",
+           "icon": null,
+           "entry": "toggle"
+          },
+          {
+           "label": "Neu berechnen",
+           "icon": null,
+           "entry": "recalc"
+          }
+         ]
+        }
+       },
+       {
+        "widget": {
+         "table": {
+          "bind": "/ops",
+          "row_id": "id",
+          "columns": [
+           {
+            "key": "name",
+            "label": "Operation",
+            "unit": null
+           },
+           {
+            "key": "tool",
+            "label": "Werkzeug",
+            "unit": null
+           },
+           {
+            "key": "time",
+            "label": "Zeit",
+            "unit": null
+           },
+           {
+            "key": "state",
+            "label": "Status",
+            "unit": null
+           }
+          ],
+          "select": "multi",
+          "on_select": null,
+          "on_edit": "edit"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": "tools",
+     "title": "Werkzeugbibliothek",
+     "zones": [
+      "bottom",
+      "right",
+      "left"
+     ],
+     "layout": {
+      "root": 0,
+      "nodes": [
+       {
+        "widget": {
+         "group": [
+          1,
+          2
+         ]
+        }
+       },
+       {
+        "widget": {
+         "toolbar": [
+          {
+           "label": "Neu",
+           "icon": null,
+           "entry": "tool-new"
+          },
+          {
+           "label": "Aus Katalog",
+           "icon": null,
+           "entry": "catalog-open"
+          },
+          {
+           "label": "Bearbeiten",
+           "icon": null,
+           "entry": "tool-edit"
+          },
+          {
+           "label": "Materialwerte",
+           "icon": null,
+           "entry": "tool-data-open"
+          },
+          {
+           "label": "Duplizieren",
+           "icon": null,
+           "entry": "tool-copy"
+          },
+          {
+           "label": "Löschen",
+           "icon": null,
+           "entry": "tool-delete"
+          },
+          {
+           "label": "Import CSV",
+           "icon": null,
+           "entry": "tool-import"
+          },
+          {
+           "label": "Export CSV",
+           "icon": null,
+           "entry": "tool-export"
+          }
+         ]
+        }
+       },
+       {
+        "widget": {
+         "table": {
+          "bind": "/tools",
+          "row_id": "id",
+          "columns": [
+           {
+            "key": "number",
+            "label": "Nr.",
+            "unit": null
+           },
+           {
+            "key": "name",
+            "label": "Name",
+            "unit": null
+           },
+           {
+            "key": "kind",
+            "label": "Typ",
+            "unit": null
+           },
+           {
+            "key": "diameter",
+            "label": "Ø mm",
+            "unit": null
+           },
+           {
+            "key": "flutes",
+            "label": "Z",
+            "unit": null
+           },
+           {
+            "key": "flute_length",
+            "label": "Schneide",
+            "unit": null
+           },
+           {
+            "key": "rpm",
+            "label": "U/min",
+            "unit": null
+           },
+           {
+            "key": "feed",
+            "label": "Vorschub",
+            "unit": null
+           },
+           {
+            "key": "plunge",
+            "label": "Eintauchen",
+            "unit": null
+           },
+           {
+            "key": "step_down",
+            "label": "Zustellung",
+            "unit": null
+           },
+           {
+            "key": "used",
+            "label": "Verwendet in",
+            "unit": null
+           }
+          ],
+          "select": "single",
+          "on_select": null,
+          "on_edit": "tool-edit"
+         }
+        }
+       }
+      ]
+     },
+     "initially_visible": false
+    }
+   ],
+   "workspaces": [
+    {
+     "id": "cam",
+     "name": "Fertigen",
+     "icon": "ws_design",
+     "applies_to": [
+      "part",
+      "assembly"
+     ],
+     "ribbon": [
+      {
+       "name": "Fräsen",
+       "groups": [
+        {
+         "name": "Setup",
+         "entries": [
+          "setup"
+         ]
+        },
+        {
+         "name": "2D",
+         "entries": [
+          "face",
+          "pocket",
+          "contour",
+          "chamfer"
+         ]
+        },
+        {
+         "name": "Bohren",
+         "entries": [
+          "drill"
+         ]
+        },
+        {
+         "name": "3D",
+         "entries": [
+          "rough",
+          "parallel"
+         ]
+        },
+        {
+         "name": "Aktionen",
+         "entries": [
+          "simulate",
+          "post"
+         ]
+        },
+        {
+         "name": "Verwalten",
+         "entries": [
+          "assign",
+          "tools",
+          "catalog",
+          "tool"
+         ]
+        }
+       ]
+      }
+     ],
+     "panels": [
+      [
+       "left",
+       [
+        "browser"
+       ]
+      ]
+     ],
+     "builtin_panels": [
+      "browser"
+     ],
+     "on_enter": "enter",
+     "on_exit": null
+    }
+   ]
+  }
+ }
+}

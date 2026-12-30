@@ -1,0 +1,51 @@
+//! The setup sheet: what the person at the machine has to know.
+
+use crate::job::{Path, Setup};
+use crate::post;
+
+fn safe(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn time(minutes: f64) -> String {
+    let s = (minutes * 60.0).round() as u64;
+    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths: &[Path]) -> String {
+    let mut h = String::from("<!DOCTYPE html>\n<html lang=\"de\"><head><meta charset=\"utf-8\"><title>");
+    h += &safe(name);
+    h += "</title><style>body{font:14px sans-serif;margin:2em;max-width:60em}table{border-collapse:collapse;width:100%;margin:0 0 1.5em}th,td{border:1px solid #999;padding:.35em .6em;text-align:left}th{background:#eee}td.n{text-align:right}</style></head><body>\n<h1>Einrichteblatt ";
+    h += &safe(name);
+    h += "</h1>\n<table>";
+    let mut row = |k: &str, v: String| h += &format!("<tr><th>{}</th><td>{}</td></tr>\n", safe(k), safe(&v));
+    let (a, b) = (s.stock, s.size);
+    row("Rohteil X x Y x Z", format!("{:.2} x {:.2} x {:.2} mm", a[2] - a[0], a[3] - a[1], s.stock_top - s.model.bottom));
+    row("Fertigteil X x Y x Z", format!("{:.2} x {:.2} x {:.2} mm", b[2] - b[0], b[3] - b[1], s.model.top - s.model.bottom));
+    row("Nullpunkt XY", zero.0.into());
+    row("Nullpunkt Z", zero.1.into());
+    row("Sicherheitshöhe über Z0", format!("{:.2} mm", s.safe - s.zero[2]));
+    let deepest = paths.iter().flat_map(|p| &p.moves).map(|m| m.to()[2]).fold(f64::MAX, f64::min);
+    row("Tiefster Punkt unter der Teilunterseite", format!("{:.2} mm", (s.model.bottom - deepest).max(0.0)));
+    row("Programme", files.join(", "));
+    row("Laufzeit etwa", time(paths.iter().map(|p| post::minutes(&p.moves)).sum()));
+    h += "</table>\n<h2>Werkzeuge</h2>\n<table><tr><th>Nr.</th><th>Werkzeug</th><th>Durchmesser</th><th>Größte Tiefe</th></tr>\n";
+    let mut seen: Vec<u32> = Vec::new();
+    for p in paths {
+        if seen.contains(&p.tool.number) {
+            continue;
+        }
+        seen.push(p.tool.number);
+        let low = paths.iter().filter(|q| q.tool.number == p.tool.number).flat_map(|q| &q.moves).map(|m| m.to()[2]).fold(f64::MAX, f64::min);
+        h += &format!("<tr><td>T{}</td><td>{}</td><td class=\"n\">{:.2} mm</td><td class=\"n\">{:.2} mm</td></tr>\n", p.tool.number, safe(&p.tool.name), p.tool.diameter, s.stock_top - low);
+    }
+    h += "</table>\n<h2>Operationen</h2>\n<table><tr><th>Operation</th><th>Werkzeug</th><th>Drehzahl</th><th>Zeit</th><th>Hinweise</th></tr>\n";
+    for p in paths {
+        h += &format!(
+            "<tr><td>{}</td><td>T{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td>{}</td></tr>\n",
+            safe(&p.name), p.tool.number, p.tool.rpm, time(post::minutes(&p.moves)), safe(&p.warnings.join("; "))
+        );
+    }
+    h += &format!("</table>\n<p>Zeiten ohne Beschleunigung und Werkzeugwechsel, Eilgang mit {:.0} mm/min gerechnet.</p>\n</body></html>\n", post::RAPID);
+    h
+}

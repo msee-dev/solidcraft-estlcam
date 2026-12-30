@@ -51,10 +51,10 @@ def cut(text, box, top, bottom, cell):
     y = np.arange(box[1] + cell / 2, box[3], cell)
     height = np.full((len(y), len(x)), float(top))
     for diameter, rapid, points in moves(text):
-        r = diameter / 2
         for a, b in zip(points, points[1:]):
             if min(a[2], b[2]) >= top:
                 continue
+            r = diameter / 2
             assert not rapid or (a[0], a[1]) == (b[0], b[1]), f"rapid move through the sheet: {a} {b}"
             if rapid:
                 continue

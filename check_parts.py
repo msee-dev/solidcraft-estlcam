@@ -7,7 +7,9 @@ The parts are written down here a second time, as heights over X and Y with the 
 front left of the top face.
 """
 import json
+import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +21,7 @@ import numpy as np
 from check_gcode import cut
 
 root = pathlib.Path(__file__).parent
-package = root / "package/estlcam-gcode"
+package = root / "package/estlcam-cam"
 cli = pathlib.Path(sys.argv[1]).resolve()
 
 
@@ -59,43 +61,71 @@ def two(x, y):
     return z
 
 
-# name, design, params, size, part, loose pieces (x, y, radius)
+MILL = {"tool": "1", "step_down": 3}
+SMALL = {"tool": "20", "step_down": 1.5}
+LONG = {"number": 20, "name": "Schaft 3 lang", "kind": "Schaftfräser", "diameter": 3, "flute_length": 20, "shank": 3, "reach": 25}
+CUTOUT = {**MILL, "tabs": 0}
 SLUG = [(80, 45, 20)]
+BIG_WALL = [{"type": "face", "point": [105, 52, 6]}]
+WALL = [{"type": "face", "point": [15, 37, 15]}, {"type": "face", "point": [115, 45, 16]}, {"type": "face", "point": [43.5, 72, 10]}, {"type": "face", "point": [47, 72, 17]}, {"type": "face", "point": [61, 72, 15]}]
+
+# name, design, setup, operations, size, part, loose pieces (x, y, radius), smallest cutter
 jobs = [
-    ("plate D6", "plate", {"diameter": 6, "tabs": 0}, (120, 80, 18), plate, SLUG),
-    ("plate D3.175 conventional", "plate", {"diameter": 3.175, "tabs": 0, "direction": "Gegenlauf", "step_down": 1.5}, (120, 80, 18), plate, SLUG),
-    ("plate drilled", "plate", {"diameter": 6, "tabs": 0, "holes": "Bohren", "drill_max": 8}, (120, 80, 18), plate, SLUG),
-    ("plate D5 centre", "plate", {"diameter": 5, "tabs": 0, "zero": "Mitte", "zero_z": "Unterseite Material"}, (120, 80, 18), plate, SLUG),
-    ("upright +X", "upright", {"diameter": 4, "tabs": 0, "side": "+X"}, (60, 40, 10), upright, []),
-    ("two parts", "two", {"diameter": 6, "tabs": 0}, (100, 30, 12), two, []),
+    ("plate D6", "plate", {}, [("pocket", MILL), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate finished", "plate", {"stock_top": 1.5}, [("face", MILL), ("pocket", {**MILL, "finish": True}), ("contour", {**CUTOUT, "finish": True, "picks": BIG_WALL}), ("contour", {**CUTOUT, "finish": True})], (120, 80, 18), plate, SLUG, 6),
+    ("plate D3 conventional", "plate", {}, [("pocket", {**SMALL, "direction": "Gegenlauf"}), ("contour", {**SMALL, "tabs": 0, "direction": "Gegenlauf", "picks": BIG_WALL}), ("contour", {**SMALL, "tabs": 0, "direction": "Gegenlauf"})], (120, 80, 18), plate, SLUG, 3),
+    ("plate drilled", "plate", {}, [("drill", {"tool": "9"}), ("pocket", {**MILL, "picks": WALL}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate centre", "plate", {"zero": "Modell Mitte", "zero_z": "Unterseite"}, [("pocket", MILL), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate roughed and finished", "plate", {}, [("rough", {**MILL, "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {**MILL, "tool": "1"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("upright +X", "upright", {"side": "+X"}, [("pocket", SMALL), ("contour", {**SMALL, "tabs": 0})], (60, 40, 10), upright, [], 3),
+    ("two parts", "two", {}, [("pocket", MILL), ("contour", CUTOUT)], (100, 30, 12), two, [], 6),
 ]
 
 
 def check(job):
-    name, design, params, size, part, slugs = job
+    try:
+        return measure(job)
+    except (AssertionError, RuntimeError) as e:
+        return job[0], str(e)[:600], None, 0
+
+
+def measure(job):
+    name, design, setup, operations, size, part, slugs, d = job
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
         (folder / "out").mkdir()
         zipped = str(next((root / "dist").glob("*.zip")))
+        # The tool library is the user's: keep it out of the real one.
+        home = {**os.environ, "HOME": str(folder), "XDG_CONFIG_HOME": str(folder / "c"), "XDG_DATA_HOME": str(folder / "d")}
         base = [cli, "--plugins-dir", folder / "plugins", "--keep-plugin-approvals", "exec"]
 
         def run(command, args, *more):
-            done = subprocess.run([*base, *more, command, json.dumps(args)], capture_output=True, text=True)
+            done = subprocess.run([*base, *more, command, json.dumps(args)], capture_output=True, text=True, env=home)
             assert done.returncode == 0, f"{name}: {done.stdout}{done.stderr}"
             return json.loads(done.stdout)
 
         seen = run("plugin.install", {"path": zipped, "dry_run": True})
-        folders = [{"name": "gcode", "path": str(folder / "out"), "read": False, "write": True}]
+        folders = [{"name": n, "path": str(folder / "out"), "read": n != "gcode", "write": True} for n in ("gcode", "werkzeuge")]
         run("plugin.install", {"path": zipped, "approval": seen["approval"], "archive": seen["archive"], "approve": {"folders": folders}})
-        run("estlcam-gcode.gcode", {"approval": seen["approval"], "params": {**params, "file": "t"}}, "--in", package / f"tests/{design}.sc")
-        text = (folder / "out/t.nc").read_text("ascii")
+        work = folder / "work.sc"
+        shutil.copy(package / f"tests/{design}.sc", work)
+        wcs = {"zero": "Modell links vorne", "zero_z": "Modell Oberseite", **setup}
+        for entry, params in [("tool", LONG), ("setup", wcs), *operations, ("post", {"file": "t"})]:
+            args = {"path": str(folder / "plugins/estlcam-cam"), "entry": entry, "approval": seen["approval"], "params": params}
+            done = run("plugin.run", args, "--in", work, "--save", work)["result"]
+            if done.get("warnings"):
+                print(f"{name}, {entry}: {done['warnings']}")
+        # A long program comes in several files.
+        files = sorted((folder / "out").glob("t*.nc"), key=lambda f: [int(n) for n in re.findall(r"\d+", f.name)])
+        assert all(f.stat().st_size < 2**20 for f in files)
+        text = "".join(f.read_text("ascii") for f in files)
         keep = root / "dist/programs"
         keep.mkdir(exist_ok=True)
-        shutil.copy(folder / "out/t.nc", keep / f"{name.replace(' ', '-')}.nc")
-    d, cell = params["diameter"], 0.2
-    shift = np.array([size[0] / 2, size[1] / 2, size[2]]) if params.get("zero") == "Mitte" else np.zeros(3)
+        (keep / f"{name.replace(' ', '-')}.nc").write_text(text, "ascii")
+    cell = 0.2
+    shift = np.array([size[0] / 2, size[1] / 2, size[2]]) if setup.get("zero") == "Modell Mitte" else np.zeros(3)
     box = [-1 - shift[0], -1 - shift[1], size[0] + 1 - shift[0], size[1] + 1 - shift[1]]
-    x, y, got = cut(text, box, shift[2], shift[2] - size[2], cell)
+    x, y, got = cut(text, box, shift[2] + setup.get("stock_top", 0), shift[2] - size[2], cell)
     gx, gy = np.meshgrid(x + shift[0], y + shift[1])
     got -= shift[2]
     want = part(gx, gy)
@@ -122,7 +152,11 @@ def check(job):
 
 with ThreadPoolExecutor(3) as pool:
     bad = 0
-    for name, cut_into, left, lines in pool.map(check, jobs):
+    for name, cut_into, left, lines in pool.map(check, [j for j in jobs if not sys.argv[2:] or j[0] in sys.argv[2:]]):
+        if left is None:
+            print(f"{name}: FAILED: {cut_into}", flush=True)
+            bad += 1
+            continue
         print(f"{name}: {lines} lines, {cut_into} cells cut too deep, {left} left standing")
         bad += cut_into + left
 sys.exit(bad > 0)
