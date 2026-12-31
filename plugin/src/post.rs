@@ -4,7 +4,7 @@
 //! or M word per line, every G word written out, arcs in X and Y with I and J from the start point
 //! and less than a full circle, which may change Z on the way, no cycles. Tool changes follow
 //! Estlcam 12: `M06 T1 (name)`, or M00 where the controller should only stop. The spindle is off at
-//! a change. All coordinates are absolute, in mm. Estlcam reads F in the unit of its own setting,
+//! a change, and so are the outputs, which M08 to M11 switch. All coordinates are absolute, in mm. Estlcam reads F in the unit of its own setting,
 //! mm/min or mm/s, so the program has to match that.
 
 use crate::cam::{arc_seg, Move, Tool};
@@ -63,6 +63,18 @@ pub struct Step<'a> {
     pub name: &'a str,
     pub tool: &'a Tool,
     pub moves: &'a [Move],
+    /// Which of the controller's outputs are on.
+    pub outputs: [bool; 2],
+}
+
+/// The words that switch each output on and off.
+pub const OUTPUTS: [(&str, &str); 2] = [("M08", "M09"), ("M10", "M11")];
+
+/// The lines that bring the outputs from one state to another.
+fn switch(on: &mut [bool; 2], wanted: [bool; 2]) -> Vec<String> {
+    let lines = (0..2).filter(|k| on[*k] != wanted[*k]).map(|k| if wanted[k] { OUTPUTS[k].0 } else { OUTPUTS[k].1 }.to_string()).collect();
+    *on = wanted;
+    lines
 }
 
 /// The heights of a program and its command for a tool change, as in the setup.
@@ -95,6 +107,7 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> St
     line(format!("(Einheiten: mm und {}, so muss es auch in Estlcam eingestellt sein)", unit(seconds)));
     let mut tool = None;
     let mut rpm = 0;
+    let mut on = [false; 2];
     let mut at: Option<[f64; 3]> = None;
     for op in steps {
         if tool == Some(op.tool.number) && rpm != op.tool.rpm {
@@ -103,6 +116,7 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> St
         rpm = op.tool.rpm;
         if tool != Some(op.tool.number) {
             line(format!("G00 Z{}", n(change - zero[2])));
+            switch(&mut on, [false; 2]).into_iter().for_each(&mut line);
             line("M05".into());
             let (number, name, d) = (op.tool.number, plain(&op.tool.name), n(op.tool.diameter));
             line(if stop { format!("M00 (Werkzeug wechseln: T{number} {name} D{d})") } else { format!("M06 T{number} ({name} D{d})") });
@@ -116,6 +130,7 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> St
             at = None;
         }
         line(format!("({})", plain(op.name)));
+        switch(&mut on, op.outputs).into_iter().for_each(&mut line);
         for m in op.moves {
             let feed = |f: &f64| if seconds { format!("F{}", n(f.max(1.0) / 60.0)) } else { format!("F{:.0}", f.max(1.0)) };
             let to = m.to();
@@ -165,6 +180,7 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> St
         }
     }
     line(format!("G00 Z{}", n(safe - zero[2])));
+    switch(&mut on, [false; 2]).into_iter().for_each(&mut line);
     line("M05".into());
     text
 }

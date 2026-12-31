@@ -31,6 +31,13 @@ pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths:
     order.dedup();
     row("Werkzeuge der Reihe nach", order.join(", "));
     row("Wechselhöhe über Z0", format!("{:.2} mm, Befehl {}", s.change - s.zero[2], if s.stop { "M00" } else { "M06" }));
+    for (k, (on, off)) in post::OUTPUTS.iter().enumerate() {
+        let mut names: Vec<&str> = paths.iter().filter(|p| p.outputs[k]).map(|p| p.name.as_str()).collect();
+        names.dedup();
+        if !names.is_empty() {
+            row(&format!("Ausgang {} ({on} an, {off} aus)", k + 1), names.join(", "));
+        }
+    }
     row("Einheiten in Estlcam für CNC-Programme", format!("Länge mm, Vorschub {}", post::unit(s.seconds)));
     row("Programme", files.join(", "));
     row("Laufzeit etwa", time(paths.iter().map(|p| post::minutes(&p.moves)).sum()));
@@ -44,10 +51,17 @@ pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths:
         let low = paths.iter().filter(|q| q.tool.number == p.tool.number).flat_map(|q| &q.moves).map(|m| m.to()[2]).fold(f64::MAX, f64::min);
         h += &format!("<tr><td>T{}</td><td>{}</td><td class=\"n\">{:.2} mm</td><td class=\"n\">{:.2} mm</td></tr>\n", p.tool.number, safe(&p.tool.name), p.tool.diameter, s.stock_top - low);
     }
-    h += "</table>\n<h2>Operationen</h2>\n<table><tr><th>Operation</th><th>Werkzeug</th><th>Drehzahl</th><th>Zeit</th><th>Hinweise</th></tr>\n";
+    // Names may repeat, so the outputs stand beside each operation too.
+    let switched = paths.iter().any(|p| p.outputs.contains(&true));
+    h += "</table>\n<h2>Operationen</h2>\n<table><tr><th>Operation</th><th>Werkzeug</th><th>Drehzahl</th>";
+    h += if switched { "<th>Ausgänge</th>" } else { "" };
+    h += "<th>Zeit</th><th>Hinweise</th></tr>\n";
     for p in paths {
+        let on: Vec<String> = (0..p.outputs.len()).filter(|k| p.outputs[*k]).map(|k| (k + 1).to_string()).collect();
+        let on = if on.is_empty() { "keine".into() } else { on.join(", ") };
+        let on = if switched { format!("<td>{on}</td>") } else { String::new() };
         h += &format!(
-            "<tr><td>{}</td><td>T{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td>{}</td></tr>\n",
+            "<tr><td>{}</td><td>T{}</td><td class=\"n\">{}</td>{on}<td class=\"n\">{}</td><td>{}</td></tr>\n",
             safe(&p.name), p.tool.number, p.tool.rpm, time(post::minutes(&p.moves)), safe(&p.warnings.join("; "))
         );
     }

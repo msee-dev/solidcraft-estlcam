@@ -799,6 +799,8 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     }
     // What stands above the part, and what is missing from it, away from walls.
     let (mut over, mut under, mut most) = (0.0, 0.0, 0.0_f64);
+    // Freed corners go into the walls on purpose.
+    let freed: Vec<_> = paths.iter().flat_map(|q| q.freed.iter().map(|k| (k.at, k.end, q.tool.diameter / 2.0 + stock.cell))).collect();
     for j in 0..stock.ny {
         for i in 0..stock.nx {
             let c = stock.center(i, j);
@@ -807,7 +809,7 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
             let left = stock.heights[j * stock.nx + i].max(s.model.bottom);
             let (d, e) = (left - part(0.0, 0.0), stock.cell);
             let lowest = [(e, 0.0), (-e, 0.0), (0.0, e), (0.0, -e)].iter().map(|o| part(o.0, o.1)).fold(part(0.0, 0.0), f64::min);
-            if left < lowest - 0.05 {
+            if left < lowest - 0.05 && !freed.iter().any(|k| crate::geom::point_seg(c, k.0, k.1) < k.2) {
                 under += e * e;
                 most = most.max(lowest - left);
             } else if d > 0.1 && c[0] > s.size[0] && c[0] < s.size[2] && c[1] > s.size[1] && c[1] < s.size[3] {
@@ -985,7 +987,7 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     let count = groups.len();
     for (n, g) in groups.iter().enumerate() {
         let file = if count == 1 { format!("{stem}.nc") } else { format!("{stem}_{}_T{}.nc", n + 1, g[0].0.tool.number) };
-        let steps: Vec<post::Step> = g.iter().map(|(q, moves)| post::Step { name: &q.name, tool: &q.tool, moves }).collect();
+        let steps: Vec<post::Step> = g.iter().map(|(q, moves)| post::Step { name: &q.name, tool: &q.tool, moves, outputs: q.outputs }).collect();
         let part = if count == 1 { String::new() } else { format!(", Datei {} von {count}", n + 1) };
         let program = post::write(&file, &notes(&part), &steps, &frame);
         h.save(&file, program.as_bytes())?;

@@ -76,6 +76,7 @@ Das Setup legt fest, was gefräst wird, wie es auf der Maschine liegt und wo der
 | XY, Z | Lage des Nullpunkts, voreingestellt Rohteil links vorne, Oberseite |
 | Sicherheitshöhe | Höhe der Eilgänge über dem Rohteil |
 | Werkzeugwechsel | Befehl und Höhe für den Wechsel, siehe Kapitel 9 |
+| Ausgänge der Steuerung | Schalten beim Fräsen zum Beispiel Absaugung oder Kühlung, siehe Kapitel 9 |
 | Vorschubeinheit | **mm/min** oder **mm/s**. Muss dieselbe sein wie in Estlcam, siehe unten |
 | Material | Wählt die Schnittwerte der Werkzeuge |
 
@@ -97,6 +98,7 @@ Z-Achse an.
 - **Schnittwerte**: 0 bedeutet „Wert des Werkzeugs für das Material im Setup“. Eine eigene Zahl geht vor.
 - **Geometrie**: Flächen oder Kanten im Modell anklicken. Ohne Auswahl nimmt die Operation alles, was zu ihr passt.
 - **Fräsrichtung**: Gleichlauf oder Gegenlauf, für eine rechtsdrehende Spindel.
+- **Ausgänge**: weichen auf Wunsch vom Setup ab, siehe Kapitel 9.
 - **Aufmaß**: bleibt für eine spätere Operation stehen.
 - **Eintauchen**: **Rampe** taucht schräg ein, in Taschen als Helix. Der **Rampenwinkel** bestimmt, wie steil. **Senkrecht** geht gerade hinunter und
   ist nur für Fräser, die über die Mitte schneiden. Die Adaptiv-Operationen nehmen immer eine Helix. Ist ein Loch kaum breiter als der
@@ -129,7 +131,7 @@ Fräser.
 ![2D-Tasche](bilder/tasche.png)
 
 
-Schruppen und Schlichten, Versatz sowie An- und Abfahrt beschreiben 4.10 bis 4.12.
+Schruppen und Schlichten, Versatz, An- und Abfahrt sowie das Freifräsen von Ecken beschreiben 4.10 bis 4.13.
 
 ### 4.4 2D-Adaptiv
 
@@ -250,6 +252,28 @@ Fräserradius erlaubt; die Kollisionsprüfung rechnet den Versatz ein.
 - Liegt der Startpunkt an einem Haltesteg, beginnt die Bahn daneben.
 - Eine Anfahrt bis 0,3 mm Länge ist zu kurz für eine Rampe. Sie entfällt, und der Fräser taucht entlang der Wand ein.
 - Reicht der Platz nicht oder steht dort noch Material, wird der Bogen kleiner. Ein Schlichtgang taucht nur dort ein, wo schon geschruppt ist.
+
+### 4.13 Innenecken freifräsen
+
+Ein runder Fräser lässt in jeder Innenecke eine Rundung stehen. Ein scharfkantiges Gegenstück, etwa ein Zapfen oder eine Zinke, passt dann nicht
+hinein. Beim Freifräsen fährt der Fräser an der Ecke schräg weiter, bis er ihre Spitze erreicht, und wieder zurück.
+
+![Taschen mit freigefrästen Innenecken. Die spitze Ecke mit 30° liegt außerhalb des Winkelbereichs](bilder/ecken.png)
+
+2D-Tasche, 2D-Adaptiv und 2D-Kontur haben den Abschnitt **Innenecken freifräsen**:
+
+| Feld | Bedeutung |
+| --- | --- |
+| Freifräsen | **Keine**, **Alle Innenecken** im Winkelbereich oder **Gewählte Ecken** |
+| Kleinster, größter Winkel | Welche Ecken gemeint sind, voreingestellt 45° bis 135° |
+| Ecken | Senkrechte Kante oder Eckpunkt anklicken. Der Winkelbereich gilt hier nicht |
+
+- Der Fräser schneidet dabei absichtlich etwas in beide Wände. Je kleiner er ist, desto weniger: an einer 90°-Ecke 0,9 mm mit 6 mm Durchmesser,
+  0,4 mm mit 3 mm. Bei spitzen Ecken ist es mehr.
+- Dünne Wände neben einer Ecke vorher in der **Simulation** ansehen.
+- Verrundete Ecken werden nur freigefräst, wenn ihr Radius kleiner ist als der des Fräsers.
+- Tiefe Ecken fräst er in Stufen der normalen Zustellung, auch wenn die Wand in einem Zug geschlichtet wird.
+- Ein Haltesteg in der Ecke bleibt stehen. Mit **Nur schruppen** bleiben die Ecken für das Schlichten.
 
 ## 5 Restmaterial
 
@@ -391,7 +415,7 @@ G01 X86.205 F2040
 
 Das Programm hält sich an die Vorgaben, die Estlcam für fremde CNC-Programme nennt:
 
-- Nur `G00` bis `G03`, `M03`, `M05` und `M06` oder `M00`, ein Befehl je Zeile, `G00` bis `G03` in jeder Zeile neu
+- Nur `G00` bis `G03`, `M03`, `M05`, `M06` oder `M00` und für die Ausgänge `M08` bis `M11`, ein Befehl je Zeile, `G00` bis `G03` in jeder Zeile neu
 - Absolute Koordinaten in mm
 - Bögen mit `I` und `J` ab dem Startpunkt, nie `R` und nie ein ganzer Kreis in einem Stück. Beim Eintauchen bewegt sich `Z` im Bogen mit
 - `F` in der Vorschubeinheit aus dem Setup
@@ -399,6 +423,24 @@ Das Programm hält sich an die Vorgaben, die Estlcam für fremde CNC-Programme n
 
 `T` beim Werkzeugwechsel nennt Estlcam dort nicht. Die Form `M06 T1 (Name)` entspricht einem Postprozessor, den Anwender für Estlcam 12 pflegen. Ältere
 Versionen schreiben die Nummer in die Klammer. Zeigt deine Version beim Wechsel keine Nummer an, hilft der Name im Kommentar.
+
+### Ausgänge schalten
+
+Mit M-Befehlen schaltet Estlcam zwei Ausgänge der Steuerung, etwa für Absaugung, Kühlung oder Druckluft:
+
+| Ausgang | Ein | Aus |
+| --- | --- | --- |
+| 1 | `M08` | `M09` |
+| 2 | `M10` | `M11` |
+
+Im **Setup** steht unter **Ausgänge der Steuerung** für jeden **Aus** oder **Beim Fräsen**. Jede Operation übernimmt das oder legt mit **An** oder
+**Aus** etwas anderes fest.
+
+- Eingeschaltet wird nach dem Anlauf der Spindel, bevor der Fräser ins Material fährt.
+- Vor jedem Werkzeugwechsel und am Ende jeder Datei schaltet das Programm beide wieder aus.
+- Das Einrichteblatt zeigt bei jeder Operation, welche Ausgänge an sind.
+
+Welches Gerät an welchem Ausgang hängt, legst du an der Steuerung fest. Brichst du ein Programm ab, prüfe selbst, ob ein Ausgang noch an ist.
 
 ### An der Maschine
 
@@ -457,6 +499,8 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 | Der Versatz ins Teil darf höchstens … | Kleineren Versatz oder größeren Fräser wählen |
 | Das Schlichtaufmaß darf höchstens … | Kleineres Schlichtaufmaß, dafür mehr Schlichtgänge |
 | gewählte(r) Haltesteg(e) liegen dort … | Der Fräser passt an dieser Stelle nicht hinein. Steg woanders anklicken |
+| gewählte Ecke(n) werden nicht freigefräst … | Der Punkt liegt an keiner Innenecke der gefrästen Wand, der Fräser ist zu groß für die Ecke, oder ihre Rundung ist so groß, dass er ohnehin hineinpasst |
+| Innenecke(n) werden nicht freigefräst: Der Fräser ist dafür zu groß | Der Fräser kommt nicht bis an die Ecke. Kleineren wählen, **Automatisch** macht das von selbst |
 | Mehrere Setups heißen … | Zwei Setups hätten dieselbe Datei geschrieben. Dateinamen eingeben |
 | … ist zu klein, mindestens 1 | Drehzahl oder Vorschub unter 1 ergibt kein brauchbares Programm |
 | der Fräser passt nicht hinein | Tasche oder Loch ist enger als der Fräser. Kleineren wählen |
@@ -473,7 +517,6 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 ## 12 Grenzen
 
 - Nicht in Estlcam selbst und nicht an einer Maschine erprobt.
-- Es fehlen: 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift, 4. und 5. Achse, das Freifräsen von Innenecken und die
-  Ausgänge M08 bis M11.
+- Es fehlen: 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift, 4. und 5. Achse.
 - Die Automatik wählt Fräser nach Geometrie, nicht nach Laufzeit.
 - Programme mit mehr als 20 000 Bewegungen werden auf mehrere Dateien verteilt. Der Reihe nach laufen lassen.

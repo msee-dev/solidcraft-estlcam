@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from check_gcode import cut
+from check_gcode import cut, moves
 
 root = pathlib.Path(__file__).parent
 package = root / "package/estlcam-cam"
@@ -80,6 +80,21 @@ def step(x, y):
     return z
 
 
+def corners(x, y):
+    z = np.zeros_like(x)
+    z[rounded(x, y, 120, 20, 141, 40, 0)] = -6
+    z[rounded(x, y, 10, 24, 60, 64, 0) & ~(rounded(x, y, 25, 36, 45, 52, 0) & ~rounded(x, y, 36, 36, 45, 44, 0))] = -7
+    z[(x >= 70) & (y >= 10) & ((x - 70) / 34.641016 + (y - 10) / 20 <= 1)] = -5
+    notch = rounded(x, y, 30, -1, 46, 14, 0) | rounded(x, y, 100, 60, 141, 91, 0) | rounded(x, y, -1, 70, 20, 91, 0)
+    # Its corner is rounded with 2 mm.
+    notch &= ~((x > 18) & (y < 72) & (x <= 20) & (y >= 70) & (np.hypot(x - 18, y - 72) > 2))
+    z[notch | ~rounded(x, y, 0, 0, 140, 90, 0)] = -12
+    return z
+
+
+# Inner corners that are freed: nothing may stand in them, and beside them the walls are cut.
+FREED = [(10, 24), (60, 24), (60, 64), (10, 64), (36, 44), (120, 20), (120, 40), (70, 10), (70, 30), (104.64, 10), (100, 60), (20, 70), (30, 14), (46, 14)]
+
 # Sharp corners of pockets, where a round cutter leaves something.
 CORNERS = {
     upright: boxes(10, 10, 40, 30),
@@ -91,6 +106,7 @@ MILL = {"tool": "1", "step_down": 3}
 SMALL = {"tool": "20", "step_down": 1.5}
 LONG = {"number": 20, "name": "Schaft 3 lang", "kind": "Schaftfräser", "diameter": 3, "flute_length": 20, "shank": 3, "reach": 25}
 CUTOUT = {**MILL, "tabs": 0}
+RELIEF = {"relief": "Alle Innenecken", "relief_min": 25}
 SLUG = [(80, 45, 20)]
 BIG_WALL = [{"type": "face", "point": [105, 52, 6]}]
 WALL = [{"type": "face", "point": [15, 37, 15]}, {"type": "face", "point": [115, 45, 16]}, {"type": "face", "point": [43.5, 72, 10]}, {"type": "face", "point": [47, 72, 17]}, {"type": "face", "point": [61, 72, 15]}]
@@ -110,6 +126,8 @@ jobs = [
     ("channel finished", "keyhole", {}, [("pocket", {**MILL, "work": "Schruppen und schlichten"}), ("contour", {**CUTOUT, "lead_in": "Gerade", "lead_out": "Bogen", "overlap": 2})], (100, 60, 20), keyhole, [], 6),
     ("step upright entry", "step", {"feed_unit": "mm/s"}, [("pocket", {**MILL, "entry": "Senkrecht", "lead_in": "Bogen"}), ("contour", {**CUTOUT, "entry": "Senkrecht"})], (80, 60, 20), step, [], 6),
     ("step two cutters", "step", {}, [("pocket", {"tool": "3", "work": "Nur schruppen"}), ("pocket", {**MILL, "work": "Nur schlichten", "finish_passes": 2}), ("contour", CUTOUT)], (80, 60, 20), step, [], 6),
+    ("corners freed", "corners", {"out1": "Beim Fräsen"}, [("pocket", {**MILL, **RELIEF, "work": "Schruppen und schlichten"}), ("contour", {**CUTOUT, **RELIEF, "out2": "An"})], (140, 90, 12), corners, [], 6),
+    ("corners freed adaptive", "corners", {"out2": "Beim Fräsen"}, [("adaptive2d", {"tool": "20", **RELIEF, "out2": "Aus"}), ("contour", {**SMALL, **RELIEF, "tabs": 0, "work": "Schruppen und schlichten"})], (140, 90, 12), corners, [], 3),
     ("two parts", "two", {}, [("pocket", MILL), ("contour", CUTOUT)], (100, 30, 12), two, [], 6),
 ]
 
@@ -154,6 +172,8 @@ def measure(job):
         files = sorted((folder / "out").glob("t*.nc"), key=lambda f: [int(n) for n in re.findall(r"\d+", f.name)])
         assert all(f.stat().st_size < 2**20 for f in files)
         text = "".join(f.read_text("ascii") for f in files)
+        # Each of them has to end with the spindle and the outputs off.
+        assert all([any(moves(f.read_text("ascii"))), *moves(f.read_text("ascii"))] for f in files)
         keep = root / "dist/programs"
         keep.mkdir(exist_ok=True)
         (keep / f"{name.replace(' ', '-')}.nc").write_text(text, "ascii")
@@ -169,12 +189,16 @@ def measure(job):
     for a in np.linspace(0, 2 * np.pi, 16, endpoint=False):
         even &= part(gx + 0.3 * np.cos(a), gy + 0.3 * np.sin(a)) == want
     cut_into = even & (got < want - 0.02)
+    if part is corners:
+        # On to the corner's bisector, and as far as the cutter is wide; along 30 degrees that is further.
+        for cx, cy in FREED:
+            cut_into &= ~disc(gx, gy, cx, cy, d * (2 if cx > 104 else 1) * (1.45 if cx > 104 else 1.1))
     left = even & (got > want + 0.02)
     for cx, cy, r in slugs:
         left &= ~disc(gx, gy, cx, cy, r + 0.3 - d)
     for cx, cy in CORNERS.get(part, []):
         left &= ~disc(gx, gy, cx, cy, d / 2)
-    if part in (upright, two, plate, keyhole, step):
+    if part in (upright, two, plate, keyhole, step, corners):
         # Waste between and beside the parts, out of the cutter's reach.
         near = np.zeros_like(left)
         for a in np.linspace(0, 2 * np.pi, 48, endpoint=False):

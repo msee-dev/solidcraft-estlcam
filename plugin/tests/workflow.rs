@@ -148,7 +148,7 @@ fn the_program_uses_only_what_estlcam_reads() {
         let code = line.split('(').next().unwrap();
         let words: Vec<&str> = code.split_whitespace().collect();
         let get = |c: char| words.iter().find_map(|w| w.strip_prefix(c)).map(|v| v.parse::<f64>().unwrap());
-        assert!(["G00", "G01", "G02", "G03", "M03", "M05", "M06"].contains(&words[0]), "{line}");
+        assert!(["G00", "G01", "G02", "G03", "M03", "M05", "M06", "M08", "M09", "M10", "M11"].contains(&words[0]), "{line}");
         assert_eq!(words.iter().filter(|w| w.starts_with(['G', 'M'])).count(), 1, "{line}");
         assert_eq!(get('F').is_some(), ["G01", "G02", "G03"].contains(&words[0]), "{line}");
         if words[0] == "G02" || words[0] == "G03" {
@@ -365,7 +365,7 @@ fn a_path_into_the_part_is_refused() {
     let mut h = open("plate");
     let s = h.setup(json!({}));
     let mut path = job::plan(&s, &op("pocket", 1, json!({})), &job::Start::default()).unwrap();
-    let check = |p: &job::Path| cam::check("x", &p.tool, &p.moves, &s.part, s.model.top, s.model.tolerance, 0.0);
+    let check = |p: &job::Path| cam::check("x", &p.tool, &p.moves, &s.part, s.model.top, s.model.tolerance, 0.0, &[]);
     check(&path).unwrap();
     for m in &mut path.moves {
         match m {

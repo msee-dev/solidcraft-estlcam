@@ -103,6 +103,7 @@ pub fn open(name: &str) -> Fake {
         "keyhole" => include_str!("../answers/keyhole.json"),
         "step" => include_str!("../answers/step.json"),
         "wedge" => include_str!("../answers/wedge.json"),
+        "corners" => include_str!("../answers/corners.json"),
         _ => include_str!("../answers/chamfer.json"),
     };
     Fake {

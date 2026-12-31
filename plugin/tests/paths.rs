@@ -276,7 +276,7 @@ fn the_final_check_sees_steep_moves() {
     let tool = library::read(&library::catalogue("Kugelfräser").into_iter().find(|t| t["diameter"] == json!(6.0)).unwrap()).unwrap();
     // From the pocket's floor to over its rim in a straight line: through the wall.
     let moves = [Move::Rapid([14.0, 30.0, 30.0]), Move::Line([13.1, 30.0, 14.0], 100.0), Move::Line([12.6, 30.0, 20.0], 100.0)];
-    let refused = |t: &Tool| cam::check("x", t, &moves, &s.part, s.model.top, 0.01, 0.0).is_err();
+    let refused = |t: &Tool| cam::check("x", t, &moves, &s.part, s.model.top, 0.01, 0.0, &[]).is_err();
     assert!(refused(&tool));
 }
 

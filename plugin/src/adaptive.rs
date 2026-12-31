@@ -769,6 +769,9 @@ pub fn rest(moves: &[crate::cam::Move], stock: &mut Stock, tool: &crate::cam::To
     }
     let mut out: Vec<Move> = Vec::new();
     let mut run: Vec<Piece> = Vec::new();
+    // Cutting through goes on below the sheet, also where a step ends just at its lower side.
+    let under = stock.bottom;
+    stock.bottom = moves.iter().map(|m| m.to()[2]).fold(under, f64::min);
     let mut at = moves.first().map(Move::to).unwrap_or_default();
     let flush = |run: &mut Vec<Piece>, out: &mut Vec<Move>| {
         let mut keep = vec![false; run.len()];
@@ -831,7 +834,7 @@ pub fn rest(moves: &[crate::cam::Move], stock: &mut Stock, tool: &crate::cam::To
         for k in 0..n {
             let (a, b) = (p(k), p(k + 1));
             // Under the part there is nothing to know of, so no rapid move goes there.
-            let above = stock.highest([a[0], a[1]], r).max(stock.bottom);
+            let above = stock.highest([a[0], a[1]], r).max(under);
             let cuts = stock.takes(a, b, r - 0.05, tool.form);
             stock.sweep(a, b, r, tool.form);
             let length = dist([a[0], a[1]], [b[0], b[1]]).max((a[2] - b[2]).abs());
@@ -840,5 +843,6 @@ pub fn rest(moves: &[crate::cam::Move], stock: &mut Stock, tool: &crate::cam::To
         at = to;
     }
     flush(&mut run, &mut out);
+    stock.bottom = under;
     out
 }

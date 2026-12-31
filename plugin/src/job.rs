@@ -27,6 +27,8 @@ pub struct Setup {
     pub stop: bool,
     /// Whether the program's F is in mm/s, and not in mm/min.
     pub seconds: bool,
+    /// Whether operations switch the controller's outputs 1 and 2 on, unless they say otherwise.
+    pub outputs: [bool; 2],
     pub zero: [f64; 3],
     /// Triangles that are neither flat nor upright, seen from above, and the sideways part of the
     /// direction they face.
@@ -69,6 +71,7 @@ pub fn read_setup(run: &mut Run, p: &Value) -> Result<Setup, String> {
     let change = safe.max(stock_top + number(p, "change_z", 0.0, 0.0, 500.0)?);
     let stop = text(p, "change", "M06") == "M00";
     let seconds = text(p, "feed_unit", "mm/min") == "mm/s";
+    let outputs = OUTPUTS.map(|k| text(p, k, "Aus") == "Beim Fräsen");
     let xy = match text(p, "zero", "Rohteil links vorne") {
         "Modell links vorne" => [size[0], size[1]],
         "Modell Mitte" => [(size[0] + size[2]) / 2.0, (size[1] + size[3]) / 2.0],
@@ -81,7 +84,7 @@ pub fn read_setup(run: &mut Run, p: &Value) -> Result<Setup, String> {
         _ => stock_top,
     };
     let part = Part::new(model.triangles.iter().copied());
-    Ok(Setup { part, frame, size, stock, stock_top, safe, change, stop, seconds, zero: [xy[0], xy[1], z], slopes, lowest_slope, material: text(p, "material", "").into(), model })
+    Ok(Setup { part, frame, size, stock, stock_top, safe, change, stop, seconds, outputs, zero: [xy[0], xy[1], z], slopes, lowest_slope, material: text(p, "material", "").into(), model })
 }
 
 fn rect(b: [f64; 4]) -> Loop {
@@ -98,7 +101,14 @@ pub struct Path {
     pub warnings: Vec<String>,
     /// About how much the cutter leaves standing, in mm².
     pub left: f64,
+    /// The inner corners it frees, where it cuts into the part's walls on purpose.
+    pub freed: Vec<cam::Corner>,
+    /// Which of the controller's outputs are on meanwhile.
+    pub outputs: [bool; 2],
 }
+
+/// The parameters for the controller's outputs, in a setup and in an operation.
+const OUTPUTS: [&str; 2] = ["out1", "out2"];
 
 fn near_loop(l: &Loop, p: P2) -> f64 {
     let q = l.points(0.01);
@@ -144,6 +154,27 @@ fn way(s: &Setup, p: &Value, key: &str, name: &str) -> Result<cam::Way, String> 
         },
         "Keine" => cam::Way::Wall,
         _ => cam::Way::Auto,
+    })
+}
+
+/// Which inner corners to free. Roughing leaves an allowance there, and finishing comes later.
+fn relief(s: &Setup, p: &Value) -> Result<cam::Relief, String> {
+    if work(p) == ROUGH {
+        return Ok(cam::Relief::None);
+    }
+    Ok(match text(p, "relief", "Keine") {
+        "Alle Innenecken" => {
+            let (least, most) = (number(p, "relief_min", 45.0, 20.0, 170.0)?, number(p, "relief_max", 135.0, 20.0, 170.0)?);
+            if least > most {
+                return Err(format!("Freifräsen: Der kleinste Winkel ({least}°) ist größer als der größte ({most}°)"));
+            }
+            cam::Relief::Between(least, most)
+        }
+        "Gewählte Ecken" => match points(s, p, "relief_at") {
+            q if q.is_empty() => return Err("Freifräsen: Es ist keine Ecke gewählt".into()),
+            q => cam::Relief::At(q.iter().map(|q| [q[0], q[1]]).collect()),
+        },
+        _ => cam::Relief::None,
     })
 }
 
@@ -251,6 +282,7 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Res
         overlap: number(p, "overlap", 0.0, 0.0, 50.0)?,
         starts: flat("starts")?,
         tab_spots: flat("tab_spots")?,
+        relief: relief(s, p)?,
         ramp: if text(p, "entry", "Rampe") == "Senkrecht" { f64::INFINITY } else { number(p, "ramp", 3.0, 0.5, 45.0)?.to_radians().tan() },
         lead: number(p, "lead", 1.0, 0.0, 50.0)?,
         through: number(p, "through", 0.2, 0.0, 10.0)?,
@@ -546,10 +578,17 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
         }
         k => return Err(format!("Unbekannte Operation {k}")),
     }
-    let left = out.left;
+    let missed = out.met.iter().filter(|m| !**m).count();
+    if missed > 0 {
+        warnings.push(format!("{missed} gewählte Ecke(n) werden nicht freigefräst: Dort ist keine Innenecke, oder der Fräser ist dafür zu groß oder kommt ohnehin ganz hinein"));
+    }
+    if !out.missed.is_empty() {
+        warnings.push(format!("{} Innenecke(n) werden nicht freigefräst: Der Fräser ist dafür zu groß", out.missed.len()));
+    }
+    let (left, freed) = (out.left, std::mem::take(&mut out.freed));
     let mut moves = std::mem::take(&mut out.moves);
     let cut_before = !moves.is_empty();
-    if cut.finishes && !cut.roughs && slotted(&moves, &stock, tool) {
+    if cut.finishes && !cut.roughs && slotted(&moves, &freed, &stock, tool) {
         warnings.push("hier steht noch volles Material: Zuerst schruppen, sonst schneidet der Fräser in voller Breite".into());
     }
     if flag(p, "rest", false) && !kind.starts_with("adaptive") {
@@ -573,8 +612,13 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
         warnings.push(format!("{:.1} mm tief bei {:.1} mm Schneidenlänge", top - lowest, tool.flute_length));
     }
     let name = op["name"].as_str().unwrap_or(kind).to_string();
-    cam::check(&name, tool, &moves, &s.part, s.model.top, s.model.tolerance, (-cut.wall_stock).max(0.0))?;
-    Ok(Path { name, tool: tool.clone(), moves, plunge: cut.plunge, warnings, left })
+    cam::check(&name, tool, &moves, &s.part, s.model.top, s.model.tolerance, (-cut.wall_stock).max(0.0), &freed)?;
+    let outputs = [0, 1].map(|k| match text(p, OUTPUTS[k], "Wie im Setup") {
+        "An" => true,
+        "Aus" => false,
+        _ => s.outputs[k],
+    });
+    Ok(Path { name, tool: tool.clone(), moves, plunge: cut.plunge, warnings, left, freed, outputs })
 }
 
 /// The cells of a raster, `nx` a row, that are no more than `far` cells from a marked one.
@@ -603,8 +647,8 @@ fn within(marked: &[bool], nx: usize, far: f64) -> Vec<bool> {
     near
 }
 
-/// Whether a good part of the way runs through solid material.
-fn slotted(moves: &[Move], stock: &Stock, tool: &Tool) -> bool {
+/// Whether a good part of the way runs through solid material. Corners are freed from it anyway.
+fn slotted(moves: &[Move], freed: &[cam::Corner], stock: &Stock, tool: &Tool) -> bool {
     let r = tool.diameter / 2.0;
     let (mut all, mut deep) = (0, 0);
     let mut at = moves.first().map(Move::to).unwrap_or_default();
@@ -616,6 +660,9 @@ fn slotted(moves: &[Move], stock: &Stock, tool: &Tool) -> bool {
             Move::Line(..) => Seg { a: [at[0], at[1]], b: [to[0], to[1]], bulge: 0.0 },
         };
         at = to;
+        if freed.iter().any(|k| k.holds(&seg)) {
+            continue;
+        }
         let n = (seg.len() / 2.0) as usize;
         for k in 0..n {
             all += 1;

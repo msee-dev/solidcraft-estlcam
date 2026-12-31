@@ -50,6 +50,8 @@ Setup → Operationen → Simulation → Postprozessor.
 - **Manueller Versatz**: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen.
 - **Anbindungen**: gleichmäßig verteilt oder an angeklickten Stellen.
 - **An- und Abfahrt**: Bogen, Gerade, gewählter Punkt oder keine, getrennt für beide; dazu Startpunkt und Überlappung.
+- **Innenecken freifräsen** (2D-Tasche, 2D-Adaptiv, 2D-Kontur): alle in einem Winkelbereich oder angeklickte, damit scharfkantige
+  Gegenstücke passen.
 - **Eintauchen**: Rampe oder Helix mit wählbarem Winkel, oder senkrecht.
 
 ## Restmaterial
@@ -82,9 +84,12 @@ Eilgang durch Material. Sonst wird nichts geschrieben. Spannmittel, Maschinenbet
 
 ## G-Code
 
-Nur G00 bis G03, M03, M05 und M06 (oder M00); ein Befehl je Zeile, absolute Koordinaten in mm, Bögen mit I/J bis 180°, beim Eintauchen auch
+Nur G00 bis G03, M03, M05, M06 (oder M00) und M08 bis M11; ein Befehl je Zeile, absolute Koordinaten in mm, Bögen mit I/J bis 180°, beim Eintauchen auch
 als Helix. Die Vorschubeinheit (mm/min oder mm/s) steht im Setup und **muss zu der in Estlcam passen**. Ein Programm mit mehr als
 20 000 Bewegungen wird auf mehrere Dateien verteilt, weil SolidCraft höchstens 1 MiB je Datei schreibt.
+
+**Ausgänge** 1 (M08/M09) und 2 (M10/M11) schalten beim Fräsen etwa Absaugung oder Kühlung. Vorgabe im Setup, Abweichung je Operation;
+vor jedem Werkzeugwechsel und am Ende sind sie aus.
 
 ## Werkzeugwechsel
 

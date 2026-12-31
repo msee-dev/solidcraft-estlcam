@@ -58,6 +58,26 @@ pub enum Way {
     Point(P2),
 }
 
+/// Which inner corners to free, so that a sharp-edged counterpart fits.
+#[derive(Clone, Debug)]
+pub enum Relief {
+    None,
+    /// Those between these angles, in degrees.
+    Between(f64, f64),
+    /// Those at these points.
+    At(Vec<P2>),
+}
+
+/// An inner corner that is freed: the corner of the cutter's path, and how far the cutter goes on
+/// from there until its rim is at the walls' corner.
+#[derive(Clone, Copy, Debug)]
+pub struct Corner {
+    pub at: P2,
+    pub end: P2,
+    /// How much it gets into either wall for each mm of that way.
+    pub into: f64,
+}
+
 /// How an operation cuts. Lengths in mm, feeds in mm/min.
 #[derive(Clone, Debug)]
 pub struct Cut {
@@ -93,6 +113,7 @@ pub struct Cut {
     /// Where contours begin, and where their tabs are; without any, both are chosen.
     pub starts: Vec<P2>,
     pub tab_spots: Vec<P2>,
+    pub relief: Relief,
     pub through: f64,
     pub tabs: usize,
     pub tab_width: f64,
@@ -147,11 +168,20 @@ pub struct Out<'a> {
     pub moves: Vec<Move>,
     /// How much of the area the cutter does not get to, in mm².
     pub left: f64,
+    /// The corners to free on the walls at hand, and from which height on they still stand.
+    corners: Vec<Corner>,
+    high: f64,
+    /// All corners of the operation, and which of the points for them had one.
+    pub freed: Vec<Corner>,
+    pub met: Vec<bool>,
+    /// Corners that should be freed but are too tight for the cutter.
+    pub missed: Vec<P2>,
 }
 
 impl<'a> Out<'a> {
     pub fn new(c: &'a Cut, at: P2) -> Out<'a> {
-        Out { c, at: [at[0], at[1], c.safe], moves: Vec::new(), left: 0.0 }
+        let met = if let Relief::At(spots) = &c.relief { vec![false; spots.len()] } else { vec![] };
+        Out { c, at: [at[0], at[1], c.safe], moves: Vec::new(), left: 0.0, corners: Vec::new(), high: c.top, freed: Vec::new(), met, missed: Vec::new() }
     }
     pub fn push(&mut self, m: Move) {
         self.at = m.to();
@@ -186,6 +216,20 @@ impl<'a> Out<'a> {
                     *f = feed;
                 }
             }
+        }
+    }
+    /// Frees the corner that the cutter is in, if it is one of those: on into it and back. What
+    /// stands there is as high as the last step along the wall, so it may take several.
+    fn free(&mut self) {
+        let (p, z) = (self.here(), self.at[2]);
+        let Some(k) = self.corners.iter().find(|k| dist(k.at, p) < 1e-3).copied() else { return };
+        if self.high < z + 1e-6 {
+            return;
+        }
+        for level in passes(self.high, z, self.c.step_down) {
+            self.line(p, level, if level > self.at[2] { self.c.feed } else { self.c.plunge });
+            self.line(k.end, level, self.c.feed);
+            self.line(p, level, self.c.feed);
         }
     }
     /// Over `p` at the safe height, then down to `z`; from just above `from` at the feed.
@@ -279,6 +323,8 @@ impl Track {
     /// Runs from `s0` to `s1` (lengths, `s1` may pass the end) while the depth goes from `z0` to `z1`.
     fn run(&self, out: &mut Out, s0: f64, s1: f64, z0: f64, z1: f64, feed: f64) {
         let level = (z0 - z1).abs() < 1e-9;
+        // Corners are freed once per depth: on the level way around.
+        let whole = level && s1 - s0 > self.length - 1e-6;
         let depth = |s: f64| if s1 - s0 < 1e-12 { z1 } else { z0 + (z1 - z0) * ((s - s0) / (s1 - s0)).clamp(0.0, 1.0) };
         for (from, to, part, on_tab) in self.pieces(s0, s1) {
             let w = [from, to];
@@ -293,6 +339,9 @@ impl Track {
             if level || !on_tab || z(w[0]) == z(w[1]) {
                 // On a ramp an arc becomes part of a helix.
                 out.seg(&part, z(w[1]), feed);
+                if whole && to < s0 + self.length + 1e-6 {
+                    out.free();
+                }
             } else {
                 // Down to the tab's upper edge and level from there.
                 let n = chords(&part, 0.01).max(part.len().ceil() as usize);
@@ -310,6 +359,10 @@ impl Track {
         if self.length < 0.1 {
             // No room to move: straight down.
             out.line(self.segs[0].a, z, out.c.plunge);
+            for s in self.segs.iter().filter(|_| !out.corners.is_empty()).copied().collect::<Vec<_>>() {
+                out.seg(&s, z, out.c.feed);
+                out.free();
+            }
             return 0.0;
         }
         let mut at = s;
@@ -491,6 +544,7 @@ impl Region {
             dist(a, b) < 4.0 * r && (0..=n).all(|i| self.walls.nearest(add(a, sub(b, a), i as f64 / n as f64), limit).is_none())
         };
         let mut down = false;
+        out.high = from;
         for ring in rings.iter().rev() {
             let mut left: Vec<&Loop> = ring.iter().collect();
             while !left.is_empty() {
@@ -628,10 +682,14 @@ fn wall_pass(out: &mut Out, stock: &Stock, l: &Loop, left: bool, free: &dyn Fn(P
     let (own, skin) = (out.c.lead, out.c.finish_stock);
     let sizes = [own, 0.5 * own, 0.25 * own, skin + 0.2, 0.9 * skin];
     let lead = sizes.into_iter().filter(|_| own > 0.05).find(|&k| k > 0.05 && fits(k) && clear(arcs(k).0.a) && clear(arcs(k).1.b));
+    out.high = from;
     if let Some((on, off)) = lead.map(arcs) {
         out.enter(on.a, from, z);
         out.seg(&on, z, out.c.feed);
-        l.0.iter().for_each(|s| out.seg(s, z, out.c.feed));
+        for s in &l.0 {
+            out.seg(s, z, out.c.feed);
+            out.free();
+        }
         out.seg(&off, z, out.c.feed);
     } else {
         out.enter(p, from, from);
@@ -767,6 +825,7 @@ fn around(out: &mut Out, stock: &Stock, w: &Wall, from: f64, depths: &[f64], fin
             let mut at = from;
             for &z in depths {
                 out.enter(l.0[0].a, above(at), above(at));
+                out.high = at;
                 let s = track.pass(out, 0.0, at, z);
                 if s > 1e-6 || c.overlap > 0.0 {
                     track.run(out, s, if s <= c.overlap { c.overlap } else { end }, z, z, c.feed);
@@ -780,6 +839,7 @@ fn around(out: &mut Out, stock: &Stock, w: &Wall, from: f64, depths: &[f64], fin
         out.enter(l.0[0].a, above(from), above(from));
         let (mut s, mut at) = (0.0, from);
         for z in depths {
+            out.high = at;
             s = track.pass(out, s, at, *z);
             at = *z;
         }
@@ -806,6 +866,7 @@ fn around(out: &mut Out, stock: &Stock, w: &Wall, from: f64, depths: &[f64], fin
             out.line(on.a, z, c.plunge);
         }
         out.seg(&on, z, c.feed);
+        out.high = at;
         track.run(out, 0.0, end, z, z, c.feed);
         if let Some(off) = &off {
             out.seg(off, z, c.feed);
@@ -813,6 +874,118 @@ fn around(out: &mut Out, stock: &Stock, w: &Wall, from: f64, depths: &[f64], fin
         out.retract();
         at = z;
     }
+}
+
+impl Corner {
+    /// Whether the cutter only goes into the corner or back there.
+    pub fn holds(&self, way: &Seg) -> bool {
+        !way.is_arc() && [way.a, way.b].iter().all(|p| point_seg(*p, self.at, self.end) < 2e-3)
+    }
+}
+
+/// The wall from the point of it nearest to `a` on to that nearest to `b`, where it leads from the
+/// direction `u` around an inner corner to `v` and nowhere else: not into a slot, not over an open
+/// side, and not much longer than `most`.
+fn rim(wall: &Loop, open: &[bool], (a, u): (P2, P2), (b, v): (P2, P2), most: f64) -> Option<Vec<P2>> {
+    let ((da, i, ta), (db, j, tb)) = (wall.nearest(a), wall.nearest(b));
+    if da.max(db) > 0.03 || i == j && ta <= tb {
+        return None;
+    }
+    let n = wall.0.len();
+    let count = if i == j { n } else { (j + n - i) % n };
+    let right = |a: P2, b: P2| (a[1] * b[0] - a[0] * b[1]).atan2(a[0] * b[0] + a[1] * b[1]).max(0.0);
+    let (mut points, mut length, mut last, mut back) = (Vec::new(), 0.0, u, 0.0);
+    for k in 0..=count {
+        let s = wall.0[(i + k) % n].part(if k == 0 { ta } else { 0.0 }, if k == count { tb } else { 1.0 });
+        if s.len() < 0.01 {
+            continue;
+        }
+        back += right(last, s.tangent(0.0)) + if s.bulge < 0.0 { s.sweep().abs() } else { 0.0 };
+        length += s.len();
+        if open[(i + k) % n] || length > most {
+            return None;
+        }
+        last = s.tangent(1.0);
+        let m = chords(&s, 0.002);
+        points.extend((0..=m).map(|q| s.at(q as f64 / m as f64)));
+    }
+    (back + right(last, v) < 0.35 && points.len() > 1).then_some(points)
+}
+
+/// Finds the corners to free on `paths`, which run `keep` beside `walls`, given with their open
+/// sides. The room is on the left of either.
+fn free_corners(out: &mut Out, paths: &[Loop], walls: &[(Loop, Vec<bool>)], keep: f64) {
+    out.corners.clear();
+    if matches!(out.c.relief, Relief::None) {
+        return;
+    }
+    let mut found: Vec<(Corner, Vec<P2>, f64)> = Vec::new();
+    for (l, i) in paths.iter().flat_map(|l| (0..l.0.len()).map(move |i| (l, i))) {
+        let turn = turn(l, i);
+        if !(0.1..3.0).contains(&turn) {
+            continue;
+        }
+        let (at, u, v) = (l.0[i].b, l.0[i].tangent(1.0), l.0[(i + 1) % l.0.len()].tangent(0.0));
+        let beside = |t: P2| (add(at, [t[1], -t[0]], keep), t);
+        let most = 3.0 * keep * (turn / 2.0).tan() + 0.1;
+        let Some(rim) = walls.iter().find_map(|(w, open)| rim(w, open, beside(u), beside(v), most)) else { continue };
+        let d = sub(u, v);
+        let d = [d[0] / d[0].hypot(d[1]), d[1] / d[0].hypot(d[1])];
+        // As far as it takes to pass over every point of the wall between.
+        let reach = |q: &P2| {
+            let w = sub(*q, at);
+            let (ahead, aside) = (w[0] * d[0] + w[1] * d[1], w[0] * d[1] - w[1] * d[0]);
+            ahead - (keep * keep - aside * aside).max(0.0).sqrt()
+        };
+        let way = rim.iter().map(reach).fold(0.0, f64::max);
+        if way > 0.02 {
+            found.push((Corner { at, end: add(at, d, way), into: (turn / 2.0).cos() }, rim, 180.0 - turn.to_degrees()));
+        }
+    }
+    out.corners = match &out.c.relief {
+        Relief::None => vec![],
+        Relief::Between(least, most) => found.iter().filter(|f| f.2 > least - 0.05 && f.2 < most + 0.05).map(|f| f.0).collect(),
+        Relief::At(spots) => {
+            let mut chosen: Vec<usize> = Vec::new();
+            for (k, q) in spots.iter().enumerate() {
+                let on = |f: &(Corner, Vec<P2>, f64)| f.1.windows(2).any(|w| point_seg(*q, w[0], w[1]) < ON_CORNER);
+                let near = (0..found.len()).filter(|i| on(&found[*i])).min_by(|a, b| dist(found[*a].0.end, *q).total_cmp(&dist(found[*b].0.end, *q)));
+                if let Some(i) = near {
+                    out.met[k] = true;
+                    if !chosen.contains(&i) {
+                        chosen.push(i);
+                    }
+                }
+            }
+            chosen.into_iter().map(|i| found[i].0).collect()
+        }
+    };
+    out.freed.extend(&out.corners);
+    let Relief::Between(least, most) = out.c.relief else { return };
+    // What is still an inner corner of the walls, but not of the path.
+    for (w, open) in walls {
+        let n = w.0.len();
+        let sharp = (0..n).filter(|i| !open[*i] && !open[(i + 1) % n]).map(|i| (w.0[i].b, turn(w, i)));
+        let rounded = (0..n).filter(|i| !open[*i] && w.0[*i].bulge > 0.0).map(|i| (w.0[i].at(0.5), w.0[i].sweep().abs()));
+        for (q, turn) in sharp.chain(rounded) {
+            let angle = 180.0 - turn.to_degrees();
+            let on = |f: &(Corner, Vec<P2>, f64)| f.1.windows(2).any(|s| point_seg(q, s[0], s[1]) < 0.05);
+            let freed = || found.iter().any(|f| on(f) && out.corners.iter().any(|k| dist(k.at, f.0.at) < 1e-6));
+            let reached = || paths.iter().any(|l| l.nearest(q).0 < keep + 0.05);
+            if angle > least - 0.05 && angle < most + 0.05 && !reached() && !freed() && !out.missed.iter().any(|o| dist(*o, q) < 0.05) {
+                out.missed.push(q);
+            }
+        }
+    }
+}
+
+/// How far beside a corner's walls a picked point may lie.
+const ON_CORNER: f64 = 0.3;
+
+/// The walls of a pocket or cut-out, the room on their left.
+fn sides(f: &Feature) -> Vec<(Loop, Vec<bool>)> {
+    let island = |l: &Loop| (l.reversed(), vec![false; l.0.len()]);
+    std::iter::once((f.contour.clone(), f.open.clone())).chain(f.islands.iter().map(island)).collect()
 }
 
 /// How often a ramp goes along a short way at most; it is steeper then, at the plunge feed.
@@ -846,6 +1019,7 @@ pub fn pocket(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom: 
             warnings.push(format!("der Fräser kommt nicht in alle Engstellen, etwa {rest:.0} mm² bleiben stehen"));
         }
     }
+    free_corners(out, &loops(&first), &sides(f), r + c.wall_stock);
     let rough = c.wall_stock + c.extra();
     // Too tight for the allowance: rough to the wall instead.
     let rough = if roomy(&loops(&offsets(&region.shape, r + rough)), r) { rough } else { c.wall_stock };
@@ -884,7 +1058,8 @@ fn walls(out: &mut Out, stock: &mut Stock, region: &Region, keep: f64, from: f64
     for l in loops(&offsets(&region.shape, r - FIT + keep)) {
         let p = l.points(0.05);
         let next = |i: usize| p[(i + 1) % p.len()];
-        if !(0..p.len()).any(|i| stock.touches(p[i], next(i), r - 0.05, z)) {
+        let mine: Vec<Corner> = out.corners.iter().filter(|k| l.0.iter().any(|s| dist(s.a, k.at) < 1e-3)).copied().collect();
+        if !(0..p.len()).any(|i| stock.touches(p[i], next(i), r - 0.05, z)) && !mine.iter().any(|k| stock.touches(k.at, k.end, r - 0.05, z)) {
             continue;
         }
         let mut buried = false;
@@ -896,6 +1071,7 @@ fn walls(out: &mut Out, stock: &mut Stock, region: &Region, keep: f64, from: f64
                 stock.slot(q(k), q(k + 1), r, z);
             }
         }
+        mine.iter().for_each(|k| stock.slot(k.at, k.end, r, z));
         let l = if out.c.climb { l } else { l.reversed() };
         if buried {
             let l = l.started_near(out.here());
@@ -903,6 +1079,7 @@ fn walls(out: &mut Out, stock: &mut Stock, region: &Region, keep: f64, from: f64
             out.enter(l.0[0].a, from, from);
             let (mut s, mut z0) = (0.0, from);
             for z in passes(from, z, out.c.slot_down) {
+                out.high = z0;
                 s = track.pass(out, s, z0, z);
                 z0 = z;
             }
@@ -942,6 +1119,7 @@ pub fn adaptive_pocket(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64,
             warnings.push(format!("der Fräser kommt nicht in alle Engstellen, etwa {rest:.0} mm² bleiben stehen"));
         }
     }
+    free_corners(out, &loops(&first), &sides(f), r + c.wall_stock);
     let mut at = from;
     for z in passes(from, to, c.step_down) {
         crate::adaptive::clear(out, stock, &region.borders, c.wall_stock.max(0.0) + SKIN, at, z, c.load)?;
@@ -1154,6 +1332,9 @@ pub fn contour(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom:
             warnings.push(format!("der Fräser kommt nicht in alle Engstellen, etwa {rest:.0} mm² bleiben stehen"));
         }
     }
+    let wall = if outside { (f.contour.reversed(), f.open.iter().rev().copied().collect()) } else { (f.contour.clone(), f.open.clone()) };
+    let along_it: Vec<Loop> = last.iter().map(|l| if (l.area() < 0.0) == outside { l.clone() } else { l.reversed() }).collect();
+    free_corners(out, &along_it, &[wall], r + c.wall_stock);
     let extra = c.extra();
     let rough = if extra > 0.0 { paths(c.wall_stock + extra) } else { Vec::new() };
     // Too tight for the allowance: rough to the wall instead.
@@ -1478,8 +1659,10 @@ impl Grid {
 }
 
 /// Follows every movement and refuses one that would cut into the part, by more than
-/// `tolerance` sideways or down, or by `inward` sideways where that is wanted. It asks the part's triangles, not the contours the paths came from.
-pub fn check(name: &str, tool: &Tool, moves: &[Move], part: &Part, top: f64, tolerance: f64, inward: f64) -> Result<(), String> {
+/// `tolerance` sideways or down, or by `inward` sideways where that is wanted; on the way into one
+/// of the `freed` corners by what that takes. It asks the part's triangles, not the contours the paths came from.
+#[allow(clippy::too_many_arguments)]
+pub fn check(name: &str, tool: &Tool, moves: &[Move], part: &Part, top: f64, tolerance: f64, inward: f64, freed: &[Corner]) -> Result<(), String> {
     let r = tool.diameter / 2.0;
     let side = 0.03 + tolerance;
     let mut at: Option<[f64; 3]> = None;
@@ -1494,6 +1677,7 @@ pub fn check(name: &str, tool: &Tool, moves: &[Move], part: &Part, top: f64, tol
             Move::Arc(_, c, cw, _) => arc_seg(from, to, *c, *cw),
             _ => Seg { a: [from[0], from[1]], b: [to[0], to[1]], bulge: 0.0 },
         };
+        let corner = freed.iter().find(|k| k.holds(&seg));
         // Steep moves in steps of their height too: they may pass through a wall.
         let steep = if seg.len() > 1e-6 { (to[2] - from[2]).abs() / 0.5 } else { 0.0 };
         let n = (seg.len() / 0.5_f64.min(r / 4.0)).max(steep).ceil().max(1.0) as usize;
@@ -1501,6 +1685,7 @@ pub fn check(name: &str, tool: &Tool, moves: &[Move], part: &Part, top: f64, tol
             let t = k as f64 / n as f64;
             let p = if seg.len() < 1e-9 { seg.b } else { seg.at(t) };
             let z = from[2] + (to[2] - from[2]) * t;
+            let inward = inward + corner.map_or(0.0, |k| k.into * dist(p, k.at));
             // A pointed or round cutter leaning on a slope is off by the same amount in height.
             let slack = match tool.form {
                 Form::Flat => 2e-3,

@@ -125,6 +125,24 @@ designs = {
         box(0, 0, 0, 60, 40, 12, body_name="Schlitz"),
         box(10, 10, 6, 40, 4, 6, **CUT),
     ],
+    # Inner corners of all kinds: in the outline a square one, a rounded one and a finger joint's,
+    # a pocket open to the side, one with a square island that has a notch, and one with corners of 30, 60 and 90
+    # degrees.
+    "corners": [
+        box(0, 0, 0, 140, 90, 12, body_name="Ecken"),
+        box(100, 60, 0, 40, 30, 12, **CUT),
+        box(0, 70, 0, 20, 20, 12, **CUT),
+        ("solid.fillet", {"edges": [[20, 70, 6]], "radius": 2}),
+        box(30, 0, 0, 16, 14, 12, **CUT),
+        box(120, 20, 6, 20, 20, 6, **CUT),
+        box(10, 24, 5, 50, 40, 7, **CUT),
+        box(25, 36, 5, 20, 16, 7, **JOIN),
+        box(36, 36, 5, 9, 8, 7, **CUT),
+        ("sketch.create", {"plane": "XY", "offset": 12, "name": "Dreieck"}),
+        ("sketch.line", {"points": [[70, 10], [104.641016, 10], [70, 30], [70, 10]]}),
+        ("sketch.finish", {}),
+        ("solid.extrude", {"distance": -5, "operation": "cut"}),
+    ],
 }
 
 cli = pathlib.Path(sys.argv[1]).resolve()
@@ -141,7 +159,7 @@ for name, commands in designs.items():
 # What SolidCraft answers about two of them, for the plugin's own tests.
 answers = root / "plugin/tests/answers"
 answers.mkdir(exist_ok=True)
-for name, body in (("plate", "Platte"), ("chamfer", "Fase"), ("curved", "Griff"), ("board", "Brett"), ("keyhole", "Kanal"), ("step", "Stufe"), ("wedge", "Keil")):
+for name, body in (("plate", "Platte"), ("chamfer", "Fase"), ("curved", "Griff"), ("board", "Brett"), ("keyhole", "Kanal"), ("step", "Stufe"), ("wedge", "Keil"), ("corners", "Ecken")):
     if only and name not in only:
         continue
     said = {}

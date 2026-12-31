@@ -140,6 +140,28 @@
        "title": "Wechselhöhe",
        "description": "Über dem Rohteil, vor und nach dem Wechsel. Höher als ein Längensensor. 0: Sicherheitshöhe"
       },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Aus",
+        "Beim Fräsen"
+       ],
+       "default": "Aus",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Etwa für Absaugung oder Kühlung; jede Operation kann abweichen",
+       "x-solidcraft-section": "Ausgänge der Steuerung",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Aus",
+        "Beim Fräsen"
+       ],
+       "default": "Aus",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Etwa für Absaugung oder Kühlung; jede Operation kann abweichen"
+      },
       "feed_unit": {
        "type": "string",
        "enum": [
@@ -252,6 +274,30 @@
        "maximum": 90,
        "title": "Bahnabstand",
        "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
       },
       "direction": {
        "type": "string",
@@ -379,6 +425,30 @@
        "maximum": 90,
        "title": "Bahnabstand",
        "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
       },
       "picks": {
        "type": "array",
@@ -522,6 +592,59 @@
        "unit": "mm",
        "title": "Durchfrästiefe",
        "description": "Bei Durchbrüchen unter das Teil"
+      },
+      "relief": {
+       "type": "string",
+       "enum": [
+        "Keine",
+        "Alle Innenecken",
+        "Gewählte Ecken"
+       ],
+       "default": "Keine",
+       "title": "Freifräsen",
+       "description": "Fährt an der Ecke schräg hinaus, bis ein scharfkantiges Gegenstück passt",
+       "x-solidcraft-section": "Innenecken freifräsen",
+       "x-solidcraft-section-open": false
+      },
+      "relief_min": {
+       "type": "number",
+       "default": 45,
+       "minimum": 20,
+       "maximum": 170,
+       "title": "Kleinster Winkel",
+       "description": "Der Ecke, in Grad",
+       "x-solidcraft-visible-when": {
+        "field": "relief",
+        "eq": "Alle Innenecken"
+       }
+      },
+      "relief_max": {
+       "type": "number",
+       "default": 135,
+       "minimum": 20,
+       "maximum": 170,
+       "title": "Größter Winkel",
+       "description": "Der Ecke, in Grad",
+       "x-solidcraft-visible-when": {
+        "field": "relief",
+        "eq": "Alle Innenecken"
+       }
+      },
+      "relief_at": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex",
+         "edge"
+        ]
+       },
+       "title": "Ecken",
+       "description": "Senkrechte Kante oder Punkt der Ecke",
+       "x-solidcraft-visible-when": {
+        "field": "relief",
+        "eq": "Gewählte Ecken"
+       }
       },
       "entry": {
        "type": "string",
@@ -762,6 +885,30 @@
        "title": "Zustellung",
        "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
       },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+      },
       "picks": {
        "type": "array",
        "x-solidcraft-selection": {
@@ -829,6 +976,59 @@
        "unit": "mm",
        "title": "Durchfrästiefe",
        "description": "Bei Durchbrüchen unter das Teil"
+      },
+      "relief": {
+       "type": "string",
+       "enum": [
+        "Keine",
+        "Alle Innenecken",
+        "Gewählte Ecken"
+       ],
+       "default": "Keine",
+       "title": "Freifräsen",
+       "description": "Fährt an der Ecke schräg hinaus, bis ein scharfkantiges Gegenstück passt",
+       "x-solidcraft-section": "Innenecken freifräsen",
+       "x-solidcraft-section-open": false
+      },
+      "relief_min": {
+       "type": "number",
+       "default": 45,
+       "minimum": 20,
+       "maximum": 170,
+       "title": "Kleinster Winkel",
+       "description": "Der Ecke, in Grad",
+       "x-solidcraft-visible-when": {
+        "field": "relief",
+        "eq": "Alle Innenecken"
+       }
+      },
+      "relief_max": {
+       "type": "number",
+       "default": 135,
+       "minimum": 20,
+       "maximum": 170,
+       "title": "Größter Winkel",
+       "description": "Der Ecke, in Grad",
+       "x-solidcraft-visible-when": {
+        "field": "relief",
+        "eq": "Alle Innenecken"
+       }
+      },
+      "relief_at": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex",
+         "edge"
+        ]
+       },
+       "title": "Ecken",
+       "description": "Senkrechte Kante oder Punkt der Ecke",
+       "x-solidcraft-visible-when": {
+        "field": "relief",
+        "eq": "Gewählte Ecken"
+       }
       },
       "ramp": {
        "type": "number",
@@ -1056,6 +1256,30 @@
        "title": "Zustellung",
        "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
       },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+      },
       "picks": {
        "type": "array",
        "x-solidcraft-selection": {
@@ -1189,6 +1413,59 @@
        "unit": "mm",
        "title": "Durchfrästiefe",
        "description": "Unter das Teil"
+      },
+      "relief": {
+       "type": "string",
+       "enum": [
+        "Keine",
+        "Alle Innenecken",
+        "Gewählte Ecken"
+       ],
+       "default": "Keine",
+       "title": "Freifräsen",
+       "description": "Fährt an der Ecke schräg hinaus, bis ein scharfkantiges Gegenstück passt",
+       "x-solidcraft-section": "Innenecken freifräsen",
+       "x-solidcraft-section-open": false
+      },
+      "relief_min": {
+       "type": "number",
+       "default": 45,
+       "minimum": 20,
+       "maximum": 170,
+       "title": "Kleinster Winkel",
+       "description": "Der Ecke, in Grad",
+       "x-solidcraft-visible-when": {
+        "field": "relief",
+        "eq": "Alle Innenecken"
+       }
+      },
+      "relief_max": {
+       "type": "number",
+       "default": 135,
+       "minimum": 20,
+       "maximum": 170,
+       "title": "Größter Winkel",
+       "description": "Der Ecke, in Grad",
+       "x-solidcraft-visible-when": {
+        "field": "relief",
+        "eq": "Alle Innenecken"
+       }
+      },
+      "relief_at": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex",
+         "edge"
+        ]
+       },
+       "title": "Ecken",
+       "description": "Senkrechte Kante oder Punkt der Ecke",
+       "x-solidcraft-visible-when": {
+        "field": "relief",
+        "eq": "Gewählte Ecken"
+       }
       },
       "tabs": {
        "type": "integer",
@@ -1473,6 +1750,30 @@
        "title": "Eintauchvorschub",
        "description": "mm/min nach unten. 0: Wert des Werkzeugs"
       },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+      },
       "picks": {
        "type": "array",
        "x-solidcraft-selection": {
@@ -1572,6 +1873,30 @@
        "maximum": 50000,
        "title": "Eintauchvorschub",
        "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
       },
       "picks": {
        "type": "array",
@@ -1719,6 +2044,30 @@
        "maximum": 90,
        "title": "Bahnabstand",
        "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
       },
       "area": {
        "type": "string",
@@ -1874,6 +2223,30 @@
        "title": "Zustellung",
        "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
       },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+      },
       "area": {
        "type": "string",
        "enum": [
@@ -2024,6 +2397,30 @@
        "maximum": 90,
        "title": "Bahnabstand",
        "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie im Setup",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie im Setup",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
       },
       "area": {
        "type": "string",

@@ -7,12 +7,12 @@ Units: mm, zero as in the program.
 import math
 import re
 
-ALLOWED = {"M00", "G00", "G01", "G02", "G03", "M03", "M05", "M06"}
+ALLOWED = {"M00", "G00", "G01", "G02", "G03", "M03", "M05", "M06", "M08", "M09", "M10", "M11"}
 
 
 def moves(text):
     """Yields (tool diameter, rapid, points) for each movement, arcs as short chords."""
-    at, diameter, spinning, aloft = [0.0, 0.0, 1e3], None, False, 0.0
+    at, diameter, spinning, aloft, on = [0.0, 0.0, 1e3], None, False, 0.0, set()
     for number, line in enumerate(text.splitlines(), 1):
         code = re.sub(r"\(.*?\)", "", line).split()
         if not code:
@@ -21,6 +21,16 @@ def moves(text):
         assert sum(w[0] in "GM" for w in code) == 1, f"line {number}: {line}"
         if code[0] in ("M03", "M05"):
             spinning = code[0] == "M03"
+        if code[0] in ("M08", "M09", "M10", "M11"):
+            assert len(code) == 1, f"line {number}: {line}"
+        if code[0] in ("M08", "M10"):
+            assert spinning, f"line {number}: an output on while the spindle stands: {line}"
+            assert code[0] not in on, f"line {number}: on already: {line}"
+            on.add(code[0])
+        if code[0] in ("M09", "M11"):
+            on.remove({"M09": "M08", "M11": "M10"}[code[0]])
+        if code[0] == "M05":
+            assert not on, f"line {number}: outputs still on: {on}"
         if code[0] in ("M00", "M06"):
             assert not spinning, f"line {number}: the spindle turns: {line}"
             assert at[2] > 0, f"line {number}: a change at Z{at[2]}: {line}"
@@ -51,6 +61,7 @@ def moves(text):
             assert word.get("F", 0) > 0, f"line {number}: no feed: {line}"
         yield diameter, code[0] == "G00", points
         at = to
+    assert not spinning and not on, f"the program ends with the spindle or {on} still on"
 
 
 def cut(text, box, top, bottom, cell):

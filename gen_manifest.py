@@ -62,6 +62,9 @@ class Form:
                 "x-solidcraft-submit-label": submit, "properties": self.fields}
 
 
+OUTPUTS = [(1, "M08 schaltet ein, M09 aus"), (2, "M10 schaltet ein, M11 aus")]
+
+
 def operation(over=True, down=True):
     f = Form().section("Werkzeug").string("op", "Kennung", "Vom Plugin gesetzt").hooked("tool", "Werkzeug", "Aus der Werkzeugbibliothek")
     f.hooked("setup", "Setup", "Wozu die Operation gehört")
@@ -74,6 +77,9 @@ def operation(over=True, down=True):
         f.number("step_down", "Zustellung", "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache", 0, 0, 200, "mm")
     if over:
         f.number("step_over", "Bahnabstand", "Prozent des Durchmessers. 0: Wert des Werkzeugs", 0, 0, 90)
+    f.section("Ausgänge", False)
+    for k, words in OUTPUTS:
+        f.choice(f"out{k}", f"Ausgang {k}", f"{words}. Während dieser Operation", "Wie im Setup", "An", "Aus")
     return f
 
 
@@ -105,6 +111,13 @@ def finishing(f):
 
 def offset(f):
     return f.number("offset", "Manueller Versatz", "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen", 0, -5, 5, "mm")
+
+
+def relief(f):
+    f.section("Innenecken freifräsen", False).choice("relief", "Freifräsen", "Fährt an der Ecke schräg hinaus, bis ein scharfkantiges Gegenstück passt", "Keine", "Alle Innenecken", "Gewählte Ecken")
+    f.number("relief_min", "Kleinster Winkel", "Der Ecke, in Grad", 45, 20, 170, only=("relief", "Alle Innenecken"))
+    f.number("relief_max", "Größter Winkel", "Der Ecke, in Grad", 135, 20, 170, only=("relief", "Alle Innenecken"))
+    return f.pick("relief_at", "Ecken", "Senkrechte Kante oder Punkt der Ecke", "vertex", "edge", only=("relief", "Gewählte Ecken"))
 
 
 def entering(f):
@@ -152,6 +165,7 @@ adaptive2d.number("wall_stock", "Aufmaß Wand", "Bleibt an den Wänden stehen", 
 offset(adaptive2d)
 adaptive2d.number("floor_stock", "Aufmaß Boden", "Bleibt am Boden stehen", 0, 0, 20, "mm")
 adaptive2d.number("through", "Durchfrästiefe", "Bei Durchbrüchen unter das Teil", 0.2, 0, 10, "mm")
+relief(adaptive2d)
 helix(adaptive2d)
 leads(adaptive2d)
 
@@ -162,6 +176,7 @@ pocket.number("wall_stock", "Aufmaß Wand", "Bleibt an den Wänden stehen", 0, 0
 offset(pocket)
 pocket.number("floor_stock", "Aufmaß Boden", "Bleibt am Boden stehen", 0, 0, 20, "mm")
 pocket.number("through", "Durchfrästiefe", "Bei Durchbrüchen unter das Teil", 0.2, 0, 10, "mm")
+relief(pocket)
 entering(pocket)
 leads(pocket)
 
@@ -172,6 +187,7 @@ direction(contour.section("Durchgänge"))
 contour.number("wall_stock", "Aufmaß Wand", "Bleibt an der Wand stehen", 0, 0, 20, "mm")
 offset(contour)
 contour.number("through", "Durchfrästiefe", "Unter das Teil", 0.2, 0, 10, "mm")
+relief(contour)
 contour.section("Anbindungen (Haltestege)").number("tabs", "Anzahl", "Je Kontur, gleichmäßig verteilt. 0: keine", 4, 0, 50, whole=True)
 contour.pick("tab_spots", "Stellen", "Punkte, Kanten oder Wände anklicken, wo Stege stehen sollen. Ersetzt an dieser Kontur die Anzahl", "vertex", "edge", "face")
 contour.number("tab_width", "Breite", "Stehenbleibende Breite", 6, 0.5, 100, "mm")
@@ -213,6 +229,9 @@ parallel.number("floor_stock", "Aufmaß", "Bleibt nach oben stehen", 0, 0, 20, "
 MATERIALS = ["Weichholz", "Hartholz", "MDF / Multiplex", "Kunststoff (POM, PE)", "Acrylglas", "Aluminium", "Messing", "GFK / CFK"]
 KINDS = {"Schaftfräser": "kind-end", "Torusfräser": "kind-bull", "Kugelfräser": "kind-ball", "V-Fräser": "kind-v", "Gravierstichel": "kind-engraver",
          "Planfräser": "kind-face", "Bohrer": "kind-drill", "Zentrierbohrer": "kind-spot"}
+setup.section("Ausgänge der Steuerung", False)
+for k, words in OUTPUTS:
+    setup.choice(f"out{k}", f"Ausgang {k}", f"{words}. Etwa für Absaugung oder Kühlung; jede Operation kann abweichen", "Aus", "Beim Fräsen")
 setup.section("Programm").choice("feed_unit", "Vorschubeinheit", "Muss zu Estlcam passen: Einstellungen, Vorschubeinheit für CNC-Programme. Falsch heißt 60-mal zu schnell oder zu langsam", "mm/min", "mm/s")
 setup.section("Material").choice("material", "Material", "Wählt die Schnittwerte der Werkzeuge", "Werte des Werkzeugs", *MATERIALS)
 
