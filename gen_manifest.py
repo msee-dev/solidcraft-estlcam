@@ -151,7 +151,7 @@ setup.number("stock_top", "Aufmaß oben", "Über dem Modell; entfernt eine Opera
 setup.section("Werkstücknullpunkt").choice("zero", "XY", "Lage des Nullpunkts", "Rohteil links vorne", "Modell links vorne", "Modell Mitte", "Modellursprung")
 setup.choice("zero_z", "Z", "Höhe des Nullpunkts", "Rohteil Oberseite", "Modell Oberseite", "Unterseite")
 setup.section("Höhen").number("safe", "Sicherheitshöhe", "Über dem Rohteil, für Eilgänge", 5, 0.5, 200, "mm")
-setup.section("Werkzeugwechsel").choice("change", "Befehl", "M06: Estlcam wechselt und misst die Länge. M00: Das Programm hält nur an", "M06", "M00")
+setup.section("Werkzeugwechsel").choice("change", "Befehl", "M06: Estlcam leitet den Wechsel ein. M00: Das Programm hält nur an", "M06", "M00")
 setup.number("change_z", "Wechselhöhe", "Über dem Rohteil, vor und nach dem Wechsel. Höher als ein Längensensor. 0: Sicherheitshöhe", 0, 0, 500, "mm")
 
 face = direction(operation().section("Durchgänge"))

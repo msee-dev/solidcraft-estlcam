@@ -1,6 +1,6 @@
 ---
 title: "Estlcam CAM für SolidCraft"
-subtitle: "Handbuch zu Version 0.1.0"
+subtitle: "Handbuch zu Version 0.1.0, für Estlcam 13"
 lang: de
 ---
 
@@ -8,10 +8,13 @@ lang: de
 
 Das Plugin macht aus einem SolidCraft-Modell fertigen G-Code für Estlcam. Der Ablauf entspricht dem CAM in Fusion 360:
 
-**Setup → Operationen → Simulation → Postprozessor**
+| <img src="../package/estlcam-cam/icons/setup.svg" width="56" alt=""> | <img src="../package/estlcam-cam/icons/pocket.svg" width="56" alt=""> | <img src="../package/estlcam-cam/icons/simulate.svg" width="56" alt=""> | <img src="../package/estlcam-cam/icons/post.svg" width="56" alt=""> |
+| :---: | :---: | :---: | :---: |
+| **Setup** | **Operationen** | **Simulation** | **Postprozessor** |
+| Rohteil, Nullpunkt, Material | Fräsbahnen und Werkzeuge | Ergebnis ansehen | G-Code und Einrichteblatt |
 
-> **Vor dem ersten Einsatz:** Das Plugin ist noch nicht in Estlcam selbst und nicht an einer Maschine erprobt. Die Schnittwerte sind
-> gerechnete Startwerte, keine Herstellerangaben. Prüfe jedes Programm in der Estlcam-Vorschau und fahre es zuerst in der Luft.
+> **Schnittwerte sind Startwerte.** Drehzahl und Vorschub sind gerechnet, keine Herstellerangaben. Sieh dir jedes neue Programm in Estlcam an
+> und fahre es einmal in der Luft, bevor du ins Material gehst.
 
 ## 1 Installieren
 
@@ -29,16 +32,152 @@ Nach dem Einspielen einer neuen Version SolidCraft neu starten. Vorher lässt si
 
 ![Menüband im Arbeitsbereich Fertigen](bilder/gui-band.png)
 
-| Gruppe | Befehle |
-| --- | --- |
-| Setup | Setup |
-| 2D | Planfräsen, 2D-Adaptiv, 2D-Tasche, 2D-Kontur, 2D-Fase |
-| Bohren | Bohren |
-| 3D | 3D-Adaptiv, 3D-Schruppen, 3D-Parallel |
-| Aktionen | Simulation, Postprozessor |
-| Verwalten | Werkzeug zuordnen, Werkzeugbibliothek, Werkzeuge aus dem Katalog, Neues Werkzeug |
+| | Befehl | Wofür |
+| --- | --- | --- |
+| <img src="../package/estlcam-cam/icons/setup.svg" width="24" alt=""> | Setup | Rohteil, Nullpunkt und Material festlegen |
+| <img src="../package/estlcam-cam/icons/face.svg" width="24" alt=""> | Planfräsen | Oberseite eben fräsen |
+| <img src="../package/estlcam-cam/icons/adaptive2d.svg" width="24" alt=""> | 2D-Adaptiv | Taschen mit gleichmäßiger Last räumen |
+| <img src="../package/estlcam-cam/icons/pocket.svg" width="24" alt=""> | 2D-Tasche | Taschen in versetzten Bahnen räumen |
+| <img src="../package/estlcam-cam/icons/contour.svg" width="24" alt=""> | 2D-Kontur | An Wänden entlang fräsen, Teile ausschneiden |
+| <img src="../package/estlcam-cam/icons/chamfer.svg" width="24" alt=""> | 2D-Fase | Fasen und Senkungen |
+| <img src="../package/estlcam-cam/icons/drill.svg" width="24" alt=""> | Bohren | Bohren und Zentrieren |
+| <img src="../package/estlcam-cam/icons/adaptive3d.svg" width="24" alt=""> | 3D-Adaptiv | Freie Formen mit gleichmäßiger Last schruppen |
+| <img src="../package/estlcam-cam/icons/rough.svg" width="24" alt=""> | 3D-Schruppen | Freie Formen in Ebenen schruppen |
+| <img src="../package/estlcam-cam/icons/parallel.svg" width="24" alt=""> | 3D-Parallel | Geneigte und gewölbte Flächen schlichten |
+| <img src="../package/estlcam-cam/icons/simulate.svg" width="24" alt=""> | Simulation | Werkstück und Bahnen ansehen |
+| <img src="../package/estlcam-cam/icons/post.svg" width="24" alt=""> | Postprozessor | G-Code und Einrichteblatt schreiben |
+| <img src="../package/estlcam-cam/icons/assign.svg" width="24" alt=""> | Werkzeug zuordnen | Mehreren Operationen einen anderen Fräser geben |
+| <img src="../package/estlcam-cam/icons/tools.svg" width="24" alt=""> | Werkzeugbibliothek | Fräser ansehen und verwalten |
+| <img src="../package/estlcam-cam/icons/catalog.svg" width="24" alt=""> | Werkzeuge aus dem Katalog | Gängige Größen übernehmen |
+| <img src="../package/estlcam-cam/icons/tool-new.svg" width="24" alt=""> | Neues Werkzeug | Eigenen Fräser anlegen |
 
-## 2 Schnellstart: eine Platte fräsen
+## 2 Fräse einrichten
+
+Das machst du einmal, bevor das erste Programm läuft. Beschrieben ist die Steuerung, die in Estlcam eingebaut ist. Die Namen der Felder stammen
+aus der [Estlcam-Anleitung](https://www.estlcam.de/anleitung.php) und können je nach Version leicht abweichen. Estlcam erklärt jedes Feld
+selbst, wenn die Maus kurz darauf ruht.
+
+![Aufbau von der Seite. Der Nullpunkt liegt wie im Setup voreingestellt links vorne auf der Oberseite des Rohteils](bilder/maschine.svg)
+
+> **Zuerst ohne Fräser.** Nimm das Werkzeug aus der Spindel und halte Abstand, bis alles so läuft wie gewollt. Beim ersten Einschalten kann der
+> Fräsmotor unerwartet anlaufen. Mit `Esc` hältst du die Maschine an, der Notaus muss in Reichweite sein.
+
+### 2.1 Einheiten
+
+In den **Grundeinstellungen** von Estlcam zählen für fremde Programme die beiden Felder **CNC Steuerung**:
+
+| Feld in Estlcam | Wert | Im Setup des Plugins |
+| --- | --- | --- |
+| Längeneinheiten, CNC Steuerung | Millimeter | immer Millimeter |
+| Vorschubeinheiten, CNC Steuerung | Millimeter je Minute | Vorschubeinheit **mm/min** |
+
+Steht die Vorschubeinheit in Estlcam auf Millimeter je Sekunde, stelle im Setup **mm/s** ein. Beide müssen gleich sein.
+
+### 2.2 Steuerung und Achsen
+
+Öffne **Einstellungen → CNC Steuerung → Grundeinstellungen**:
+
+| Feld | Was hineingehört |
+| --- | --- |
+| Steuerungselektronik | Deine Platine, zum Beispiel Klemmen Adapter oder Arduino |
+| USB / COM Anschluss | Der Anschluss der Platine. Unklar: **Suchen** wählen |
+| Schritte je Umdrehung | Schritte des Motors mal Mikroschritte der Endstufe, zum Beispiel 200 × 8 = 1600 |
+| Weg je Umdrehung | Steigung der Spindel, zum Beispiel 5 mm. Beim Zahnriemen Teilung mal Zähnezahl |
+| Maximalvorschub | Niedrig beginnen und steigern, solange die Achse keine Schritte verliert |
+| Trägheit | Voreinstellung lassen, bis alles läuft |
+| Richtung umkehren | Haken setzen, wenn eine Achse falsch herum fährt |
+
+**Steuerung programmieren** überträgt die Werte auf die Platine. Danach prüfst du jede Achse über die Kommandozeile im Steuerungsfenster.
+
+Fahre vorher jede Achse etwa in die Mitte ihres Wegs. Prüfe mit `X5 F300`, `Y5 F300` und `H5 F300` zuerst nur Richtung und ungefähren Weg, eine Hand
+an `Esc`. Erst wenn das stimmt, fährst du längere Strecken:
+
+| Eingabe | Die Maschine muss |
+| --- | --- |
+| `X100` | 100 mm nach rechts fahren |
+| `Y100` | 100 mm nach hinten fahren |
+| `H20` | 20 mm nach oben fahren |
+
+Miss den gefahrenen Weg nach. Stimmt er nicht ganz: neuer **Weg je Umdrehung** = alter Wert × gemessener Weg ÷ verlangter Weg. Ist er doppelt oder
+halb so lang, stimmen die Mikroschritte nicht.
+
+### 2.3 Fräsmotor
+
+| Feld unter **Fräsmotor** | Was hineingehört |
+| --- | --- |
+| Voreinstellung | Deinen Motor wählen, falls er in der Liste steht |
+| Fräsmotor ein / ausschaltbar | Haken, wenn die Steuerung ihn schaltet |
+| Drehzahl steuerbar | Haken, wenn die Steuerung die Drehzahl vorgibt |
+| Beschleunigungszeit | Etwas mehr, als der Motor zum Hochlaufen braucht |
+| Mindestdrehzahl, Maximaldrehzahl | Grenzen deines Motors |
+
+Ohne steuerbare Drehzahl stellst du sie von Hand ein. Den Wert für jede Operation nennt das Einrichteblatt.
+
+### 2.4 Endschalter und Referenzfahrt
+
+1. Unter **Digitale Eingänge** dem Eingang die Funktion **Endschalter** geben. Ist die Anzeige unter **An** rot, ohne dass der Schalter
+   betätigt ist, den Haken bei **Inv** setzen. Blau heißt nicht ausgelöst.
+2. Unter **Referenzfahrt** die Richtung jeder Achse wählen. Z fährt nach oben.
+3. Im Steuerungsfenster auf das Haus klicken. Die Maschine sucht ihre Endschalter.
+4. **Verfahrweg X, Y und Z** eintragen und **Wegbegrenzungen aktivieren**.
+
+Ohne Endschalter geht es auch. Dann gibt es keine Wegbegrenzung und keinen festen Platz für Werkzeugwechsel oder Längensensor.
+
+### 2.5 Ausgänge
+
+Absaugung, Kühlung oder Druckluft hängen an den Ausgängen 1 und 2. Das Plugin schaltet sie mit `M08` bis `M11`, siehe Kapitel 10.
+
+1. Unter **Ausgänge** dem Ausgang 1 und dem Ausgang 2 einen Namen geben.
+2. In der Kommandozeile `A1 an` und `A1 aus` eingeben. Schaltet das richtige Gerät? Für Ausgang 2 mit `A2` wiederholen.
+3. **Autom. aus CNC Pause** und **Autom. aus CNC Ende** anhaken, wenn das Gerät dann stehen soll.
+
+> **Netzspannung ist lebensgefährlich.** Die Ausgänge schalten nur ein Relais, nie das Gerät selbst. Den Anschluss von 230-V-Geräten macht eine
+> Elektrofachkraft.
+
+### 2.6 Werkzeuglängensensor
+
+Er lohnt sich, sobald ein Programm mehr als einen Fräser braucht. Bei Sensoren mit drei Leitungen verlangt Estlcam den Typ **NPN**; einer vom Typ PNP
+zerstört die Steuerung. Unter **Digitale Eingänge** bekommt der Eingang die Funktion **Werkzeuglängensensor**. Die Art der Messung wählst du unter
+**Werkzeuglängensensor** im Feld **Modus**. Ältere Versionen haben dafür die Haken **Fester Z-Wert** und **Sensor auf fester Position**.
+
+| Einsatz | So geht es | Nullpunkt Z im Setup |
+| --- | --- | --- |
+| Lose auf dem Werkstück, mit eingetragener Höhe | Vor dem Start und nach jedem Wechsel aufstellen, darüberfahren und messen. Z stimmt sofort | **Rohteil Oberseite**, wenn sie nicht überfräst wird. Bei **Unterseite** den Sensor auf die Opferplatte stellen |
+| Lose auf dem Maschinentisch, ohne feste Höhe | Vor dem Start messen, dann Z am Werkstück nullen. Nach jedem Wechsel an derselben Stelle neu messen | beliebig |
+| Fest montiert | Nach einer Referenzfahrt mittig über den Sensor fahren, Z ganz oben, und **Sensorposition speichern**. Vor dem Start messen, dann Z am Werkstück nullen. Nach jedem Wechsel neu messen | beliebig |
+
+- **Höhe eintragen**: Gemeint ist die Höhe, bei der er auslöst, nicht seine Bauhöhe. Z auf dem Maschinentisch nullen, langsam auf den Sensor fahren, bis
+  die Maschine stehen bleibt, und den Z-Wert ablesen.
+- **Fest montiert**: Der erste Klick auf den Messknopf fährt zum Sensor, der zweite misst. Änderst du die Verfahrwege, die Position neu speichern.
+- Prüfe die erste Messung mit viel Abstand zum Werkstück.
+
+Für den Anfang empfiehlt die Estlcam-Anleitung einen losen Sensor: Er ist nie im Weg und braucht keine Referenzfahrt.
+
+### 2.7 Nullpunkt setzen
+
+Der Nullpunkt an der Maschine muss dort liegen, wo er im Setup steht. Das Einrichteblatt nennt die Stelle.
+
+1. Rohteil parallel zu den Achsen spannen, darunter eine Opferplatte. Das Plugin fräst beim Ausschneiden 0,2 mm tiefer als das Teil und bohrt um die
+   Bohrerspitze tiefer, mit 8 mm Durchmesser 2,6 mm. Den tiefsten Punkt nennt das Einrichteblatt, die Opferplatte muss dicker sein.
+2. X und Y an der linken und der vorderen Kante des Rohteils antasten. Dabei steht die Mitte des Fräsers um den halben Durchmesser vor der Kante: Mit
+   6 mm Durchmesser in der Kommandozeile `X=-3` und `Y=-3` eingeben. Das gilt für **Rohteil links vorne**. Bei **Modell links vorne** kommt das
+   seitliche Aufmaß dazu, mit 5 mm also `X=-8` und `Y=-8`.
+3. Z an der Fläche antasten und nullen, die im Setup steht: bei **Rohteil Oberseite** oben auf dem Rohteil, bei **Unterseite** auf der Opferplatte. Nur
+   ein Sensor mit eingetragener Höhe ersetzt das Nullen.
+4. Kontrolle: `H20` fährt hoch, `XY` fährt über den Nullpunkt.
+
+### 2.8 Probelauf
+
+- [ ] Eine Strecke von 100 mm stimmt in X und Y, 20 mm in Z
+- [ ] `Esc` und der Notaus halten die Maschine an
+- [ ] Der Fräsmotor hat seine Drehzahl, bevor der Fräser ins Material fährt
+- [ ] Ausgang 1 und 2 schalten die richtigen Geräte
+- [ ] Der Vorschub im Steuerungsfenster passt zum `F` im Programm
+- [ ] Ein Werkzeugwechsel in der Luft hält an, und Z stimmt danach
+
+Beim ersten Programm den Vorschubregler weit herunterdrehen. Dann bleibt Zeit zum Eingreifen.
+
+## 3 Schnellstart: eine Platte fräsen
 
 Das Beispiel ist eine Platte von 120 × 80 × 18 mm mit Tasche, Insel, Stufe, Löchern und großem Ausschnitt. Die Datei liegt im Repo
 unter `package/estlcam-cam/tests/plate.sc`.
@@ -59,13 +198,14 @@ unter `package/estlcam-cam/tests/plate.sc`.
 Jeder neue Dialog zeigt sein Ergebnis sofort als Vorschau. Erst **OK** übernimmt es. Beim Bearbeiten einer bestehenden Operation
 ist die Vorschau zunächst aus: Haken bei **Vorschau** setzen, dann **Anwenden**.
 
-## 3 Setup
+## 4 Setup
 
-Das Setup legt fest, was gefräst wird, wie es auf der Maschine liegt und wo der Nullpunkt ist.
-
-![Dialog Setup](bilder/gui-setup.png)
+Das Setup legt fest, was gefräst wird, wie es auf der Maschine liegt und wo der Nullpunkt ist. Alle Körper eines Setups müssen gleich dick sein
+und auf einer Höhe liegen. Für eine zweite Seite legst du ein zweites Setup mit anderer Z-Achse an.
 
 ![Vorschau: durchsichtiges Rohteil und Nullpunkt (X rot, Y grün, Z blau)](bilder/setup.png)
+
+![Dialog Setup](bilder/gui-setup.png)
 
 | Feld | Bedeutung |
 | --- | --- |
@@ -73,23 +213,19 @@ Das Setup legt fest, was gefräst wird, wie es auf der Maschine liegt und wo der
 | Z-Achse | Modellrichtung, die zur Spindel zeigt |
 | Aufmaß seitlich | Material rings um das Teil, voreingestellt 5 mm |
 | Aufmaß oben | Material über dem Teil. Dafür braucht es eine Operation **Planfräsen** |
-| XY, Z | Lage des Nullpunkts, voreingestellt Rohteil links vorne, Oberseite |
+| XY, Z | Lage des Nullpunkts, voreingestellt **Rohteil links vorne** und **Rohteil Oberseite** |
 | Sicherheitshöhe | Höhe der Eilgänge über dem Rohteil |
-| Werkzeugwechsel | Befehl und Höhe für den Wechsel, siehe Kapitel 9 |
-| Ausgänge der Steuerung | Schalten beim Fräsen zum Beispiel Absaugung oder Kühlung, siehe Kapitel 9 |
-| Vorschubeinheit | **mm/min** oder **mm/s**. Muss dieselbe sein wie in Estlcam, siehe unten |
+| Werkzeugwechsel | Befehl und Höhe für den Wechsel, siehe Kapitel 10 |
+| Ausgänge der Steuerung | Schalten beim Fräsen zum Beispiel Absaugung oder Kühlung, siehe Kapitel 10 |
+| Vorschubeinheit | **mm/min** oder **mm/s**. Muss dieselbe sein wie in Estlcam, siehe 2.1 |
 | Material | Wählt die Schnittwerte der Werkzeuge |
 
-> **Vor dem ersten Programm die Vorschubeinheit abgleichen.** Estlcam liest Vorschübe in der Einheit, die dort in den Einstellungen als
-> „Vorschubeinheit“ für CNC-Programme gewählt ist. Steht Estlcam auf mm/s und das Setup auf mm/min, wäre der Vorschub 60-mal zu hoch. Die Einheit
-> des Programms steht in seinem Kopf und auf dem Einrichteblatt.
+> **Vor dem ersten Programm die Vorschubeinheit abgleichen**, siehe 2.1. Steht Estlcam auf mm/s und das Setup auf mm/min, wäre der Vorschub 60-mal
+> zu hoch. Die Einheit des Programms steht in seinem Kopf und auf dem Einrichteblatt.
 
-Alle Körper eines Setups müssen gleich dick sein und auf einer Höhe liegen. Für eine zweite Seite legst du ein zweites Setup mit anderer
-Z-Achse an.
+## 5 Operationen
 
-## 4 Operationen
-
-### 4.1 Was alle gemeinsam haben
+### 5.1 Was alle gemeinsam haben
 
 ![Dialog einer Operation](bilder/gui-operation.png)
 
@@ -98,7 +234,7 @@ Z-Achse an.
 - **Schnittwerte**: 0 bedeutet „Wert des Werkzeugs für das Material im Setup“. Eine eigene Zahl geht vor.
 - **Geometrie**: Flächen oder Kanten im Modell anklicken. Ohne Auswahl nimmt die Operation alles, was zu ihr passt.
 - **Fräsrichtung**: Gleichlauf oder Gegenlauf, für eine rechtsdrehende Spindel.
-- **Ausgänge**: weichen auf Wunsch vom Setup ab, siehe Kapitel 9.
+- **Ausgänge**: weichen auf Wunsch vom Setup ab, siehe Kapitel 10.
 - **Aufmaß**: bleibt für eine spätere Operation stehen.
 - **Eintauchen**: **Rampe** taucht schräg ein, in Taschen als Helix. Der **Rampenwinkel** bestimmt, wie steil. **Senkrecht** geht gerade hinunter und
   ist nur für Fräser, die über die Mitte schneiden. Die Adaptiv-Operationen nehmen immer eine Helix. Ist ein Loch kaum breiter als der
@@ -116,24 +252,23 @@ Farben der Vorschau: **blau** schneidet, **rot** taucht ein, **gelb** ist Eilgan
 | 3D-Adaptiv, 3D-Schruppen | Schaftfräser, Torusfräser | das ganze Rohteil |
 | 3D-Parallel | Kugelfräser, Torusfräser | geneigte Flächen |
 
-### 4.2 Planfräsen
+### 5.2 Planfräsen
 
 Nimmt das **Aufmaß oben** ab und schafft eine ebene Bezugsfläche. Steht im Setup kein Aufmaß oben, gibt es nichts zu tun, und der Dialog sagt
 das.
 
 ![Planfräsen](bilder/planen.png)
 
-### 4.3 2D-Tasche
+### 5.3 2D-Tasche
 
 Räumt Taschen, Stufen und kleine Durchbrüche in versetzten Bahnen. Inseln bleiben stehen. Seiten, die zum Rand offen sind, überfährt der
 Fräser.
 
 ![2D-Tasche](bilder/tasche.png)
 
+Schruppen und Schlichten, Versatz, An- und Abfahrt sowie das Freifräsen von Ecken beschreiben 5.10 bis 5.13.
 
-Schruppen und Schlichten, Versatz, An- und Abfahrt sowie das Freifräsen von Ecken beschreiben 4.10 bis 4.13.
-
-### 4.4 2D-Adaptiv
+### 5.4 2D-Adaptiv
 
 Schält das Material in schmalen, dafür tiefen Schnitten. Der Fräser läuft nie lange im Vollen; das schont ihn und die Maschine.
 
@@ -148,7 +283,7 @@ Schält das Material in schmalen, dafür tiefen Schnitten. Der Fräser läuft ni
 - Am Ende jeder Tiefe fährt der Fräser die Wand auf Maß.
 - Zittert oder klingt es angestrengt, zuerst die Zustellung verkleinern, dann die Last.
 
-### 4.5 2D-Kontur
+### 5.5 2D-Kontur
 
 Fährt an Wänden entlang: außen herum, in Ausschnitten oder um eine Insel. Dazu die Wand anklicken.
 
@@ -165,20 +300,20 @@ Fährt an Wänden entlang: außen herum, in Ausschnitten oder um eine Insel. Daz
 Hinter jedem Steg geht der Fräser auf einer Rampe wieder hinunter. Ohne Stege liegt das Teil nach dem
 letzten Durchgang lose, ebenso das Innere eines Ausschnitts. Dann muss beides anders gehalten werden.
 
-### 4.6 2D-Fase
+### 5.6 2D-Fase
 
 Fräst modellierte Fasen und Senkungen. Der Winkel des Fräsers muss zur Fase passen: für 45° ein V-Fräser mit 90°.
 
 ![2D-Fase](bilder/fase.png)
 
-### 4.7 Bohren und Zentrieren
+### 5.7 Bohren und Zentrieren
 
 Nimmt alle Löcher mit dem Durchmesser des Bohrers. **Spanbruchtiefe** ist die Tiefe, nach der der Bohrer zum Entspanen auffährt. Die Art
 **Zentrieren** bohrt nur an.
 
 ![Bohren, Modell durchsichtig dargestellt](bilder/bohren.png)
 
-### 4.8 3D-Schruppen und 3D-Adaptiv
+### 5.8 3D-Schruppen und 3D-Adaptiv
 
 Beide räumen rings um und über dem Modell bis zur tiefsten Tasche oder Schräge und lassen ein Aufmaß stehen. Den Rest darunter nimmt die
 2D-Kontur.
@@ -190,7 +325,7 @@ Beide räumen rings um und über dem Modell bis zur tiefsten Tasche oder Schräg
 
 **Feine Zustellung** bestimmt bei 3D-Adaptiv die Höhe der Stufen. Kleinere Stufen lassen weniger für das Schlichten übrig.
 
-### 4.9 3D-Parallel
+### 5.9 3D-Parallel
 
 Schlichtet geneigte und gewölbte Flächen mit dem Kugel- oder Torusfräser in parallelen Bahnen. Ein kleiner **Bahnabstand** macht die Fläche
 glatter und dauert länger; 10 bis 15 % sind ein guter Anfang.
@@ -206,7 +341,7 @@ Die feinen Stufen im rechten Bild stammen vom Raster der Simulation.
 An steilen Wänden folgen die Bahnen dichter aufeinander, damit der Fräser nicht ins Teil schneidet. Bis an den Rand des Teils zu schlichten
 heißt, dass der Fräser dort etwas übersteht; ohne vorheriges Schruppen schneidet er dabei ins Rohteil daneben.
 
-### 4.10 Schruppen und Schlichten
+### 5.10 Schruppen und Schlichten
 
 2D-Tasche und 2D-Kontur haben das Feld **Bearbeitung**:
 
@@ -227,13 +362,13 @@ heißt, dass der Fräser dort etwas übersteht; ohne vorheriges Schruppen schnei
 Wo der Schruppgang nicht hinkam, etwa in einem engen Kanal, schlichtet der Fräser in Stufen der normalen Zustellung,
 dort nie schneller als mit dem normalen Vorschub.
 
-### 4.11 Manueller Versatz
+### 5.11 Manueller Versatz
 
 **Manueller Versatz** verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein. Damit wird eine Passung lockerer oder fester, ohne das
 Modell zu ändern. Beispiel: −0,1 mm an einem runden Ausschnitt macht ihn im Durchmesser 0,2 mm größer. Ins Teil hinein sind höchstens 80 % des
 Fräserradius erlaubt; die Kollisionsprüfung rechnet den Versatz ein.
 
-### 4.12 An- und Abfahrt
+### 5.12 An- und Abfahrt
 
 ![2D-Kontur mit gewähltem Startpunkt, Anfahrt im Bogen, Abfahrt in einer Geraden und zwei Stegen an angeklickten Stellen](bilder/anfahrt.png)
 
@@ -253,10 +388,12 @@ Fräserradius erlaubt; die Kollisionsprüfung rechnet den Versatz ein.
 - Eine Anfahrt bis 0,3 mm Länge ist zu kurz für eine Rampe. Sie entfällt, und der Fräser taucht entlang der Wand ein.
 - Reicht der Platz nicht oder steht dort noch Material, wird der Bogen kleiner. Ein Schlichtgang taucht nur dort ein, wo schon geschruppt ist.
 
-### 4.13 Innenecken freifräsen
+### 5.13 Innenecken freifräsen
 
 Ein runder Fräser lässt in jeder Innenecke eine Rundung stehen. Ein scharfkantiges Gegenstück, etwa ein Zapfen oder eine Zinke, passt dann nicht
 hinein. Beim Freifräsen fährt der Fräser an der Ecke schräg weiter, bis er ihre Spitze erreicht, und wieder zurück.
+
+![Blick von oben auf die Ecke einer Tasche. Blau: die Bahn des Fräsers](bilder/freifraesen.svg)
 
 ![Taschen mit freigefrästen Innenecken. Die spitze Ecke mit 30° liegt außerhalb des Winkelbereichs](bilder/ecken.png)
 
@@ -276,7 +413,7 @@ hinein. Beim Freifräsen fährt der Fräser an der Ecke schräg weiter, bis er i
 - Tiefe Ecken fräst er in Stufen der normalen Zustellung, auch wenn die Wand in einem Zug geschlichtet wird.
 - Ein Haltesteg in der Ecke bleibt stehen. Mit **Nur schruppen** bleiben die Ecken für das Schlichten.
 
-## 5 Restmaterial
+## 6 Restmaterial
 
 Ein großer Fräser räumt schnell, kommt aber nicht überall hin. **Nur Restmaterial** lässt einen kleineren nur noch dort fahren, wo etwas
 stehen geblieben ist.
@@ -291,7 +428,7 @@ Operation, ihre Reihenfolge oder ihr Werkzeug, werden die späteren neu berechne
 
 Reste unter 0,05 mm zählen nicht. Das Raster ist 0,25 mm fein, bei großen Rohteilen gröber.
 
-## 6 CAM-Browser
+## 7 CAM-Browser
 
 ![CAM-Browser](bilder/gui-browser.png)
 
@@ -300,7 +437,7 @@ Reste unter 0,05 mm zählen nicht. Das Raster ist 0,25 mm fein, bei großen Roht
 | Bearbeiten | Öffnet den Dialog mit den gespeicherten Werten |
 | Duplizieren | Kopiert eine Operation oder ein ganzes Setup |
 | Löschen | Entfernt die gewählten Zeilen |
-| Werkzeug | Gibt den gewählten Operationen einen anderen Fräser, siehe 7.2 |
+| Werkzeug | Gibt den gewählten Operationen einen anderen Fräser, siehe 8.2 |
 | Hoch, Runter | Ändert die Reihenfolge und damit die Reihenfolge im Programm |
 | Unterdrücken | Nimmt Operationen aus Simulation und Programm, ohne sie zu löschen |
 | Neu berechnen | Übernimmt Änderungen am Modell und an der Werkzeugbibliothek |
@@ -325,9 +462,9 @@ sie bedeuten nichts und verschwinden mit der nächsten Änderung.
 
 Beim Wechsel in einen anderen Arbeitsbereich schließen sich CAM-Browser und Werkzeugbibliothek. In **Fertigen** ist der CAM-Browser wieder da.
 
-## 7 Werkzeuge
+## 8 Werkzeuge
 
-### 7.1 Bibliothek
+### 8.1 Bibliothek
 
 ![Werkzeugbibliothek](bilder/gui-werkzeuge.png)
 
@@ -343,6 +480,8 @@ gängige Werkzeuge angelegt.
 
 Diese vier Maße entscheiden, ob ein Fräser passt. Miss sie nach:
 
+![Die vier Maße](bilder/werkzeugmasse.svg)
+
 | Maß | Prüfung |
 | --- | --- |
 | Durchmesser | Passt er in die Kontur? |
@@ -350,7 +489,7 @@ Diese vier Maße entscheiden, ob ein Fräser passt. Miss sie nach:
 | Schaftdurchmesser | Streift der Schaft das Teil? |
 | Ausspannlänge | Reicht das Werkzeug tief genug? |
 
-### 7.2 Fräser zuordnen
+### 8.2 Fräser zuordnen
 
 ![Dialog Werkzeug zuordnen](bilder/gui-zuordnen.png)
 
@@ -359,12 +498,12 @@ bestimmtes Werkzeug verwendet wird. Passt der neue bei einer nicht, bleibt alles
 
 Der Entwurf behält eine Kopie jedes verwendeten Werkzeugs. Änderungen in der Bibliothek kommen erst mit **Neu berechnen** an.
 
-### 7.3 Import und Export
+### 8.3 Import und Export
 
 **Export CSV** schreibt `werkzeuge.csv` in den Ordner `werkzeuge` (Semikolon, Dezimalkomma, UTF-8), zum Beispiel für Excel. **Import CSV** liest
 sie zurück und ersetzt Werkzeuge mit gleicher Nummer. Platz ist für etwa 120 Werkzeuge.
 
-## 8 Simulation
+## 9 Simulation
 
 ![Dialog Simulation](bilder/gui-simulation.png)
 
@@ -379,12 +518,13 @@ Rechts sieht man, was lose wird: das runde Innenstück und die Ecken der Platte.
 Unter **Anzeige** zeigt „Fräsbahnen nach Werkzeug“ alle Bahnen mit einer Farbe je Werkzeug. Unter **Lage** steht das Werkstück neben dem Teil oder an
 seiner Stelle.
 
-## 9 Programm ausgeben
+## 10 Programm ausgeben
 
 ![Dialog Postprozessor](bilder/gui-post.png)
 
 1. **Postprozessor** öffnen, Setup und Dateinamen wählen.
-2. **Dateien**: ein Programm mit Werkzeugwechseln, oder je Werkzeug eine Datei, wenn du ohne Wechsel im Programm arbeitest.
+2. **Dateien**: **Eine Datei** mit Werkzeugwechseln oder **Je Werkzeug eine Datei**. Dann beginnt bei jedem Wechsel eine neue, zum Beispiel
+   `platte_1_T1.nc`, `platte_2_T3.nc`, `platte_3_T1.nc`. Immer in dieser Reihenfolge laufen lassen.
 3. **G-Code schreiben**. Die Dateien liegen im Ordner `gcode`.
 
 Dazu entsteht ein Einrichteblatt zum Ausdrucken:
@@ -409,7 +549,6 @@ G00 X43.795 Y43.795 Z5
 G00 Z1
 G01 Z0 F510
 G01 X72.417 Z-1.5 F2040
-G01 X86.205 F2040
 ```
 
 ### Was Estlcam liest
@@ -422,8 +561,8 @@ Das Programm hält sich an die Vorgaben, die Estlcam für fremde CNC-Programme n
 - `F` in der Vorschubeinheit aus dem Setup
 - Kommentare in runden Klammern
 
-`T` beim Werkzeugwechsel nennt Estlcam dort nicht. Die Form `M06 T1 (Name)` entspricht einem Postprozessor, den Anwender für Estlcam 12 pflegen. Ältere
-Versionen schreiben die Nummer in die Klammer. Zeigt deine Version beim Wechsel keine Nummer an, hilft der Name im Kommentar.
+Der Werkzeugwechsel hat die Form `M06 T3 (Name)`, die Estlcam auch für automatische Wechsler verlangt. Die Nummern gehen von 1 bis 999. Eine Nummer darf
+nie für zwei verschiedene Fräser stehen, sonst schreibt das Plugin nichts.
 
 ### Ausgänge schalten
 
@@ -440,20 +579,21 @@ Im **Setup** steht unter **Ausgänge der Steuerung** für jeden **Aus** oder **B
 - Eingeschaltet wird nach dem Anlauf der Spindel, bevor der Fräser ins Material fährt.
 - Vor jedem Werkzeugwechsel und am Ende jeder Datei schaltet das Programm beide wieder aus.
 - Das Einrichteblatt zeigt bei jeder Operation, welche Ausgänge an sind.
-
-Welches Gerät an welchem Ausgang hängt, legst du an der Steuerung fest. Brichst du ein Programm ab, prüfe selbst, ob ein Ausgang noch an ist.
+- Brichst du ein Programm ab, sieh nach, ob ein Ausgang noch an ist.
 
 ### An der Maschine
 
 1. In Estlcam die Vorschubeinheit mit der im Programmkopf vergleichen.
 2. Rohteil in der Größe aus dem Einrichteblatt spannen, Nullpunkt wie dort angegeben setzen.
 3. Programm in Estlcam laden und in der Vorschau prüfen: Größe, Lage des Nullpunkts, Tiefe.
-4. Mit angehobener Z-Achse einmal in der Luft fahren.
-5. Werkzeuge in der Reihenfolge des Einrichteblatts bereitlegen.
+4. Einmal in der Luft fahren. Dafür muss der Nullpunkt höher liegen, die Achse nur hochzufahren genügt nicht: `AZ30` eingeben, dann `Z=0`. Die 30 mm
+   müssen mehr sein als die größte Tiefe im Einrichteblatt und in den Z-Weg passen. Danach zurückstellen: `AZ0`, dann `Z=30`.
+5. Dabei auf Spannmittel, Maschinentisch und Spannzange achten. Das Plugin kennt sie nicht.
+6. Werkzeuge in der Reihenfolge des Einrichteblatts bereitlegen.
 
 ### Werkzeugwechsel
 
-Ein Wechsel steht im Programm, sobald eine Operation einen anderen Fräser braucht als die vorige:
+Ein Wechsel steht am Anfang jeder Datei und überall, wo eine Operation einen anderen Fräser braucht als die vorige:
 
 ```text
 G00 Z5                              Wechselhöhe
@@ -467,34 +607,37 @@ Danach fährt der Fräser über das Werkstück und erst dort tiefer. Im **Setup*
 
 | Feld | Bedeutung |
 | --- | --- |
-| Befehl | **M06**: Estlcam führt den Wechsel aus und fährt einen eingerichteten Längensensor an. **M00**: Das Programm hält nur an, wechseln und messen musst du selbst |
+| Befehl | **M06**: Estlcam leitet den Wechsel ein und fährt dazu eine eingerichtete feste Position an. **M00**: Das Programm hält nur an, alles Weitere machst du selbst |
 | Wechselhöhe | Höhe über dem Rohteil vor und nach dem Wechsel. Mit Längensensor höher einstellen als der Sensor, aber innerhalb des Z-Wegs. 0: Sicherheitshöhe |
 
 **Nach jedem Wechsel muss die Länge des neuen Fräsers stimmen.** X und Y bleiben, wie sie sind.
 
-- **Mit festem Längensensor** gleicht Estlcam die Länge nach dem Messen aus.
+- **Mit losem Sensor** aufstellen, von Hand darüberfahren und auf den Messknopf klicken. Dann den Sensor wegnehmen und erst danach fortsetzen: Die
+  Spindel läuft sofort an. Auf dem Werkstück darf er nur stehen, solange diese Fläche nicht überfräst ist.
+- **Mit fest montiertem Sensor** auf den Messknopf klicken. Fährt die Maschine erst hin und wartet, noch einmal klicken. Erst fortsetzen, wenn der
+  Fräser den Sensor berührt hat.
 - **Ohne Sensor** Z an derselben Fläche neu antasten wie am Anfang. Ist sie schon weggefräst, etwa nach dem Planfräsen, warnt das Plugin. Dann im
-  Setup den Nullpunkt Z auf **Unterseite** legen und am Maschinentisch oder an der Opferplatte antasten.
+  Setup den Nullpunkt Z auf **Unterseite** legen und die Fläche antasten, auf der das Rohteil liegt: die Opferplatte, nie den Maschinentisch darunter.
 
 Teste den ersten Wechsel in der Luft: Hält die Maschine an, steht die Spindel, und stimmt Z danach? Manche fremde Steuerung übergeht M06. Dann
 **M00** wählen oder je Werkzeug eine Datei ausgeben.
 
-Spannmittel, Maschinenbett und Spannzange kennt das Plugin nicht. Dass der Fräser dort nirgends anstößt, musst du selbst prüfen.
-
-## 10 Was das Plugin prüft
+## 11 Was das Plugin prüft
 
 Vor jeder Ausgabe, sonst wird nichts geschrieben:
 
 - Kein Schnitt ins fertige Teil, kein Schaft am Teil
-- Zustellung und Tiefe passen zu Schneide und Ausspannlänge
+- Zustellung nicht größer als die Schneidenlänge, Tiefe nicht größer als die Ausspannlänge
 - Kein Eilgang durch Material, über die ganze Breite des Fräsers
 
-## 11 Meldungen und Abhilfe
+Geht der Fräser tiefer, als seine Schneide lang ist, warnt das Plugin nur.
+
+## 12 Meldungen und Abhilfe
 
 | Meldung | Ursache und Abhilfe |
 | --- | --- |
 | T1 ist … nicht dasselbe Werkzeug | Der Fräser wurde in der Bibliothek geändert. **Neu berechnen** drücken |
-| Auf Höhe Z0 ist dann keine Fläche … | Mit dem Längensensor messen oder Nullpunkt Z auf die Unterseite legen, siehe Kapitel 9 |
+| Auf Höhe Z0 ist dann keine Fläche … | Mit einem Längensensor auf dem Maschinentisch oder einem fest montierten messen, nicht auf dem Werkstück. Oder Nullpunkt Z auf die Unterseite legen, siehe 2.6 und Kapitel 10 |
 | hier steht noch volles Material … | **Nur schlichten** ohne vorheriges Schruppen. Zuerst schruppen oder **Schruppen und schlichten** wählen |
 | gewählte Stelle(n) liegen an keiner Kontur … | Steg oder Startpunkt liegt nicht an der gefrästen Wand. Näher an der Kontur anklicken |
 | Der Versatz ins Teil darf höchstens … | Kleineren Versatz oder größeren Fräser wählen |
@@ -517,9 +660,8 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 | der Fräsweg wäre länger als 900 m | Größerer Fräser, mehr Last oder größere Zustellung, oder **Nur über dem Modell** |
 | used all 30,000 ms of guest time | Zu viele lange Operationen in einem Setup. Auf zwei Setups aufteilen |
 
-## 12 Grenzen
+## 13 Grenzen
 
-- Nicht in Estlcam selbst und nicht an einer Maschine erprobt.
 - Es fehlen: 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift, 4. und 5. Achse.
 - Die Automatik wählt Fräser nach Geometrie, nicht nach Laufzeit.
 - Programme mit mehr als 20 000 Bewegungen werden auf mehrere Dateien verteilt. Der Reihe nach laufen lassen.

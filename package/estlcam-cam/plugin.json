@@ -128,7 +128,7 @@
        ],
        "default": "M06",
        "title": "Befehl",
-       "description": "M06: Estlcam wechselt und misst die Länge. M00: Das Programm hält nur an",
+       "description": "M06: Estlcam leitet den Wechsel ein. M00: Das Programm hält nur an",
        "x-solidcraft-section": "Werkzeugwechsel"
       },
       "change_z": {

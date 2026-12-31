@@ -100,7 +100,6 @@ Fräser steht.
 
 ## Grenzen
 
-- Nicht in Estlcam selbst und nicht an einer Maschine erprobt. Das erste Programm in der Luft fahren.
 - Adaptiv hält die Last nicht überall ein: Beim Anschnitt und in engen Ecken ist sie kurz höher.
 - Ein adaptiver Fräsweg darf höchstens 900 m lang sein, weil SolidCraft ein Plugin nach 30 Sekunden beendet. Mehrere sehr lange
   Operationen, die aufeinander aufbauen, können die Zeit ebenfalls überschreiten.
