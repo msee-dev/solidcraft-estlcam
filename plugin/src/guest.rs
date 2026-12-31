@@ -4,7 +4,7 @@ wit_bindgen::generate!({ path: "wit", world: "panel-dialog-plugin" });
 
 use crate::app::{self, Cell, Host};
 use craft::plugin::types::{Datum, FieldFailure, PluginError, Value as Scalar};
-use craft::plugin::{commands, files, forms, ui, user_storage};
+use craft::plugin::{commands, files, forms, storage, ui, user_storage};
 use serde_json::Value;
 
 struct Plugin;
@@ -42,6 +42,15 @@ impl Host for App {
     }
     fn open_form(&mut self, entry: &str, params: Value) -> Result<(), String> {
         forms::open(entry, &params.to_string()).map_err(words)
+    }
+    fn keep_rows(&mut self, rows: &str) -> Result<(), String> {
+        storage::put_blob("browser", rows.as_bytes(), false, false).map(|_| ()).map_err(words)
+    }
+    fn rows(&mut self) -> String {
+        storage::get_blob(None, "browser", 0, 1 << 20).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default()
+    }
+    fn hide(&mut self, panel: &str) -> Result<(), String> {
+        ui::show_panel(panel, false).map_err(words)
     }
     fn panel(&mut self, panel: &str, cells: Vec<(String, Cell)>, show: bool) -> Result<(), String> {
         ui::clear_data(panel).map_err(words)?;

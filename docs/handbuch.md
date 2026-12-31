@@ -23,7 +23,9 @@ Das Plugin macht aus einem SolidCraft-Modell fertigen G-Code für Estlcam. Der A
    | `gcode` | Programme (`.nc`) und Einrichteblatt (`.html`) |
    | `werkzeuge` | Austauschdatei `werkzeuge.csv` für Import und Export |
 
-3. Oben den Arbeitsbereich **Fertigen** wählen.
+3. Oben links den Arbeitsbereich **Fertigen** wählen.
+
+Nach dem Einspielen einer neuen Version SolidCraft neu starten. Vorher lässt sich der Arbeitsbereich nicht öffnen.
 
 ![Menüband im Arbeitsbereich Fertigen](bilder/gui-band.png)
 
@@ -34,7 +36,7 @@ Das Plugin macht aus einem SolidCraft-Modell fertigen G-Code für Estlcam. Der A
 | Bohren | Bohren |
 | 3D | 3D-Adaptiv, 3D-Schruppen, 3D-Parallel |
 | Aktionen | Simulation, Postprozessor |
-| Verwalten | Werkzeug zuordnen, Werkzeugbibliothek, Katalog, neues Werkzeug |
+| Verwalten | Werkzeug zuordnen, Werkzeugbibliothek, Werkzeuge aus dem Katalog, Neues Werkzeug |
 
 ## 2 Schnellstart: eine Platte fräsen
 
@@ -54,7 +56,8 @@ unter `package/estlcam-cam/tests/plate.sc`.
 
 ![Alle Bahnen des Beispiels, eine Farbe je Werkzeug: blau 6 mm, orange 8 mm](bilder/bahnen.png)
 
-Jeder Dialog zeigt sein Ergebnis sofort als Vorschau. Erst **OK** übernimmt es.
+Jeder neue Dialog zeigt sein Ergebnis sofort als Vorschau. Erst **OK** übernimmt es. Beim Bearbeiten einer bestehenden Operation
+ist die Vorschau zunächst aus: Haken bei **Vorschau** setzen, dann **Anwenden**.
 
 ## 3 Setup
 
@@ -205,12 +208,23 @@ Reste unter 0,05 mm zählen nicht. Das Raster ist 0,25 mm fein, bei großen Roht
 | Bearbeiten | Öffnet den Dialog mit den gespeicherten Werten |
 | Duplizieren | Kopiert eine Operation oder ein ganzes Setup |
 | Löschen | Entfernt die gewählten Zeilen |
-| Werkzeug zuordnen | Gibt den gewählten Operationen einen anderen Fräser |
+| Werkzeug | Gibt den gewählten Operationen einen anderen Fräser, siehe 7.2 |
 | Hoch, Runter | Ändert die Reihenfolge und damit die Reihenfolge im Programm |
 | Unterdrücken | Nimmt Operationen aus Simulation und Programm, ohne sie zu löschen |
 | Neu berechnen | Übernimmt Änderungen am Modell und an der Werkzeugbibliothek |
 
-Für mehrere Zeilen Strg oder Umschalt halten. Die Spalte **Status** zeigt Warnungen und Fehler.
+Ein Klick wählt eine Zeile, ein zweiter Klick darauf hebt die Wahl auf. So lassen sich mehrere Zeilen sammeln.
+
+Die rechte Spalte zeigt Werkzeug und Zeit. Davor steht, was Aufmerksamkeit braucht:
+
+| Anzeige | Bedeutung |
+| --- | --- |
+| `T1 · 2:29` | Alles in Ordnung: Werkzeug T1, 2 Minuten 29 Sekunden |
+| `(!) T3 · 2:24 · …` | Warnung, der Text folgt dahinter |
+| `Fehler: …` | Die Operation ließ sich nicht berechnen. G-Code gibt es erst, wenn sie behoben oder unterdrückt ist |
+| `aus · T1` | Unterdrückt |
+
+Lange Texte sind im schmalen Panel abgeschnitten. Zieh es am Rand breiter, um sie ganz zu lesen.
 
 Nach einer Änderung am Modell **Neu berechnen** drücken.
 

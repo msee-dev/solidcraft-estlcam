@@ -223,6 +223,8 @@ def entry(name, title, form=None, submit="OK", effect="edit", preview=True, hook
     e = {"name": name, "effect": effect, "input_schema": schema}
     if hook:
         e["dialog_hook"] = True
+    if not form:
+        schema["x-solidcraft-dialog"] = False  # nothing to ask: the button runs it at once
     e["slots"] = []
     return e
 
@@ -241,15 +243,19 @@ def panel(name, title, zones, buttons, bind, columns, edit, select="single"):
 
 browser = panel(
     "browser", "CAM-Browser", ["left", "right", "bottom"],
-    [[button("Bearbeiten", "edit"), button("Duplizieren", "copy"), button("Löschen", "delete")],
-     [button("Werkzeug zuordnen", "assign-open"), button("Hoch", "up"), button("Runter", "down"), button("Unterdrücken", "toggle"), button("Neu berechnen", "recalc")]],
-    "/ops", [("name", "Operation"), ("tool", "Werkzeug"), ("time", "Zeit"), ("state", "Status")], "edit", "multi")
+    # Short rows: a side column is 250 points wide at first and does not wrap them.
+    [[button("Bearbeiten", "edit"), button("Duplizieren", "copy")],
+     [button("Löschen", "delete"), button("Hoch", "up"), button("Runter", "down")],
+     [button("Unterdrücken", "toggle"), button("Werkzeug", "assign-open")],
+     [button("Neu berechnen", "recalc")]],
+    "/ops", [("name", "Operation"), ("info", "Werkzeug, Zeit, Status")], "edit", "multi")
 library = panel(
     "tools", "Werkzeugbibliothek", ["bottom", "right", "left"],
     [[button("Neu", "tool-new"), button("Aus Katalog", "catalog-open"), button("Bearbeiten", "edit"), button("Materialwerte", "tool-data-open"),
       button("Duplizieren", "copy"), button("Löschen", "delete"), button("Import CSV", "tool-import"), button("Export CSV", "tool-export")]],
     "/tools", [("number", "Nr."), ("name", "Name"), ("kind", "Typ"), ("diameter", "Ø mm"), ("flutes", "Z"), ("flute_length", "Schneide"), ("rpm", "U/min"), ("feed", "Vorschub"),
                ("plunge", "Eintauchen"), ("step_down", "Zustellung"), ("used", "Verwendet in")], "edit")
+browser["default_height"] = 480
 library["initially_visible"] = False
 ui = {
     "ui_version": 1,
@@ -262,7 +268,7 @@ ui = {
             {"name": "Bohren", "entries": ["drill"]},
             {"name": "3D", "entries": ["adaptive3d", "rough", "parallel"]},
             {"name": "Aktionen", "entries": ["simulate", "post"]},
-            {"name": "Verwalten", "entries": ["assign", "tools", "catalog", "tool"]}]}],
+            {"name": "Verwalten", "entries": ["assign", "tools", "catalog", "tool-new"]}]}],
         "panels": [["left", ["browser"]]], "builtin_panels": ["browser"], "on_enter": "enter", "on_exit": None}],
 }
 
@@ -270,14 +276,16 @@ forms = [("setup", "Setup", setup, True), ("face", "Planfräsen", face, True), (
          ("chamfer", "2D-Fase", chamfer, True), ("drill", "Bohren", drill, True), ("rough", "3D-Schruppen", rough, True), ("adaptive3d", "3D-Adaptiv", adaptive3d, True), ("parallel", "3D-Parallel", parallel, True),
          ("simulate", "Simulation", simulate, True)]
 entries = [entry(n, t, f, hook=h) for n, t, f, h in forms]
-entries += [entry("post", "Postprozessor (Estlcam)", post, "G-Code schreiben", preview=False, hook=True), entry("tool", "Neues Werkzeug", tool, "Speichern", preview=False, hook=True),
+entries += [entry("post", "Postprozessor (Estlcam)", post, "G-Code schreiben", preview=False, hook=True), entry("tool", "Werkzeug", tool, "Speichern", preview=False, hook=True),
             entry("assign", "Werkzeug zuordnen", assign, "Zuordnen", preview=False, hook=True),
             entry("catalog", "Werkzeuge aus dem Katalog", catalog, "Übernehmen", preview=False, hook=True),
             entry("tool-data", "Schnittwerte je Material", tool_data, "Speichern", preview=False, hook=True)]
-actions = [("tool-new", "Neues Werkzeug ..."), ("catalog-open", "Aus Katalog ..."), ("tool-data-open", "Materialwerte ..."), ("assign-open", "Werkzeug zuordnen ..."),
+actions = [("tool-new", "Neues Werkzeug"), ("catalog-open", "Aus Katalog ..."), ("tool-data-open", "Materialwerte ..."), ("assign-open", "Werkzeug zuordnen ..."),
            ("tools", "Werkzeugbibliothek"), ("tool-import", "Werkzeuge importieren"), ("tool-export", "Werkzeuge exportieren"), ("edit", "Bearbeiten"), ("copy", "Duplizieren"),
            ("delete", "Löschen"), ("up", "Nach oben"), ("down", "Nach unten"), ("toggle", "Unterdrücken"), ("recalc", "Neu berechnen")]
 entries += [entry(n, t) for n, t in actions] + [entry("enter", "Arbeitsbereich öffnen", effect="read")]
+# The host tells a workspace's hook which workspace it is.
+entries[-1]["input_schema"]["properties"]["workspace"] = {"type": "string", "title": "Arbeitsbereich"}
 
 manifest = {
     "id": "estlcam-cam",

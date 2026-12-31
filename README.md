@@ -3,6 +3,8 @@
 Ein CAM-Arbeitsbereich in SolidCraft, der fertigen G-Code für Estlcam schreibt. Der Ablauf ist wie in Fusion 360:
 Setup → Operationen → Simulation → Postprozessor.
 
+**[Handbuch mit Bildern](docs/handbuch.md)** ([PDF](docs/handbuch.pdf))
+
 ## Installieren
 
 1. `./build.sh` baut `dist/estlcam-cam-0.1.0.zip`.

@@ -16,6 +16,7 @@ struct Fake {
     user: BTreeMap<String, Value>,
     forms: Vec<(String, Value)>,
     cells: BTreeMap<String, String>,
+    rows: String,
     csv: Vec<u8>,
 }
 
@@ -61,8 +62,21 @@ impl Host for Fake {
         self.forms.push((entry.into(), params));
         Ok(())
     }
+    fn keep_rows(&mut self, rows: &str) -> Result<(), String> {
+        self.rows = rows.into();
+        Ok(())
+    }
+    fn rows(&mut self) -> String {
+        self.rows.clone()
+    }
+    fn hide(&mut self, panel: &str) -> Result<(), String> {
+        self.cells.retain(|k, _| !k.starts_with(&format!("{panel}/")));
+        Ok(())
+    }
     fn panel(&mut self, panel: &str, cells: Vec<(String, Cell)>, _show: bool) -> Result<(), String> {
-        self.cells = cells.into_iter().map(|(k, v)| (format!("{panel}{k}"), match v { Cell::Text(t) => t, Cell::Int(i) => i.to_string() })).collect();
+        // As the host does: only this panel's data is replaced.
+        self.cells.retain(|k, _| !k.starts_with(&format!("{panel}/")));
+        self.cells.extend(cells.into_iter().map(|(k, v)| (format!("{panel}{k}"), match v { Cell::Text(t) => t, Cell::Int(i) => i.to_string() })));
         Ok(())
     }
 }
@@ -82,6 +96,7 @@ fn open(name: &str) -> Fake {
         user: BTreeMap::new(),
         forms: vec![],
         cells: BTreeMap::new(),
+        rows: String::new(),
         csv: vec![],
     }
 }
@@ -165,7 +180,7 @@ fn tools_are_assigned_to_paths_all_or_none() {
     h.refuse("assign", json!({"which": "all", "tool": "4"}));
     h.refuse("assign", json!({"which": "all", "tool": "2"}));
     assert_eq!(h.doc, before);
-    assert_eq!(h.cells["browser/ops/1/tool"], "T1 Schaftfräser 6 mm");
+    assert!(h.cells["browser/ops/1/info"].contains("T1 · "), "{}", h.cells["browser/ops/1/info"]);
     // The form offers only tools that every chosen operation takes, and the library says where each is used.
     let form = app::choices(&mut h, "assign", &json!({"which": "all"})).unwrap();
     let offered: Vec<&str> = form["tool"]["choices"].as_array().unwrap().iter().map(|c| c["const"].as_str().unwrap()).collect();
@@ -197,6 +212,12 @@ fn operations_are_edited_ordered_and_suppressed() {
     assert!(h.doc["setups"][0]["ops"][1]["minutes"].as_f64().unwrap() > with_face);
     h.go("up", json!({"row": "o3"}));
     assert_eq!(h.doc["setups"][0]["ops"][0]["id"], "o3");
+    // Opening the workspace shows the kept rows again.
+    let shown = h.cells.iter().filter(|(k, _)| k.starts_with("browser/")).map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>();
+    h.cells.clear();
+    h.go("enter", json!({}));
+    assert_eq!(h.cells.clone().into_iter().collect::<Vec<_>>(), shown);
+    assert_eq!((h.cells["browser/ops/1/id"].as_str(), h.cells["browser/ops/1/indent"].as_str()), ("o3", "1"));
     h.go("copy", json!({"row": "s1"}));
     let ids: Vec<String> = h.doc["setups"].as_array().unwrap().iter().flat_map(|s| s["ops"].as_array().unwrap()).map(|o| o["id"].to_string()).collect();
     assert_eq!(ids.iter().collect::<std::collections::BTreeSet<_>>().len(), 4, "{ids:?}");

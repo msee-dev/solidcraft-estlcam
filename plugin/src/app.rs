@@ -49,6 +49,10 @@ pub trait Host {
     fn load(&mut self, key: &str) -> Option<Value>;
     fn keep(&mut self, key: &str, value: &Value) -> Result<(), String>;
     fn open_form(&mut self, entry: &str, params: Value) -> Result<(), String>;
+    /// The CAM browser's rows as text, kept in the design beside the program.
+    fn keep_rows(&mut self, rows: &str) -> Result<(), String>;
+    fn rows(&mut self) -> String;
+    fn hide(&mut self, panel: &str) -> Result<(), String>;
     /// Replaces a panel's data; shows the panel when asked to.
     fn panel(&mut self, panel: &str, cells: Vec<(String, Cell)>, show: bool) -> Result<(), String>;
 }
@@ -99,37 +103,49 @@ fn clock(minutes: f64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
-pub fn show_browser(h: &mut dyn Host, doc: &Value, show: bool) -> Result<(), String> {
-    let mut cells = Vec::new();
-    let mut row = 0;
-    let mut add = |id: &Value, name: String, tool: String, time: String, state: String, indent: i64| {
-        let word = |k: &str| format!("/ops/{row}/{k}");
-        cells.push((word("id"), Cell::Text(id.as_str().unwrap_or_default().into())));
-        cells.push((word("name"), Cell::Text(name)));
-        cells.push((word("tool"), Cell::Text(tool)));
-        cells.push((word("time"), Cell::Text(time)));
-        cells.push((word("state"), Cell::Text(state)));
-        cells.push((word("indent"), Cell::Int(indent)));
-        row += 1;
+/// The CAM browser's rows, one per line: id, indent, name and what it says about it, with tabs between.
+fn browser_rows(doc: &Value) -> String {
+    let mut out = String::new();
+    let mut add = |id: &Value, name: &str, info: Vec<String>, indent: u8| {
+        let info = info.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+        let plain = |t: &str| t.replace(char::is_control, " ");
+        out += &format!("{}\t{indent}\t{}\t{}\n", id.as_str().unwrap_or_default(), plain(name), plain(&info));
     };
     for s in array(&doc["setups"]) {
         let sum: f64 = array(&s["ops"]).iter().filter(|o| o["on"] != false).filter_map(|o| o["minutes"].as_f64()).sum();
-        add(&s["id"], text(s, "name", "Setup").into(), String::new(), clock(sum), text(s, "note", "").into(), 0);
+        add(&s["id"], text(s, "name", "Setup"), vec![clock(sum), text(s, "note", "").into()], 0);
         for o in array(&s["ops"]) {
-            let state = if o["on"] == false {
-                "unterdrückt".into()
-            } else if let Some(e) = o["error"].as_str() {
-                format!("Fehler: {e}")
-            } else if let Some(w) = o["warning"].as_str() {
-                format!("Warnung: {w}")
-            } else {
-                "ok".into()
-            };
             let time = o["minutes"].as_f64().map(clock).unwrap_or_default();
-            add(&o["id"], text(o, "name", "").into(), library::title(&o["tool"]), time, state, 1);
+            let tool = format!("T{}", o["tool"]["number"]);
+            // What needs attention comes first: a narrow panel cuts the end off.
+            let info = if o["on"] == false {
+                vec!["aus".into(), tool, time]
+            } else if let Some(e) = o["error"].as_str() {
+                vec![format!("Fehler: {e}"), tool]
+            } else if let Some(w) = o["warning"].as_str() {
+                vec![format!("(!) {tool}"), time, w.into()]
+            } else {
+                vec![tool, time]
+            };
+            add(&o["id"], text(o, "name", ""), info, 1);
         }
     }
-    h.panel("browser", cells, show)
+    out
+}
+
+fn show_browser(h: &mut dyn Host, rows: &str) -> Result<(), String> {
+    let mut cells = Vec::new();
+    for (i, line) in rows.lines().enumerate() {
+        let mut part = line.splitn(4, '\t');
+        let mut next = || part.next().unwrap_or_default();
+        let (id, indent, name, info) = (next(), next(), next(), next());
+        let at = format!("/ops/{i}/");
+        cells.push((at.clone() + "id", Cell::Text(id.into())));
+        cells.push((at.clone() + "indent", Cell::Int((indent == "1").into())));
+        cells.push((at.clone() + "name", Cell::Text(name.into())));
+        cells.push((at + "info", Cell::Text(info.into())));
+    }
+    h.panel("browser", cells, true)
 }
 
 fn show_tools(h: &mut dyn Host, list: &Value, show: bool) -> Result<(), String> {
@@ -156,7 +172,12 @@ fn show_tools(h: &mut dyn Host, list: &Value, show: bool) -> Result<(), String> 
 
 fn store(h: &mut dyn Host, doc: &Value) -> Result<(), String> {
     h.run("storage.set", json!({"document": doc}))?;
-    show_browser(h, doc, true)
+    let rows = browser_rows(doc);
+    h.keep_rows(&rows)?;
+    show_browser(h, &rows)?;
+    // Which operations use a tool may have changed.
+    let list = tools(h);
+    show_tools(h, &list, false)
 }
 
 /// Writes what calculating an operation gave into its row.
@@ -877,8 +898,14 @@ pub fn execute(h: &mut dyn Host, entry: &str, p: &Value) -> Result<Value, String
         "edit" | "delete" | "copy" if text(p, "row", "").starts_with(|c: char| c.is_ascii_digit()) => do_tools(h, &format!("tool-{entry}"), p),
         "edit" | "delete" | "copy" | "up" | "down" | "toggle" | "recalc" => do_browser(h, entry, p),
         "enter" => {
-            let doc = read_doc(h)?;
-            show_browser(h, &doc, true)?;
+            // The host gives this 1,000,000 fuel: too little to read a whole program or the tools.
+            let rows = match h.rows() {
+                r if r.is_empty() => browser_rows(&read_doc(h)?),
+                r => r,
+            };
+            show_browser(h, &rows)?;
+            // The host remembers that the library was open, but not what was in it.
+            h.hide("tools")?;
             Ok(json!({}))
         }
         _ => Err(format!("Unbekannter Befehl {entry}")),

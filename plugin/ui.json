@@ -17,7 +17,9 @@
        "group": [
         1,
         2,
-        3
+        3,
+        4,
+        5
        ]
       }
      },
@@ -33,11 +35,6 @@
          "label": "Duplizieren",
          "icon": null,
          "entry": "copy"
-        },
-        {
-         "label": "Löschen",
-         "icon": null,
-         "entry": "delete"
         }
        ]
       }
@@ -46,9 +43,9 @@
       "widget": {
        "toolbar": [
         {
-         "label": "Werkzeug zuordnen",
+         "label": "Löschen",
          "icon": null,
-         "entry": "assign-open"
+         "entry": "delete"
         },
         {
          "label": "Hoch",
@@ -59,12 +56,29 @@
          "label": "Runter",
          "icon": null,
          "entry": "down"
-        },
+        }
+       ]
+      }
+     },
+     {
+      "widget": {
+       "toolbar": [
         {
          "label": "Unterdrücken",
          "icon": null,
          "entry": "toggle"
         },
+        {
+         "label": "Werkzeug",
+         "icon": null,
+         "entry": "assign-open"
+        }
+       ]
+      }
+     },
+     {
+      "widget": {
+       "toolbar": [
         {
          "label": "Neu berechnen",
          "icon": null,
@@ -85,18 +99,8 @@
           "unit": null
          },
          {
-          "key": "tool",
-          "label": "Werkzeug",
-          "unit": null
-         },
-         {
-          "key": "time",
-          "label": "Zeit",
-          "unit": null
-         },
-         {
-          "key": "state",
-          "label": "Status",
+          "key": "info",
+          "label": "Werkzeug, Zeit, Status",
           "unit": null
          }
         ],
@@ -107,7 +111,8 @@
       }
      }
     ]
-   }
+   },
+   "default_height": 480
   },
   {
    "id": "tools",
@@ -303,7 +308,7 @@
         "assign",
         "tools",
         "catalog",
-        "tool"
+        "tool-new"
        ]
       }
      ]

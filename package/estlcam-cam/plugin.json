@@ -1710,7 +1710,7 @@
        "description": "Freier Text"
       }
      },
-     "title": "Neues Werkzeug",
+     "title": "Werkzeug",
      "x-solidcraft-preview": false
     },
     "dialog_hook": true,
@@ -1877,7 +1877,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Neues Werkzeug ..."
+     "title": "Neues Werkzeug",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1887,7 +1888,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Aus Katalog ..."
+     "title": "Aus Katalog ...",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1897,7 +1899,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Materialwerte ..."
+     "title": "Materialwerte ...",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1907,7 +1910,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Werkzeug zuordnen ..."
+     "title": "Werkzeug zuordnen ...",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1917,7 +1921,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Werkzeugbibliothek"
+     "title": "Werkzeugbibliothek",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1927,7 +1932,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Werkzeuge importieren"
+     "title": "Werkzeuge importieren",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1937,7 +1943,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Werkzeuge exportieren"
+     "title": "Werkzeuge exportieren",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1947,7 +1954,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Bearbeiten"
+     "title": "Bearbeiten",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1957,7 +1965,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Duplizieren"
+     "title": "Duplizieren",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1967,7 +1976,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Löschen"
+     "title": "Löschen",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1977,7 +1987,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Nach oben"
+     "title": "Nach oben",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1987,7 +1998,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Nach unten"
+     "title": "Nach unten",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -1997,7 +2009,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Unterdrücken"
+     "title": "Unterdrücken",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -2007,7 +2020,8 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Neu berechnen"
+     "title": "Neu berechnen",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -2016,8 +2030,14 @@
     "effect": "read",
     "input_schema": {
      "type": "object",
-     "properties": {},
-     "title": "Arbeitsbereich öffnen"
+     "properties": {
+      "workspace": {
+       "type": "string",
+       "title": "Arbeitsbereich"
+      }
+     },
+     "title": "Arbeitsbereich öffnen",
+     "x-solidcraft-dialog": false
     },
     "slots": []
    }
@@ -2072,7 +2092,9 @@
          "group": [
           1,
           2,
-          3
+          3,
+          4,
+          5
          ]
         }
        },
@@ -2088,11 +2110,6 @@
            "label": "Duplizieren",
            "icon": null,
            "entry": "copy"
-          },
-          {
-           "label": "Löschen",
-           "icon": null,
-           "entry": "delete"
           }
          ]
         }
@@ -2101,9 +2118,9 @@
         "widget": {
          "toolbar": [
           {
-           "label": "Werkzeug zuordnen",
+           "label": "Löschen",
            "icon": null,
-           "entry": "assign-open"
+           "entry": "delete"
           },
           {
            "label": "Hoch",
@@ -2114,12 +2131,29 @@
            "label": "Runter",
            "icon": null,
            "entry": "down"
-          },
+          }
+         ]
+        }
+       },
+       {
+        "widget": {
+         "toolbar": [
           {
            "label": "Unterdrücken",
            "icon": null,
            "entry": "toggle"
           },
+          {
+           "label": "Werkzeug",
+           "icon": null,
+           "entry": "assign-open"
+          }
+         ]
+        }
+       },
+       {
+        "widget": {
+         "toolbar": [
           {
            "label": "Neu berechnen",
            "icon": null,
@@ -2140,18 +2174,8 @@
             "unit": null
            },
            {
-            "key": "tool",
-            "label": "Werkzeug",
-            "unit": null
-           },
-           {
-            "key": "time",
-            "label": "Zeit",
-            "unit": null
-           },
-           {
-            "key": "state",
-            "label": "Status",
+            "key": "info",
+            "label": "Werkzeug, Zeit, Status",
             "unit": null
            }
           ],
@@ -2162,7 +2186,8 @@
         }
        }
       ]
-     }
+     },
+     "default_height": 480
     },
     {
      "id": "tools",
@@ -2358,7 +2383,7 @@
           "assign",
           "tools",
           "catalog",
-          "tool"
+          "tool-new"
          ]
         }
        ]
