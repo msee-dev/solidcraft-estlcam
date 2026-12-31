@@ -452,6 +452,9 @@ pub fn pocket(out: &mut Out, f: &Feature, from: f64, bottom: f64) -> Result<Vec<
 
 /// What adaptive clearing leaves for the pass along the wall.
 const SKIN: f64 = 0.2;
+/// Kept from slopes besides the allowance: 0.02 for thinned lines, 0.04 for the final check, and
+/// some for the raster.
+const SPARE: f64 = 0.08;
 
 /// Once along every wall. Where the cutter is buried, in several passes.
 fn walls(out: &mut Out, stock: &mut Stock, region: &Region, keep: f64, from: f64, z: f64) {
@@ -548,7 +551,7 @@ pub fn adaptive_rough(out: &mut Out, stock: &mut Stock, triangles: &[[[f64; 3]; 
                     continue;
                 }
                 last = size;
-                tight += crate::adaptive::clear(out, stock, &borders, c.wall_stock + 0.05, at, level, c.load)?.tight;
+                tight += crate::adaptive::clear(out, stock, &borders, c.wall_stock + SPARE, at, level, c.load)?.tight;
             }
             at = z;
         }

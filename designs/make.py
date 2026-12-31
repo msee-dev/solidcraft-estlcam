@@ -62,6 +62,12 @@ designs = {
         box(0, 0, 0, 50, 30, 12, body_name="Fase"),
         ("solid.chamfer", {"edges": [[25, 0, 12]], "distance": 2}),
     ],
+    # Rounded all over the top, for 3D operations.
+    "curved": [
+        box(0, 0, 0, 90, 60, 24, body_name="Griff"),
+        ("solid.fillet", {"edges": [[0, 0, 12], [90, 0, 12], [0, 60, 12], [90, 60, 12]], "radius": 18}),
+        ("solid.fillet", {"edges": [[45, 0, 24]], "radius": 12}),
+    ],
     # A groove in the side that no cut from above reaches.
     "undercut": [
         box(0, 0, 0, 50, 30, 12, body_name="Nut"),
@@ -88,7 +94,7 @@ for name, commands in designs.items():
 # What SolidCraft answers about two of them, for the plugin's own tests.
 answers = root / "plugin/tests/answers"
 answers.mkdir(exist_ok=True)
-for name, body in (("plate", "Platte"), ("chamfer", "Fase")):
+for name, body in (("plate", "Platte"), ("chamfer", "Fase"), ("curved", "Griff")):
     if only and name not in only:
         continue
     said = {}

@@ -31,6 +31,7 @@ impl Host for Fake {
             "plugin.preview" => json!({"preview": self.preview}),
             "timeline.add" => {
                 assert!(self.preview, "only a preview draws");
+                assert!(args.to_string().len() < 1 << 20, "the host takes no more than 1 MiB");
                 self.drawn.push(args["feature"]["meshes"][0].clone());
                 json!({})
             }
@@ -69,6 +70,7 @@ impl Host for Fake {
 fn open(name: &str) -> Fake {
     let text = match name {
         "plate" => include_str!("answers/plate.json"),
+        "curved" => include_str!("answers/curved.json"),
         _ => include_str!("answers/chamfer.json"),
     };
     Fake {
@@ -506,14 +508,14 @@ fn adaptive_clearing_follows_direction_and_slopes() {
     let mut h = open("chamfer");
     let s = h.setup(json!({"stock_top": 3.0}));
     let path = planned(&s, &[], &op("adaptive3d", 1, json!({"floor_stock": 0.2, "wall_stock": 0.2, "fine_down": 0.5}))).unwrap();
-    // On the slope of 45 degrees: a step 0.5, the allowances 0.2 and 0.2, 0.05 kept from the wall
+    // On the slope of 45 degrees: a step 0.5, the allowances 0.2 and 0.2, 0.08 kept from the wall
     // and a cell of the raster 0.25.
     let mut stock = fine(&s);
     stock.cut(&path.tool, &path.moves).unwrap();
     for y in [0.4, 1.0, 1.6] {
         let (i, j) = (((25.0 - stock.origin[0]) / stock.cell) as usize, ((y - stock.origin[1]) / stock.cell) as usize);
         let left = stock.heights[j * stock.nx + i] - (10.0 + y);
-        assert!((0.0..1.2).contains(&left), "{left} at {y}");
+        assert!((0.0..1.23).contains(&left), "{left} at {y}");
     }
     // Which side the material is on: for climb milling mostly on the right.
     let mut h = open("plate");
@@ -590,4 +592,16 @@ fn adaptive_clearing_of_a_large_sheet_ends_with_advice() {
     assert!(length(&path) > 1000.0, "pockets do not depend on the sheet");
     let e = planned(&s, &[], &op("adaptive3d", 1, json!({}))).err().unwrap_or_default();
     assert!(e.contains("größeren Fräser"), "{e}");
+}
+
+#[test]
+fn a_curved_part_can_be_simulated() {
+    let mut h = open("curved");
+    h.go("setup", json!({"stock_top": 1.0}));
+    h.go("adaptive3d", json!({"tool": "3"}));
+    h.go("parallel", json!({"tool": "4", "step_over": 15.0}));
+    h.preview = true;
+    h.go("simulate", json!({}));
+    assert_eq!(h.drawn.len(), 2, "the workpiece and the tool");
+    assert!(h.drawn[0]["positions"].as_array().unwrap().len() > 30_000, "still a fine picture");
 }

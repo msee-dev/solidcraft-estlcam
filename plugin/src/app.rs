@@ -728,7 +728,7 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         draw(h, &s, meshes)?;
         h.run("view.fit", json!({}))?;
     } else if is_preview(h)? {
-        let mut meshes = vec![stock.rounded().mesh("Werkstueck")];
+        let mut meshes = vec![stock.picture("Werkstueck")];
         if let Some((t, tip)) = tool {
             meshes.push(sim::tool_mesh(t, tip, (4.0 * t.diameter).max(s.stock_top - s.model.bottom + 5.0)));
         }

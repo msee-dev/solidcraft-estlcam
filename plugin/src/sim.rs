@@ -198,6 +198,28 @@ impl Stock {
         Stock { heights: self.heights.iter().map(round).collect(), ..*self }
     }
 
+    /// The same heights in larger cells.
+    pub fn coarser(&self, factor: f64) -> Stock {
+        let cell = self.cell * factor;
+        let (nx, ny) = ((self.nx as f64 / factor).ceil() as usize, (self.ny as f64 / factor).ceil() as usize);
+        let from = |k: usize, max: usize| (((k as f64 + 0.5) * factor) as usize).min(max - 1);
+        let heights = (0..nx * ny).map(|k| self.heights[from(k / nx, self.ny) * self.nx + from(k % nx, self.nx)]).collect();
+        Stock { cell, nx, ny, heights, ..*self }
+    }
+
+    /// A mesh for the picture, as fine as fits into one call to the host.
+    pub fn picture(&self, name: &str) -> Mesh {
+        let mut stock = self.rounded();
+        loop {
+            let m = stock.mesh(name);
+            // About what the numbers take as text.
+            if m.points.len() * 24 + m.triangles.len() * 21 + m.plain.len() * 14 < 950_000 {
+                return m;
+            }
+            stock = stock.coarser(1.25);
+        }
+    }
+
     pub fn mesh(&self, name: &str) -> Mesh {
         let mut m = Mesh { name: name.into(), color: [0.80, 0.62, 0.40], ..Mesh::default() };
         let h = |i: i64, j: i64| {
