@@ -98,6 +98,12 @@ fn catalogue_tool(kind: &str, d: f64, angle: f64, corner: f64, tip: f64) -> Valu
     })
 }
 
+/// Starting values of every material for a tool.
+pub fn presets(t: &Value) -> Value {
+    let (d, z) = (t["diameter"].as_f64().unwrap_or(6.0), t["flutes"].as_f64().unwrap_or(2.0));
+    Value::Object(MATERIALS.iter().map(|m| (m.0.into(), json!(starting_values(text(t, "kind", END), d, z, m)))).collect())
+}
+
 /// Writes whole numbers without their ".0", so more tools fit into the user's storage.
 pub fn compact(v: &mut Value) {
     match v {
@@ -183,6 +189,8 @@ pub fn read(t: &Value) -> Result<Tool, String> {
         diameter: d,
         rpm: number(t, "rpm", 18000.0, 1.0, 100000.0)? as u32,
         flute_length,
+        flutes: t["flutes"].as_f64(),
+        article: text(t, "article", "").trim().into(),
         shank: number(t, "shank", d, 0.1, 100.0)?,
         reach,
     })
@@ -251,7 +259,8 @@ pub fn from_csv(data: &str) -> Result<Vec<Value>, String> {
     let rows = rows(data);
     let head = rows.first().ok_or("Die Datei ist leer")?;
     let column = |name: &str| head.iter().position(|h| h.trim() == name);
-    for needed in ["Nummer", "Typ", "Durchmesser"] {
+    const NEEDED: [&str; 6] = ["Nummer", "Typ", "Durchmesser", "Schneidenlaenge", "Schaft", "Ausspannlaenge"];
+    for needed in NEEDED {
         column(needed).ok_or_else(|| format!("In der ersten Zeile fehlt die Spalte \"{needed}\". Eine Vorlage liefert der Export"))?;
     }
     let mut out: Vec<Value> = Vec::new();
@@ -259,17 +268,31 @@ pub fn from_csv(data: &str) -> Result<Vec<Value>, String> {
         let wrong = |what: String| format!("Zeile {}: {what}", i + 1);
         let cell = |name: &str| column(name).and_then(|c| row.get(c)).map(|c| c.trim()).unwrap_or_default();
         let parse = |c: &str| c.replace(',', ".").parse::<f64>().map_err(|_| wrong(format!("\"{c}\" ist keine Zahl")));
+        let extra = match cell("Typ") {
+            BULL => "Eckenradius",
+            V | ENGRAVER | SPOT => "Spitzenwinkel",
+            _ => "Nummer",
+        };
+        if let Some(n) = NEEDED.iter().chain([&extra]).find(|n| cell(n).is_empty()) {
+            return Err(wrong(format!("{n} fehlt")));
+        }
+        // A spreadsheet's thousands separator: 18.000 is not 18.
+        let whole = |c: &str| {
+            let t = c.trim();
+            let bad = t.split_once('.').is_some_and(|(_, b)| b.len() == 3);
+            if bad { Err(wrong(format!("\"{c}\" bitte ohne Tausenderpunkt schreiben"))) } else { parse(c) }
+        };
         let mut t = json!({});
         for (key, name, is_number) in COLUMNS {
             let c = cell(name);
             if !c.is_empty() {
-                t[key] = if is_number { json!(parse(c)?) } else { json!(c) };
+                t[key] = if is_number { json!(if ["rpm", "feed", "plunge"].contains(&key) { whole(c)? } else { parse(c)? }) } else { json!(c) };
             }
         }
         for m in &MATERIALS {
             let c = cell(m.0);
             if !c.is_empty() {
-                let v = c.split('/').map(parse).collect::<Result<Vec<f64>, _>>()?;
+                let v = c.split('/').enumerate().map(|(k, c)| if k < 3 { whole(c) } else { parse(c) }).collect::<Result<Vec<f64>, _>>()?;
                 if v.len() != 5 || v.iter().any(|x| !(*x > 0.0 && *x < 1e6)) {
                     return Err(wrong(format!("{} braucht fünf Werte: Drehzahl/Vorschub/Eintauchen/Zustellung/Bahnabstand", m.0)));
                 }

@@ -92,9 +92,24 @@ impl Stock {
             away <= r && self.heights[k] > (z + shape.rise(r, away)).max(self.bottom) + 0.05
         })
     }
-    /// Whether a tool's length can be taken by touching the stock at this height: 25 mm² of it are there.
+    /// Whether a tool's length can be taken by touching the stock at this height: a level square
+    /// of 4 mm is there.
     pub fn offers(&self, z: f64) -> bool {
-        self.heights.iter().filter(|h| (**h - z).abs() < 0.02).count() as f64 * self.cell * self.cell >= 25.0
+        let wanted = (4.0 / self.cell).ceil() as usize;
+        // The side of the largest level square that ends in each cell of a row.
+        let mut above = vec![0; self.nx];
+        for row in self.heights.chunks(self.nx) {
+            let (mut left, mut corner) = (0, 0);
+            for (height, above) in row.iter().zip(&mut above) {
+                let side = if (height - z).abs() < 0.02 { 1 + left.min(corner).min(*above) } else { 0 };
+                if side >= wanted {
+                    return true;
+                }
+                corner = std::mem::replace(above, side);
+                left = side;
+            }
+        }
+        false
     }
     /// The highest material under a cutter.
     pub fn highest(&self, c: P2, r: f64) -> f64 {
@@ -161,7 +176,13 @@ impl Stock {
                     let c = |v: f64, k: usize| ((v - self.origin[k]) / self.cell).floor();
                     let (i, j) = (c(p[0], 0), c(p[1], 1));
                     let on = i >= 0.0 && j >= 0.0 && (i as usize) < self.nx && (j as usize) < self.ny;
-                    if on && self.heights[j as usize * self.nx + i as usize] > p[2] + slack {
+                    // The whole cutter, less a cell for the raster's stairs.
+                    let wide = r - self.cell;
+                    let beside = || {
+                        let near = self.cells([p[0] - wide, p[1] - wide], [p[0] + wide, p[1] + wide]).map(|(k, q)| (k, dist(q, [p[0], p[1]])));
+                        near.filter(|n| n.1 <= wide).any(|(k, away)| self.heights[k] > p[2] + tool.form.rise(r, away) + slack)
+                    };
+                    if on && self.heights[j as usize * self.nx + i as usize] > p[2] + slack || p[2] < self.top && wide > 0.0 && beside() {
                         hit.get_or_insert(p);
                     }
                 }

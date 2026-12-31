@@ -76,7 +76,12 @@ Das Setup legt fest, was gefräst wird, wie es auf der Maschine liegt und wo der
 | XY, Z | Lage des Nullpunkts, voreingestellt Rohteil links vorne, Oberseite |
 | Sicherheitshöhe | Höhe der Eilgänge über dem Rohteil |
 | Werkzeugwechsel | Befehl und Höhe für den Wechsel, siehe Kapitel 9 |
+| Vorschubeinheit | **mm/min** oder **mm/s**. Muss dieselbe sein wie in Estlcam, siehe unten |
 | Material | Wählt die Schnittwerte der Werkzeuge |
+
+> **Vor dem ersten Programm die Vorschubeinheit abgleichen.** Estlcam liest Vorschübe in der Einheit, die dort in den Einstellungen als
+> „Vorschubeinheit“ für CNC-Programme gewählt ist. Steht Estlcam auf mm/s und das Setup auf mm/min, wäre der Vorschub 60-mal zu hoch. Die Einheit
+> des Programms steht in seinem Kopf und auf dem Einrichteblatt.
 
 Alle Körper eines Setups müssen gleich dick sein und auf einer Höhe liegen. Für eine zweite Seite legst du ein zweites Setup mit anderer
 Z-Achse an.
@@ -93,7 +98,9 @@ Z-Achse an.
 - **Geometrie**: Flächen oder Kanten im Modell anklicken. Ohne Auswahl nimmt die Operation alles, was zu ihr passt.
 - **Fräsrichtung**: Gleichlauf oder Gegenlauf, für eine rechtsdrehende Spindel.
 - **Aufmaß**: bleibt für eine spätere Operation stehen.
-- **Rampenwinkel**: Der Fräser taucht schräg ein, nie senkrecht ins Volle, soweit der Platz reicht.
+- **Eintauchen**: **Rampe** taucht schräg ein, in Taschen als Helix. Der **Rampenwinkel** bestimmt, wie steil. **Senkrecht** geht gerade hinunter und
+  ist nur für Fräser, die über die Mitte schneiden. Die Adaptiv-Operationen nehmen immer eine Helix. Ist ein Loch kaum breiter als der
+  Fräser, fehlt der Platz für eine Rampe, und er taucht dort senkrecht ein.
 
 Farben der Vorschau: **blau** schneidet, **rot** taucht ein, **gelb** ist Eilgang.
 
@@ -121,7 +128,8 @@ Fräser.
 
 ![2D-Tasche](bilder/tasche.png)
 
-Mit **Schlichtgang** werden die Wände erst mit Aufmaß geschruppt und dann in einem Zug fertig gefräst.
+
+Schruppen und Schlichten, Versatz sowie An- und Abfahrt beschreiben 4.10 bis 4.12.
 
 ### 4.4 2D-Adaptiv
 
@@ -140,11 +148,19 @@ Schält das Material in schmalen, dafür tiefen Schnitten. Der Fräser läuft ni
 
 ### 4.5 2D-Kontur
 
-Fährt an Wänden entlang: außen herum oder in Ausschnitten. Für einen großen Ausschnitt seine Wand anklicken.
+Fährt an Wänden entlang: außen herum, in Ausschnitten oder um eine Insel. Dazu die Wand anklicken.
 
 ![2D-Kontur mit Haltestegen](bilder/kontur.png)
 
-**Haltestege** halten das Teil in der Platte. Anzahl, Breite und Höhe sind einstellbar, 0 schaltet sie aus. Ohne Stege liegt das Teil nach dem
+**Anbindungen (Haltestege)** halten das Teil in der Platte:
+
+| Feld | Bedeutung |
+| --- | --- |
+| Anzahl | So viele je Kontur, gleichmäßig verteilt. 0: keine |
+| Stellen | Punkte, Kanten oder Wände anklicken, wo ein Steg stehen soll. An dieser Kontur gilt dann nicht mehr die Anzahl |
+| Breite, Höhe | Maße des Stegs; die Höhe zählt ab der Unterseite des Teils |
+
+Hinter jedem Steg geht der Fräser auf einer Rampe wieder hinunter. Ohne Stege liegt das Teil nach dem
 letzten Durchgang lose, ebenso das Innere eines Ausschnitts. Dann muss beides anders gehalten werden.
 
 ### 4.6 2D-Fase
@@ -184,6 +200,53 @@ glatter und dauert länger; 10 bis 15 % sind ein guter Anfang.
 | ![Simulation nach dem Schruppen](bilder/sim3d-1.png) | ![Simulation nach dem Schlichten](bilder/sim3d-2.png) |
 
 Die feinen Stufen im rechten Bild stammen vom Raster der Simulation.
+
+An steilen Wänden folgen die Bahnen dichter aufeinander, damit der Fräser nicht ins Teil schneidet. Bis an den Rand des Teils zu schlichten
+heißt, dass der Fräser dort etwas übersteht; ohne vorheriges Schruppen schneidet er dabei ins Rohteil daneben.
+
+### 4.10 Schruppen und Schlichten
+
+2D-Tasche und 2D-Kontur haben das Feld **Bearbeitung**:
+
+| Bearbeitung | Wirkung |
+| --- | --- |
+| Direkt auf Maß | Jede Tiefe gleich bis an die Wand |
+| Schruppen und schlichten | Erst mit Schlichtaufmaß räumen, dann die Wand fertig fräsen, beides mit demselben Fräser |
+| Nur schruppen | Lässt das Schlichtaufmaß stehen |
+| Nur schlichten | Fräst nur die Wand, zum Beispiel mit einem eigenen Schlichtfräser nach **Nur schruppen** |
+
+| Feld | Bedeutung |
+| --- | --- |
+| Schlichtaufmaß | Was ein Schlichtgang an der Wand abnimmt, voreingestellt 0,3 mm |
+| Schlichtgänge | Zahl der Bahnen zur Wand hin. Geschruppt wird entsprechend weiter weg |
+| Schlichtzustellung | Tiefe je Schlichtgang. 0: die volle Tiefe in einem Zug |
+| Schlichtvorschub | Eigener Vorschub zum Schlichten. 0: wie beim Schruppen |
+
+Wo der Schruppgang nicht hinkam, etwa in einem engen Kanal, schlichtet der Fräser in Stufen der normalen Zustellung.
+
+### 4.11 Manueller Versatz
+
+**Manueller Versatz** verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein. Damit wird eine Passung lockerer oder fester, ohne das
+Modell zu ändern. Beispiel: −0,1 mm an einem runden Ausschnitt macht ihn im Durchmesser 0,2 mm größer. Ins Teil hinein sind höchstens 80 % des
+Fräserradius erlaubt; die Kollisionsprüfung rechnet den Versatz ein.
+
+### 4.12 An- und Abfahrt
+
+![2D-Kontur mit gewähltem Startpunkt, Anfahrt im Bogen, Abfahrt in einer Geraden und zwei Stegen an angeklickten Stellen](bilder/anfahrt.png)
+
+2D-Tasche, 2D-Adaptiv und 2D-Kontur haben den Abschnitt **An- und Abfahrt**. Anfahrt und Abfahrt werden getrennt gewählt:
+
+| Art | Weg zur Wand |
+| --- | --- |
+| Automatisch | Beim Schlichten ein Bogen, beim Schruppen einer Kontur direkt auf der Bahn |
+| Bogen | Viertelkreis oder ein anderer **Winkel**, mit eigenem Radius |
+| Gerade | Eine Gerade: 0° tangential, 90° senkrecht zur Wand |
+| Punkt | Gerade von oder zu einem angeklickten Punkt, zum Beispiel aus einem vorgebohrten Loch |
+| Keine | Direkt auf der Bahn |
+
+- **Startpunkt** (nur 2D-Kontur): Punkt, Kante oder Wand anklicken, wo die Bahn beginnt. Leer: Mitte der längsten Seite.
+- **Überlappung**: So weit läuft die Bahn über ihren Anfang hinaus. Das glättet die Stelle, an der sie beginnt.
+- Reicht der Platz nicht oder steht dort noch Material, wird der Bogen kleiner. Ein Schlichtgang taucht nur dort ein, wo schon geschruppt ist.
 
 ## 5 Restmaterial
 
@@ -228,6 +291,11 @@ Die rechte Spalte zeigt Werkzeug und Zeit. Davor steht, was Aufmerksamkeit brauc
 Lange Texte sind im schmalen Panel abgeschnitten. Zieh es am Rand breiter, um sie ganz zu lesen.
 
 Nach einer Änderung am Modell **Neu berechnen** drücken.
+
+**Rückgängig** und **Wiederholen** wirken auch auf Setups und Operationen, und die Liste zieht mit. Danach können am Ende leere Zeilen stehen;
+sie bedeuten nichts und verschwinden mit der nächsten Änderung.
+
+Beim Wechsel in einen anderen Arbeitsbereich schließen sich CAM-Browser und Werkzeugbibliothek. In **Fertigen** ist der CAM-Browser wieder da.
 
 ## 7 Werkzeuge
 
@@ -315,12 +383,26 @@ G01 X72.417 Z-1.5 F2040
 G01 X86.205 F2040
 ```
 
+### Was Estlcam liest
+
+Das Programm hält sich an die Vorgaben, die Estlcam für fremde CNC-Programme nennt:
+
+- Nur `G00` bis `G03`, `M03`, `M05` und `M06` oder `M00`, ein Befehl je Zeile, `G00` bis `G03` in jeder Zeile neu
+- Absolute Koordinaten in mm
+- Bögen mit `I` und `J` ab dem Startpunkt, nie `R` und nie ein ganzer Kreis in einem Stück. Beim Eintauchen bewegt sich `Z` im Bogen mit
+- `F` in der Vorschubeinheit aus dem Setup
+- Kommentare in runden Klammern
+
+`T` beim Werkzeugwechsel nennt Estlcam dort nicht. Die Form `M06 T1 (Name)` entspricht einem Postprozessor, den Anwender für Estlcam 12 pflegen. Ältere
+Versionen schreiben die Nummer in die Klammer. Zeigt deine Version beim Wechsel keine Nummer an, hilft der Name im Kommentar.
+
 ### An der Maschine
 
-1. Rohteil in der Größe aus dem Einrichteblatt spannen, Nullpunkt wie dort angegeben setzen.
-2. Programm in Estlcam laden und in der Vorschau prüfen: Größe, Lage des Nullpunkts, Tiefe.
-3. Mit angehobener Z-Achse einmal in der Luft fahren.
-4. Werkzeuge in der Reihenfolge des Einrichteblatts bereitlegen.
+1. In Estlcam die Vorschubeinheit mit der im Programmkopf vergleichen.
+2. Rohteil in der Größe aus dem Einrichteblatt spannen, Nullpunkt wie dort angegeben setzen.
+3. Programm in Estlcam laden und in der Vorschau prüfen: Größe, Lage des Nullpunkts, Tiefe.
+4. Mit angehobener Z-Achse einmal in der Luft fahren.
+5. Werkzeuge in der Reihenfolge des Einrichteblatts bereitlegen.
 
 ### Werkzeugwechsel
 
@@ -358,7 +440,7 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 
 - Kein Schnitt ins fertige Teil, kein Schaft am Teil
 - Zustellung und Tiefe passen zu Schneide und Ausspannlänge
-- Kein Eilgang durch Material
+- Kein Eilgang durch Material, über die ganze Breite des Fräsers
 
 ## 11 Meldungen und Abhilfe
 
@@ -366,6 +448,11 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 | --- | --- |
 | T1 ist … nicht dasselbe Werkzeug | Der Fräser wurde in der Bibliothek geändert. **Neu berechnen** drücken |
 | Auf Höhe Z0 ist dann keine Fläche … | Mit dem Längensensor messen oder Nullpunkt Z auf die Unterseite legen, siehe Kapitel 9 |
+| hier steht noch volles Material … | **Nur schlichten** ohne vorheriges Schruppen. Zuerst schruppen oder **Schruppen und schlichten** wählen |
+| gewählte Stelle(n) liegen an keiner Kontur … | Steg oder Startpunkt liegt nicht an der gefrästen Wand. Näher an der Kontur anklicken |
+| Der Versatz ins Teil darf höchstens … | Kleineren Versatz oder größeren Fräser wählen |
+| Mehrere Setups heißen … | Zwei Setups hätten dieselbe Datei geschrieben. Dateinamen eingeben |
+| … ist zu klein, mindestens 1 | Drehzahl oder Vorschub unter 1 ergibt kein brauchbares Programm |
 | der Fräser passt nicht hinein | Tasche oder Loch ist enger als der Fräser. Kleineren wählen |
 | der Fräser kommt nicht in alle Engstellen | Ecken bleiben stehen. Mit kleinerem Fräser und **Nur Restmaterial** nacharbeiten |
 | Es ist kein Material mehr da … | Frühere Operationen haben schon alles abgetragen. Operation löschen oder Reihenfolge ändern |
@@ -380,6 +467,7 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 ## 12 Grenzen
 
 - Nicht in Estlcam selbst und nicht an einer Maschine erprobt.
-- Es fehlen: 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift, 4. und 5. Achse.
+- Es fehlen: 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift, 4. und 5. Achse, das Freifräsen von Innenecken und die
+  Ausgänge M08 bis M11.
 - Die Automatik wählt Fräser nach Geometrie, nicht nach Laufzeit.
 - Programme mit mehr als 20 000 Bewegungen werden auf mehrere Dateien verteilt. Der Reihe nach laufen lassen.

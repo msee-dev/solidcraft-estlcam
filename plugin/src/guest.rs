@@ -4,7 +4,7 @@ wit_bindgen::generate!({ path: "wit", world: "panel-dialog-plugin" });
 
 use crate::app::{self, Cell, Host};
 use craft::plugin::types::{Datum, FieldFailure, PluginError, Value as Scalar};
-use craft::plugin::{commands, files, forms, storage, ui, user_storage};
+use craft::plugin::{commands, design_state, files, forms, storage, ui, user_storage};
 use serde_json::Value;
 
 struct Plugin;
@@ -49,11 +49,14 @@ impl Host for App {
     fn rows(&mut self) -> String {
         storage::get_blob(None, "browser", 0, 1 << 20).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default()
     }
+    fn revision(&mut self) -> String {
+        let token: Value = design_state::get_token().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        string(&token["revision"])
+    }
     fn hide(&mut self, panel: &str) -> Result<(), String> {
         ui::show_panel(panel, false).map_err(words)
     }
-    fn panel(&mut self, panel: &str, cells: Vec<(String, Cell)>, show: bool) -> Result<(), String> {
-        ui::clear_data(panel).map_err(words)?;
+    fn update(&mut self, panel: &str, cells: Vec<(String, Cell)>) -> Result<(), String> {
         let datum = |(path, cell)| Datum {
             path,
             value: match cell {
@@ -62,7 +65,11 @@ impl Host for App {
             },
         };
         let cells: Vec<Datum> = cells.into_iter().map(datum).collect();
-        ui::set_data(panel, &cells).map_err(words)?;
+        ui::set_data(panel, &cells).map_err(words)
+    }
+    fn panel(&mut self, panel: &str, cells: Vec<(String, Cell)>, show: bool) -> Result<(), String> {
+        ui::clear_data(panel).map_err(words)?;
+        self.update(panel, cells)?;
         if show {
             ui::show_panel(panel, true).map_err(words)?;
         }

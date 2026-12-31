@@ -1,0 +1,145 @@
+//! A host that answers as SolidCraft did for the designs of designs/make.py.
+#![allow(dead_code)]
+
+use estlcam_cam::app::{self, Cell, Host};
+use estlcam_cam::{job, library};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+pub fn array_of(v: &Value) -> Vec<Value> {
+    v.as_array().cloned().unwrap_or_default()
+}
+
+pub struct Fake {
+    pub answers: Value,
+    pub doc: Value,
+    pub preview: bool,
+    pub drawn: Vec<Value>,
+    pub files: BTreeMap<String, String>,
+    pub user: BTreeMap<String, Value>,
+    pub forms: Vec<(String, Value)>,
+    pub cells: BTreeMap<String, String>,
+    pub rows: String,
+    pub hidden: Vec<String>,
+    /// Counts the design's states, as the host does over undo and redo.
+    pub state: u64,
+    pub csv: Vec<u8>,
+}
+
+impl Host for Fake {
+    fn run(&mut self, command: &str, args: Value) -> Result<Value, String> {
+        Ok(match command {
+            "storage.get" => json!({"document": self.doc}),
+            "storage.set" => {
+                assert!(!self.preview, "a preview must not save");
+                self.doc = args["document"].clone();
+                self.state += 1;
+                json!({})
+            }
+            "plugin.preview" => json!({"preview": self.preview}),
+            "timeline.add" => {
+                assert!(self.preview, "only a preview draws");
+                assert!(args.to_string().len() < 1 << 20, "the host takes no more than 1 MiB");
+                self.drawn.push(args["feature"]["meshes"][0].clone());
+                json!({})
+            }
+            "view.fit" | "appearance.assign" => json!({}),
+            c => self.answers.get(c).cloned().ok_or(format!("no answer to {c}"))?,
+        })
+    }
+    fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.files.insert(name.into(), String::from_utf8(bytes.to_vec()).unwrap());
+        Ok(())
+    }
+    fn read_tools(&mut self) -> Result<Vec<u8>, String> {
+        Ok(self.csv.clone())
+    }
+    fn write_tools(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.csv = bytes.to_vec();
+        Ok(())
+    }
+    fn load(&mut self, key: &str) -> Option<Value> {
+        self.user.get(key).cloned()
+    }
+    fn keep(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        self.user.insert(key.into(), value.clone());
+        Ok(())
+    }
+    fn open_form(&mut self, entry: &str, params: Value) -> Result<(), String> {
+        self.forms.push((entry.into(), params));
+        Ok(())
+    }
+    fn keep_rows(&mut self, rows: &str) -> Result<(), String> {
+        self.rows = rows.into();
+        Ok(())
+    }
+    fn rows(&mut self) -> String {
+        self.rows.clone()
+    }
+    fn revision(&mut self) -> String {
+        format!("ab:{}", self.state)
+    }
+    fn hide(&mut self, panel: &str) -> Result<(), String> {
+        self.hidden.push(panel.into());
+        self.cells.retain(|k, _| !k.starts_with(&format!("{panel}/")));
+        Ok(())
+    }
+    fn panel(&mut self, panel: &str, cells: Vec<(String, Cell)>, _show: bool) -> Result<(), String> {
+        // As the host does: only this panel's data is replaced.
+        self.cells.retain(|k, _| !k.starts_with(&format!("{panel}/")));
+        self.update(panel, cells)
+    }
+    fn update(&mut self, panel: &str, cells: Vec<(String, Cell)>) -> Result<(), String> {
+        self.cells.extend(cells.into_iter().map(|(k, v)| (format!("{panel}{k}"), match v { Cell::Text(t) => t, Cell::Int(i) => i.to_string() })));
+        Ok(())
+    }
+}
+
+pub fn open(name: &str) -> Fake {
+    let text = match name {
+        "plate" => include_str!("../answers/plate.json"),
+        "curved" => include_str!("../answers/curved.json"),
+        "board" => include_str!("../answers/board.json"),
+        "keyhole" => include_str!("../answers/keyhole.json"),
+        "step" => include_str!("../answers/step.json"),
+        "wedge" => include_str!("../answers/wedge.json"),
+        _ => include_str!("../answers/chamfer.json"),
+    };
+    Fake {
+        answers: serde_json::from_str(text).unwrap(),
+        doc: Value::Null,
+        preview: false,
+        drawn: vec![],
+        files: BTreeMap::new(),
+        user: BTreeMap::new(),
+        forms: vec![],
+        cells: BTreeMap::new(),
+        rows: String::new(),
+        hidden: vec![],
+        state: 1,
+        csv: vec![],
+    }
+}
+
+impl Fake {
+    pub fn go(&mut self, entry: &str, p: Value) -> Value {
+        app::execute(self, entry, &p).unwrap_or_else(|e| panic!("{entry}: {e}"))
+    }
+    pub fn refuse(&mut self, entry: &str, p: Value) -> String {
+        app::execute(self, entry, &p).expect_err(entry)
+    }
+    pub fn setup(&mut self, p: Value) -> job::Setup {
+        job::read_setup(&mut |c: &str, a: Value| self.run(c, a), &p).unwrap()
+    }
+    pub fn tool_of(&self, i: usize) -> i64 {
+        self.doc["setups"][0]["ops"][i]["tool"]["number"].as_f64().unwrap() as i64
+    }
+}
+
+pub fn tool(number: i64) -> Value {
+    library::starter()[number as usize - 1].clone()
+}
+
+pub fn op(kind: &str, number: i64, p: Value) -> Value {
+    json!({"id": kind, "kind": kind, "name": kind, "on": true, "p": p, "tool": tool(number)})
+}

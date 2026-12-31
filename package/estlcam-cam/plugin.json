@@ -9,6 +9,7 @@
  },
  "capabilities": [
   "commands@0.2",
+  "design@0.1",
   "dialog@0.1",
   "forms@0.1",
   "storage@0.1",
@@ -139,6 +140,17 @@
        "title": "Wechselhöhe",
        "description": "Über dem Rohteil, vor und nach dem Wechsel. Höher als ein Längensensor. 0: Sicherheitshöhe"
       },
+      "feed_unit": {
+       "type": "string",
+       "enum": [
+        "mm/min",
+        "mm/s"
+       ],
+       "default": "mm/min",
+       "title": "Vorschubeinheit",
+       "description": "Muss zu Estlcam passen: Einstellungen, Vorschubeinheit für CNC-Programme. Falsch heißt 60-mal zu schnell oder zu langsam",
+       "x-solidcraft-section": "Programm"
+      },
       "material": {
        "type": "string",
        "enum": [
@@ -261,15 +273,28 @@
        "title": "Aufmaß Boden",
        "description": "Bleibt über der Modelloberseite stehen"
       },
+      "entry": {
+       "type": "string",
+       "enum": [
+        "Rampe",
+        "Senkrecht"
+       ],
+       "default": "Rampe",
+       "title": "Art",
+       "description": "Senkrecht nur mit einem Fräser, der über die Mitte schneidet",
+       "x-solidcraft-section": "Eintauchen"
+      },
       "ramp": {
        "type": "number",
        "default": 3,
        "minimum": 0.5,
        "maximum": 45,
        "title": "Rampenwinkel",
-       "description": "Beim Eintauchen, in Grad",
-       "x-solidcraft-section": "Verknüpfung",
-       "x-solidcraft-section-open": false
+       "description": "In Grad; flacher schont den Fräser",
+       "x-solidcraft-visible-when": {
+        "field": "entry",
+        "eq": "Rampe"
+       }
       }
      },
      "title": "Planfräsen",
@@ -374,6 +399,83 @@
        "title": "Nur Restmaterial",
        "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
       },
+      "work": {
+       "type": "string",
+       "enum": [
+        "Direkt auf Maß",
+        "Schruppen und schlichten",
+        "Nur schruppen",
+        "Nur schlichten"
+       ],
+       "default": "Direkt auf Maß",
+       "title": "Bearbeitung",
+       "description": "Nur schruppen und Nur schlichten: für zwei Operationen mit verschiedenen Fräsern",
+       "x-solidcraft-section": "Schruppen und Schlichten"
+      },
+      "finish_stock": {
+       "type": "number",
+       "default": 0.3,
+       "minimum": 0.01,
+       "maximum": 5,
+       "unit": "mm",
+       "title": "Schlichtaufmaß",
+       "description": "Was ein Schlichtgang an der Wand abnimmt",
+       "x-solidcraft-visible-when": {
+        "field": "work",
+        "in": [
+         "Schruppen und schlichten",
+         "Nur schruppen",
+         "Nur schlichten"
+        ]
+       }
+      },
+      "finish_passes": {
+       "type": "integer",
+       "default": 1,
+       "minimum": 1,
+       "maximum": 10,
+       "title": "Schlichtgänge",
+       "description": "Bahnen nacheinander zur Wand hin",
+       "x-solidcraft-visible-when": {
+        "field": "work",
+        "in": [
+         "Schruppen und schlichten",
+         "Nur schruppen",
+         "Nur schlichten"
+        ]
+       }
+      },
+      "finish_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Schlichtzustellung",
+       "description": "Tiefe je Schlichtgang. 0: volle Tiefe in einem Zug",
+       "x-solidcraft-visible-when": {
+        "field": "work",
+        "in": [
+         "Schruppen und schlichten",
+         "Nur schlichten"
+        ]
+       }
+      },
+      "finish_feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Schlichtvorschub",
+       "description": "mm/min. 0: wie beim Schruppen",
+       "x-solidcraft-visible-when": {
+        "field": "work",
+        "in": [
+         "Schruppen und schlichten",
+         "Nur schlichten"
+        ]
+       }
+      },
       "direction": {
        "type": "string",
        "enum": [
@@ -394,6 +496,15 @@
        "title": "Aufmaß Wand",
        "description": "Bleibt an den Wänden stehen"
       },
+      "offset": {
+       "type": "number",
+       "default": 0,
+       "minimum": -5,
+       "maximum": 5,
+       "unit": "mm",
+       "title": "Manueller Versatz",
+       "description": "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen"
+      },
       "floor_stock": {
        "type": "number",
        "default": 0,
@@ -402,25 +513,6 @@
        "unit": "mm",
        "title": "Aufmaß Boden",
        "description": "Bleibt am Boden stehen"
-      },
-      "finish": {
-       "type": "boolean",
-       "default": false,
-       "title": "Schlichtgang",
-       "description": "Wände erst mit Aufmaß schruppen, dann in einem Zug schlichten"
-      },
-      "finish_stock": {
-       "type": "number",
-       "default": 0.3,
-       "minimum": 0.01,
-       "maximum": 5,
-       "unit": "mm",
-       "title": "Schlichtaufmaß",
-       "description": "Was der Schlichtgang abnimmt",
-       "x-solidcraft-visible-when": {
-        "field": "finish",
-        "eq": true
-       }
       },
       "through": {
        "type": "number",
@@ -431,15 +523,159 @@
        "title": "Durchfrästiefe",
        "description": "Bei Durchbrüchen unter das Teil"
       },
+      "entry": {
+       "type": "string",
+       "enum": [
+        "Rampe",
+        "Senkrecht"
+       ],
+       "default": "Rampe",
+       "title": "Art",
+       "description": "Senkrecht nur mit einem Fräser, der über die Mitte schneidet",
+       "x-solidcraft-section": "Eintauchen"
+      },
       "ramp": {
        "type": "number",
        "default": 3,
        "minimum": 0.5,
        "maximum": 45,
        "title": "Rampenwinkel",
-       "description": "Beim Eintauchen, in Grad",
-       "x-solidcraft-section": "Verknüpfung",
+       "description": "In Grad; flacher schont den Fräser",
+       "x-solidcraft-visible-when": {
+        "field": "entry",
+        "eq": "Rampe"
+       }
+      },
+      "lead_in": {
+       "type": "string",
+       "enum": [
+        "Automatisch",
+        "Bogen",
+        "Gerade",
+        "Punkt",
+        "Keine"
+       ],
+       "default": "Automatisch",
+       "title": "Anfahrt",
+       "description": "Automatisch: beim Schlichten ein Bogen",
+       "x-solidcraft-section": "An- und Abfahrt",
        "x-solidcraft-section-open": false
+      },
+      "lead_in_size": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Anfahrt: Radius oder Länge",
+       "description": "Kürzer, wo kein Platz ist",
+       "x-solidcraft-visible-when": {
+        "field": "lead_in",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_in_angle": {
+       "type": "number",
+       "default": 90,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Anfahrt: Winkel",
+       "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
+       "x-solidcraft-visible-when": {
+        "field": "lead_in",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_in_at": {
+       "type": "array",
+       "maxItems": 1,
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex"
+        ]
+       },
+       "title": "Anfahrt: Punkt",
+       "description": "Beginn der geraden Anfahrt",
+       "x-solidcraft-visible-when": {
+        "field": "lead_in",
+        "eq": "Punkt"
+       }
+      },
+      "lead_out": {
+       "type": "string",
+       "enum": [
+        "Automatisch",
+        "Bogen",
+        "Gerade",
+        "Punkt",
+        "Keine"
+       ],
+       "default": "Automatisch",
+       "title": "Abfahrt",
+       "description": "Automatisch: beim Schlichten ein Bogen"
+      },
+      "lead_out_size": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Abfahrt: Radius oder Länge",
+       "description": "Kürzer, wo kein Platz ist",
+       "x-solidcraft-visible-when": {
+        "field": "lead_out",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_out_angle": {
+       "type": "number",
+       "default": 90,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Abfahrt: Winkel",
+       "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
+       "x-solidcraft-visible-when": {
+        "field": "lead_out",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_out_at": {
+       "type": "array",
+       "maxItems": 1,
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex"
+        ]
+       },
+       "title": "Abfahrt: Punkt",
+       "description": "Ende der geraden Abfahrt",
+       "x-solidcraft-visible-when": {
+        "field": "lead_out",
+        "eq": "Punkt"
+       }
+      },
+      "overlap": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50,
+       "unit": "mm",
+       "title": "Überlappung",
+       "description": "Wie weit die Bahn über ihren Anfang hinausläuft"
       },
       "lead": {
        "type": "number",
@@ -447,7 +683,7 @@
        "minimum": 0,
        "maximum": 50,
        "unit": "mm",
-       "title": "An- und Abfahrradius",
+       "title": "Automatischer Radius",
        "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
       }
      },
@@ -567,6 +803,15 @@
        "title": "Aufmaß Wand",
        "description": "Bleibt an den Wänden stehen"
       },
+      "offset": {
+       "type": "number",
+       "default": 0,
+       "minimum": -5,
+       "maximum": 5,
+       "unit": "mm",
+       "title": "Manueller Versatz",
+       "description": "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen"
+      },
       "floor_stock": {
        "type": "number",
        "default": 0,
@@ -591,9 +836,140 @@
        "minimum": 0.5,
        "maximum": 45,
        "title": "Rampenwinkel",
-       "description": "Beim Eintauchen, in Grad",
-       "x-solidcraft-section": "Verknüpfung",
+       "description": "Der Helix beim Eintauchen, in Grad",
+       "x-solidcraft-section": "Eintauchen",
        "x-solidcraft-section-open": false
+      },
+      "lead_in": {
+       "type": "string",
+       "enum": [
+        "Automatisch",
+        "Bogen",
+        "Gerade",
+        "Punkt",
+        "Keine"
+       ],
+       "default": "Automatisch",
+       "title": "Anfahrt",
+       "description": "Automatisch: beim Schlichten ein Bogen",
+       "x-solidcraft-section": "An- und Abfahrt",
+       "x-solidcraft-section-open": false
+      },
+      "lead_in_size": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Anfahrt: Radius oder Länge",
+       "description": "Kürzer, wo kein Platz ist",
+       "x-solidcraft-visible-when": {
+        "field": "lead_in",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_in_angle": {
+       "type": "number",
+       "default": 90,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Anfahrt: Winkel",
+       "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
+       "x-solidcraft-visible-when": {
+        "field": "lead_in",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_in_at": {
+       "type": "array",
+       "maxItems": 1,
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex"
+        ]
+       },
+       "title": "Anfahrt: Punkt",
+       "description": "Beginn der geraden Anfahrt",
+       "x-solidcraft-visible-when": {
+        "field": "lead_in",
+        "eq": "Punkt"
+       }
+      },
+      "lead_out": {
+       "type": "string",
+       "enum": [
+        "Automatisch",
+        "Bogen",
+        "Gerade",
+        "Punkt",
+        "Keine"
+       ],
+       "default": "Automatisch",
+       "title": "Abfahrt",
+       "description": "Automatisch: beim Schlichten ein Bogen"
+      },
+      "lead_out_size": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Abfahrt: Radius oder Länge",
+       "description": "Kürzer, wo kein Platz ist",
+       "x-solidcraft-visible-when": {
+        "field": "lead_out",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_out_angle": {
+       "type": "number",
+       "default": 90,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Abfahrt: Winkel",
+       "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
+       "x-solidcraft-visible-when": {
+        "field": "lead_out",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_out_at": {
+       "type": "array",
+       "maxItems": 1,
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex"
+        ]
+       },
+       "title": "Abfahrt: Punkt",
+       "description": "Ende der geraden Abfahrt",
+       "x-solidcraft-visible-when": {
+        "field": "lead_out",
+        "eq": "Punkt"
+       }
+      },
+      "overlap": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50,
+       "unit": "mm",
+       "title": "Überlappung",
+       "description": "Wie weit die Bahn über ihren Anfang hinausläuft"
       },
       "lead": {
        "type": "number",
@@ -601,7 +977,7 @@
        "minimum": 0,
        "maximum": 50,
        "unit": "mm",
-       "title": "An- und Abfahrradius",
+       "title": "Automatischer Radius",
        "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
       }
      },
@@ -699,6 +1075,83 @@
        "title": "Nur Restmaterial",
        "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
       },
+      "work": {
+       "type": "string",
+       "enum": [
+        "Direkt auf Maß",
+        "Schruppen und schlichten",
+        "Nur schruppen",
+        "Nur schlichten"
+       ],
+       "default": "Direkt auf Maß",
+       "title": "Bearbeitung",
+       "description": "Nur schruppen und Nur schlichten: für zwei Operationen mit verschiedenen Fräsern",
+       "x-solidcraft-section": "Schruppen und Schlichten"
+      },
+      "finish_stock": {
+       "type": "number",
+       "default": 0.3,
+       "minimum": 0.01,
+       "maximum": 5,
+       "unit": "mm",
+       "title": "Schlichtaufmaß",
+       "description": "Was ein Schlichtgang an der Wand abnimmt",
+       "x-solidcraft-visible-when": {
+        "field": "work",
+        "in": [
+         "Schruppen und schlichten",
+         "Nur schruppen",
+         "Nur schlichten"
+        ]
+       }
+      },
+      "finish_passes": {
+       "type": "integer",
+       "default": 1,
+       "minimum": 1,
+       "maximum": 10,
+       "title": "Schlichtgänge",
+       "description": "Bahnen nacheinander zur Wand hin",
+       "x-solidcraft-visible-when": {
+        "field": "work",
+        "in": [
+         "Schruppen und schlichten",
+         "Nur schruppen",
+         "Nur schlichten"
+        ]
+       }
+      },
+      "finish_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Schlichtzustellung",
+       "description": "Tiefe je Schlichtgang. 0: volle Tiefe in einem Zug",
+       "x-solidcraft-visible-when": {
+        "field": "work",
+        "in": [
+         "Schruppen und schlichten",
+         "Nur schlichten"
+        ]
+       }
+      },
+      "finish_feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Schlichtvorschub",
+       "description": "mm/min. 0: wie beim Schruppen",
+       "x-solidcraft-visible-when": {
+        "field": "work",
+        "in": [
+         "Schruppen und schlichten",
+         "Nur schlichten"
+        ]
+       }
+      },
       "direction": {
        "type": "string",
        "enum": [
@@ -719,24 +1172,14 @@
        "title": "Aufmaß Wand",
        "description": "Bleibt an der Wand stehen"
       },
-      "finish": {
-       "type": "boolean",
-       "default": false,
-       "title": "Schlichtgang",
-       "description": "Wände erst mit Aufmaß schruppen, dann in einem Zug schlichten"
-      },
-      "finish_stock": {
+      "offset": {
        "type": "number",
-       "default": 0.3,
-       "minimum": 0.01,
+       "default": 0,
+       "minimum": -5,
        "maximum": 5,
        "unit": "mm",
-       "title": "Schlichtaufmaß",
-       "description": "Was der Schlichtgang abnimmt",
-       "x-solidcraft-visible-when": {
-        "field": "finish",
-        "eq": true
-       }
+       "title": "Manueller Versatz",
+       "description": "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen"
       },
       "through": {
        "type": "number",
@@ -753,8 +1196,21 @@
        "minimum": 0,
        "maximum": 50,
        "title": "Anzahl",
-       "description": "Je Kontur. 0: keine",
-       "x-solidcraft-section": "Haltestege"
+       "description": "Je Kontur, gleichmäßig verteilt. 0: keine",
+       "x-solidcraft-section": "Anbindungen (Haltestege)"
+      },
+      "tab_spots": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex",
+         "edge",
+         "face"
+        ]
+       },
+       "title": "Stellen",
+       "description": "Punkte, Kanten oder Wände anklicken, wo Stege stehen sollen. Ersetzt an dieser Kontur die Anzahl"
       },
       "tab_width": {
        "type": "number",
@@ -774,15 +1230,172 @@
        "title": "Höhe",
        "description": "Über der Unterseite"
       },
+      "entry": {
+       "type": "string",
+       "enum": [
+        "Rampe",
+        "Senkrecht"
+       ],
+       "default": "Rampe",
+       "title": "Art",
+       "description": "Senkrecht nur mit einem Fräser, der über die Mitte schneidet",
+       "x-solidcraft-section": "Eintauchen"
+      },
       "ramp": {
        "type": "number",
        "default": 3,
        "minimum": 0.5,
        "maximum": 45,
        "title": "Rampenwinkel",
-       "description": "Beim Eintauchen, in Grad",
-       "x-solidcraft-section": "Verknüpfung",
+       "description": "In Grad; flacher schont den Fräser",
+       "x-solidcraft-visible-when": {
+        "field": "entry",
+        "eq": "Rampe"
+       }
+      },
+      "starts": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex",
+         "edge",
+         "face"
+        ]
+       },
+       "title": "Startpunkt",
+       "description": "Punkt, Kante oder Wand an der Kontur, je Kontur einer. Leer: Mitte der längsten Seite",
+       "x-solidcraft-section": "An- und Abfahrt",
        "x-solidcraft-section-open": false
+      },
+      "lead_in": {
+       "type": "string",
+       "enum": [
+        "Automatisch",
+        "Bogen",
+        "Gerade",
+        "Punkt",
+        "Keine"
+       ],
+       "default": "Automatisch",
+       "title": "Anfahrt",
+       "description": "Automatisch: beim Schlichten ein Bogen, beim Schruppen direkt auf der Kontur"
+      },
+      "lead_in_size": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Anfahrt: Radius oder Länge",
+       "description": "Kürzer, wo kein Platz ist",
+       "x-solidcraft-visible-when": {
+        "field": "lead_in",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_in_angle": {
+       "type": "number",
+       "default": 90,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Anfahrt: Winkel",
+       "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
+       "x-solidcraft-visible-when": {
+        "field": "lead_in",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_in_at": {
+       "type": "array",
+       "maxItems": 1,
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex"
+        ]
+       },
+       "title": "Anfahrt: Punkt",
+       "description": "Beginn der geraden Anfahrt",
+       "x-solidcraft-visible-when": {
+        "field": "lead_in",
+        "eq": "Punkt"
+       }
+      },
+      "lead_out": {
+       "type": "string",
+       "enum": [
+        "Automatisch",
+        "Bogen",
+        "Gerade",
+        "Punkt",
+        "Keine"
+       ],
+       "default": "Automatisch",
+       "title": "Abfahrt",
+       "description": "Automatisch: beim Schlichten ein Bogen, beim Schruppen direkt auf der Kontur"
+      },
+      "lead_out_size": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Abfahrt: Radius oder Länge",
+       "description": "Kürzer, wo kein Platz ist",
+       "x-solidcraft-visible-when": {
+        "field": "lead_out",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_out_angle": {
+       "type": "number",
+       "default": 90,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Abfahrt: Winkel",
+       "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
+       "x-solidcraft-visible-when": {
+        "field": "lead_out",
+        "in": [
+         "Bogen",
+         "Gerade"
+        ]
+       }
+      },
+      "lead_out_at": {
+       "type": "array",
+       "maxItems": 1,
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex"
+        ]
+       },
+       "title": "Abfahrt: Punkt",
+       "description": "Ende der geraden Abfahrt",
+       "x-solidcraft-visible-when": {
+        "field": "lead_out",
+        "eq": "Punkt"
+       }
+      },
+      "overlap": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50,
+       "unit": "mm",
+       "title": "Überlappung",
+       "description": "Wie weit die Bahn über ihren Anfang hinausläuft"
       },
       "lead": {
        "type": "number",
@@ -790,7 +1403,7 @@
        "minimum": 0,
        "maximum": 50,
        "unit": "mm",
-       "title": "An- und Abfahrradius",
+       "title": "Automatischer Radius",
        "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
       }
      },
@@ -1162,15 +1775,28 @@
        "title": "Aufmaß Boden",
        "description": "Bleibt nach oben stehen"
       },
+      "entry": {
+       "type": "string",
+       "enum": [
+        "Rampe",
+        "Senkrecht"
+       ],
+       "default": "Rampe",
+       "title": "Art",
+       "description": "Senkrecht nur mit einem Fräser, der über die Mitte schneidet",
+       "x-solidcraft-section": "Eintauchen"
+      },
       "ramp": {
        "type": "number",
        "default": 3,
        "minimum": 0.5,
        "maximum": 45,
        "title": "Rampenwinkel",
-       "description": "Beim Eintauchen, in Grad",
-       "x-solidcraft-section": "Verknüpfung",
-       "x-solidcraft-section-open": false
+       "description": "In Grad; flacher schont den Fräser",
+       "x-solidcraft-visible-when": {
+        "field": "entry",
+        "eq": "Rampe"
+       }
       }
      },
      "title": "3D-Schruppen",
@@ -1320,8 +1946,8 @@
        "minimum": 0.5,
        "maximum": 45,
        "title": "Rampenwinkel",
-       "description": "Beim Eintauchen, in Grad",
-       "x-solidcraft-section": "Verknüpfung",
+       "description": "Der Helix beim Eintauchen, in Grad",
+       "x-solidcraft-section": "Eintauchen",
        "x-solidcraft-section-open": false
       }
      },
@@ -2133,6 +2759,22 @@
     "slots": []
    },
    {
+    "name": "refresh",
+    "effect": "read",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "workspace": {
+       "type": "string",
+       "title": "Arbeitsbereich"
+      }
+     },
+     "title": "CAM-Browser auffrischen",
+     "x-solidcraft-dialog": false
+    },
+    "slots": []
+   },
+   {
     "name": "enter",
     "effect": "read",
     "input_schema": {
@@ -2147,6 +2789,14 @@
      "x-solidcraft-dialog": false
     },
     "slots": []
+   }
+  ],
+  "listeners": [
+   {
+    "entry": "refresh",
+    "on": [
+     "design.changed"
+    ]
    }
   ],
   "commands": [
@@ -2294,7 +2944,8 @@
        }
       ]
      },
-     "default_height": 480
+     "default_height": 480,
+     "initially_visible": false
     },
     {
      "id": "tools",
@@ -2508,7 +3159,7 @@
       "browser"
      ],
      "on_enter": "enter",
-     "on_exit": null
+     "on_exit": "refresh"
     }
    ]
   }

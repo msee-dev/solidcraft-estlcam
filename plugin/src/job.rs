@@ -1,5 +1,6 @@
 //! Setups and operations as they are kept in the design, and their toolpaths.
 
+
 use crate::cam::{self, Cut, Move, Out, Tool};
 use crate::drop::{Part, Shape};
 use crate::library::{self, BALL, BULL, DRILL, END, ENGRAVER, FACE, SPOT, V};
@@ -7,6 +8,7 @@ use crate::geom::*;
 use crate::sim::Stock;
 use crate::model::{self, Feature, Frame, Kind, Model, Run};
 use crate::{flag, number, text};
+use cavalier_contours::polyline::PlineSource;
 use serde_json::Value;
 
 /// A setup's part, stock and zero.
@@ -23,9 +25,12 @@ pub struct Setup {
     pub change: f64,
     /// Whether a change is M00, a plain stop, and not M06.
     pub stop: bool,
+    /// Whether the program's F is in mm/s, and not in mm/min.
+    pub seconds: bool,
     pub zero: [f64; 3],
-    /// Triangles that are neither flat nor upright, seen from above.
-    slopes: Vec<[P2; 3]>,
+    /// Triangles that are neither flat nor upright, seen from above, and the sideways part of the
+    /// direction they face.
+    pub slopes: Vec<([P2; 3], P2)>,
     pub lowest_slope: f64,
     pub material: String,
 }
@@ -53,7 +58,7 @@ pub fn read_setup(run: &mut Run, p: &Value) -> Result<Setup, String> {
         let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         if l > 1e-6 && n[2] / l > 0.02 && n[2] / l < 0.99995 {
-            slopes.push(t.map(|q| [q[0], q[1]]));
+            slopes.push((t.map(|q| [q[0], q[1]]), [n[0] / l, n[1] / l]));
             lowest_slope = t.iter().fold(lowest_slope, |z, q| z.min(q[2]));
         }
     }
@@ -63,6 +68,7 @@ pub fn read_setup(run: &mut Run, p: &Value) -> Result<Setup, String> {
     let safe = stock_top + number(p, "safe", 5.0, 0.5, 200.0)?;
     let change = safe.max(stock_top + number(p, "change_z", 0.0, 0.0, 500.0)?);
     let stop = text(p, "change", "M06") == "M00";
+    let seconds = text(p, "feed_unit", "mm/min") == "mm/s";
     let xy = match text(p, "zero", "Rohteil links vorne") {
         "Modell links vorne" => [size[0], size[1]],
         "Modell Mitte" => [(size[0] + size[2]) / 2.0, (size[1] + size[3]) / 2.0],
@@ -75,7 +81,7 @@ pub fn read_setup(run: &mut Run, p: &Value) -> Result<Setup, String> {
         _ => stock_top,
     };
     let part = Part::new(model.triangles.iter().copied());
-    Ok(Setup { part, frame, size, stock, stock_top, safe, change, stop, zero: [xy[0], xy[1], z], slopes, lowest_slope, material: text(p, "material", "").into(), model })
+    Ok(Setup { part, frame, size, stock, stock_top, safe, change, stop, seconds, zero: [xy[0], xy[1], z], slopes, lowest_slope, material: text(p, "material", "").into(), model })
 }
 
 fn rect(b: [f64; 4]) -> Loop {
@@ -90,6 +96,8 @@ pub struct Path {
     pub moves: Vec<Move>,
     pub plunge: f64,
     pub warnings: Vec<String>,
+    /// About how much the cutter leaves standing, in mm².
+    pub left: f64,
 }
 
 fn near_loop(l: &Loop, p: P2) -> f64 {
@@ -97,44 +105,91 @@ fn near_loop(l: &Loop, p: P2) -> f64 {
     (0..q.len()).map(|i| point_seg(p, q[i], q[(i + 1) % q.len()])).fold(f64::MAX, f64::min)
 }
 
-/// The picked points, in the setup's frame.
-fn picks(s: &Setup, p: &Value) -> Vec<[f64; 3]> {
+/// The picked points of a field, in the setup's frame.
+fn points(s: &Setup, p: &Value, key: &str) -> Vec<[f64; 3]> {
     let point = |v: &Value| {
         let a = v["point"].as_array()?;
         Some(s.frame.map([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]))
     };
-    p["picks"].as_array().map(|a| a.iter().filter_map(point).collect()).unwrap_or_default()
+    p[key].as_array().map(|a| a.iter().filter_map(point).collect()).unwrap_or_default()
 }
 
-/// The features that `wanted` takes, or with geometry picked, those the picks lie on.
-fn chosen<'a>(s: &'a Setup, p: &Value, wanted: &dyn Fn(&Feature) -> bool) -> Result<Vec<&'a Feature>, String> {
+fn picks(s: &Setup, p: &Value) -> Vec<[f64; 3]> {
+    points(s, p, "picks")
+}
+
+/// How an operation makes its walls.
+pub const TO_SIZE: &str = "Direkt auf Maß";
+pub const BOTH: &str = "Schruppen und schlichten";
+pub const ROUGH: &str = "Nur schruppen";
+pub const FINISH: &str = "Nur schlichten";
+
+/// The choice above; designs of the first version only say whether to finish.
+pub fn work(p: &Value) -> &str {
+    text(p, "work", if flag(p, "finish", false) { BOTH } else { TO_SIZE })
+}
+
+/// How to come onto a wall (`lead_in`) or off it (`lead_out`).
+fn way(s: &Setup, p: &Value, key: &str, name: &str) -> Result<cam::Way, String> {
+    let field = |k: &str| format!("{key}_{k}");
+    let size = number(p, &field("size"), 3.0, 0.1, 100.0)?;
+    let angle = number(p, &field("angle"), 90.0, 0.0, 90.0)?.to_radians();
+    Ok(match text(p, key, "Automatisch") {
+        "Bogen" if angle < 0.017 => return Err(format!("{name}: Ein Bogen braucht einen Winkel über 1°")),
+        "Bogen" => cam::Way::Arc(size, angle),
+        "Gerade" => cam::Way::Line(size, angle),
+        "Punkt" => match points(s, p, &field("at")).first() {
+            Some(q) => cam::Way::Point([q[0], q[1]]),
+            None => return Err(format!("{name}: Es ist kein Punkt gewählt")),
+        },
+        "Keine" => cam::Way::Wall,
+        _ => cam::Way::Auto,
+    })
+}
+
+/// The features that `wanted` takes, or with geometry picked, those the picks lie on. With
+/// `islands` a pick on what stands in a pocket means that alone.
+fn chosen(s: &Setup, p: &Value, islands: bool, wanted: &dyn Fn(&Feature) -> bool) -> Result<Vec<Feature>, String> {
     let points = picks(s, p);
     let count = p["picks"].as_array().map_or(0, Vec::len);
     if count == 0 {
-        return Ok(s.model.features.iter().filter(|f| wanted(f)).collect());
+        return Ok(s.model.features.iter().filter(|f| wanted(f)).cloned().collect());
     }
-    let mut out: Vec<&Feature> = Vec::new();
+    // A picked point lies on the app's picture of a curved wall, whose chords leave it a little.
+    let b = s.size;
+    let off = (3.2e-3 * (b[2] - b[0]).hypot(b[3] - b[1]).hypot(s.model.top - s.model.bottom)).max(0.05);
+    let mut out: Vec<(usize, Option<usize>)> = Vec::new();
     let mut lost = count - points.len();
     for q in points {
         let at = [q[0], q[1]];
-        let on_wall = |f: &&Feature| q[2] > f.to - 0.01 && (near_loop(&f.contour, at) < 0.05 || f.islands.iter().any(|i| near_loop(i, at) < 0.05));
-        let on_floor = |f: &&Feature| f.kind == Kind::Pocket && (q[2] - f.to).abs() < 0.01 && f.contour.contains(at) && !f.islands.iter().any(|i| i.contains(at));
-        let hits: Vec<&Feature> = s.model.features.iter().filter(on_floor).collect();
-        // A wall may bound several: the deepest one that starts there.
-        let hits = if hits.is_empty() { s.model.features.iter().filter(on_wall).min_by(|a, b| (q[2] - a.to).total_cmp(&(q[2] - b.to))).into_iter().collect() } else { hits };
-        if hits.is_empty() {
-            lost += 1;
+        // The walls close by: how far, how deep, and whose.
+        let mut walls: Vec<(f64, f64, (usize, Option<usize>))> = Vec::new();
+        for (i, f) in s.model.features.iter().enumerate().filter(|(_, f)| q[2] > f.to - 0.01) {
+            let all = std::iter::once((None, &f.contour)).chain(f.islands.iter().enumerate().map(|(k, l)| (Some(k), l)));
+            walls.extend(all.map(|(k, l)| (near_loop(l, at), q[2] - f.to, (i, k))).filter(|w| w.0 < off));
         }
-        for f in hits {
-            if !out.iter().any(|o| std::ptr::eq(*o, f)) {
-                out.push(f);
-            }
+        let on_floor = |f: &Feature| f.kind == Kind::Pocket && (q[2] - f.to).abs() < 0.01 && f.contour.contains(at) && !f.islands.iter().any(|i| i.contains(at));
+        // A wall may bound several: the lowest that ends there.
+        let wall = walls.iter().filter(|w| w.0 < 0.05).min_by(|a, b| a.1.total_cmp(&b.1)).map(|w| w.2);
+        let floor = || s.model.features.iter().position(on_floor).map(|i| (i, None));
+        let hit = wall.or_else(floor).or_else(|| walls.iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|w| w.2));
+        match hit.map(|(i, k)| (i, k.filter(|_| islands))) {
+            Some(h) if !out.contains(&h) => out.push(h),
+            Some(_) => {}
+            None => lost += 1,
         }
     }
     if lost > 0 {
         return Err(format!("{lost} gewählte Stelle(n) gehören zu keiner fräsbaren Kontur. Bitte Boden, Wand oder untere Kante neu wählen"));
     }
-    Ok(out)
+    let feature = |(i, k): (usize, Option<usize>)| {
+        let f = &s.model.features[i];
+        match k {
+            Some(k) => Feature { kind: Kind::Island, open: vec![false; f.islands[k].0.len()], islands: vec![], contour: f.islands[k].clone(), ..*f },
+            None => f.clone(),
+        }
+    };
+    Ok(out.into_iter().map(feature).collect())
 }
 
 fn title(f: &Feature, top: f64) -> String {
@@ -150,11 +205,21 @@ fn title(f: &Feature, top: f64) -> String {
 fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Result<Cut, String> {
     let own = |key: &str, max: f64, default: f64| -> Result<f64, String> {
         let v = number(p, key, 0.0, 0.0, max)?;
-        Ok(if v > 0.0 { v } else { library::value(tool, &s.material, key).unwrap_or(default).min(max) })
+        let v = if v > 0.0 { v } else { library::value(tool, &s.material, key).unwrap_or(default).min(max) };
+        // The program holds whole numbers.
+        if !key.starts_with("step") && v < 1.0 {
+            return Err(format!("{}: {v} ist zu klein, mindestens 1", if key == "rpm" { "Drehzahl in U/min" } else { "Vorschub in mm/min" }));
+        }
+        Ok(v)
     };
     let mut t = library::read(tool)?;
     t.rpm = own("rpm", 100000.0, 18000.0)? as u32;
-    let finish = flag(p, "finish", false).then(|| number(p, "finish_stock", 0.3, 0.01, 5.0)).transpose()?;
+    let work = work(p);
+    let wall_stock = number(p, "wall_stock", 0.0, 0.0, 20.0)? + number(p, "offset", 0.0, -5.0, 5.0)?;
+    if wall_stock < -0.8 * t.diameter / 2.0 {
+        return Err(format!("Der Versatz ins Teil darf höchstens {:.2} mm betragen, 80 % des Fräserradius", 0.4 * t.diameter));
+    }
+    let flat = |key: &str| Ok::<_, String>(points(s, p, key).iter().map(|q| [q[0], q[1]]).collect::<Vec<P2>>());
     let own_down = library::value(tool, &s.material, "step_down").unwrap_or(1.0);
     let mut step_down = own("step_down", 200.0, 1.0)?;
     if adaptive && number(p, "step_down", 0.0, 0.0, 200.0)? == 0.0 {
@@ -169,10 +234,20 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Res
         step_down,
         step_over: own("step_over", 90.0, 40.0)? / 100.0 * t.diameter,
         climb: text(p, "direction", "Gleichlauf") != "Gegenlauf",
-        wall_stock: number(p, "wall_stock", 0.0, 0.0, 20.0)?,
+        wall_stock,
         floor_stock: number(p, "floor_stock", 0.0, 0.0, 20.0)?,
-        finish,
-        ramp: number(p, "ramp", 3.0, 0.5, 45.0)?.to_radians().tan(),
+        roughs: work != FINISH,
+        finishes: work == BOTH || work == FINISH,
+        finish_stock: if work == TO_SIZE { 0.0 } else { number(p, "finish_stock", 0.3, 0.01, 5.0)? },
+        finish_passes: number(p, "finish_passes", 1.0, 1.0, 10.0)? as usize,
+        finish_feed: Some(number(p, "finish_feed", 0.0, 0.0, 50000.0)?).filter(|v| *v > 0.0).map_or_else(|| own("feed", 50000.0, 1000.0), |v| Ok(v.max(1.0)))?,
+        finish_down: Some(number(p, "finish_down", 0.0, 0.0, 200.0)?).filter(|v| *v > 0.0).unwrap_or(f64::INFINITY),
+        on: way(s, p, "lead_in", "Anfahrt")?,
+        off: way(s, p, "lead_out", "Abfahrt")?,
+        overlap: number(p, "overlap", 0.0, 0.0, 50.0)?,
+        starts: flat("starts")?,
+        tab_spots: flat("tab_spots")?,
+        ramp: if text(p, "entry", "Rampe") == "Senkrecht" { f64::INFINITY } else { number(p, "ramp", 3.0, 0.5, 45.0)?.to_radians().tan() },
         lead: number(p, "lead", 1.0, 0.0, 50.0)?,
         through: number(p, "through", 0.2, 0.0, 10.0)?,
         tabs: number(p, "tabs", 0.0, 0.0, 50.0)? as usize,
@@ -185,17 +260,22 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Res
     })
 }
 
-/// What the operations before leave: whether one has taken the stock down to the part's top, and
-/// what still stands, where it matters.
+/// What the operations before leave: how high the stock still is once it was faced, and what still
+/// stands, where it matters.
 #[derive(Default)]
 pub struct Start {
-    pub faced: bool,
+    pub faced: Option<f64>,
     pub stock: Option<Stock>,
 }
 
 /// Whether an operation depends on what the ones before have cut.
-pub fn uses_stock(op: &Value) -> bool {
-    text(op, "kind", "").starts_with("adaptive") || flag(&op["p"], "rest", false)
+pub fn uses_stock(s: &Setup, op: &Value) -> bool {
+    // A hole in a pocket's floor: the pocket may not have been cut yet.
+    let deep = |f: &Feature| f.kind != Kind::Outline && f.from < s.model.top - 1e-3 && f.contour.circle().is_some();
+    // What starts on a pocket's floor starts higher while the pocket, or some of it, still stands.
+    let lower = s.model.features.iter().any(|f| f.kind != Kind::Outline && f.from < s.model.top - 1e-3);
+    let clears = op["kind"] == "pocket" || op["kind"] == "contour" && op["p"]["picks"].as_array().is_some_and(|a| !a.is_empty());
+    clears && lower || op["kind"] == "drill" && s.model.features.iter().any(deep) || text(op, "kind", "").starts_with("adaptive") || flag(&op["p"], "rest", false) || work(&op["p"]) == FINISH
 }
 
 pub fn whole_stock(s: &Setup) -> Stock {
@@ -205,20 +285,29 @@ pub fn whole_stock(s: &Setup) -> Stock {
 /// What the active ones of `before` leave for `op`.
 pub fn start(s: &Setup, before: &[Value], op: &Value) -> Start {
     let mut start = Start::default();
-    if uses_stock(op) {
+    if uses_stock(s, op) {
         run(s, before, true, &mut start);
     } else {
-        start.faced = before.iter().any(|o| o["kind"] == "face" && o["on"] != false && o["error"].is_null());
+        before.iter().filter(|o| o["on"] != false && o["error"].is_null()).for_each(|o| start.face(s, o));
     }
     start
 }
 
+impl Start {
+    /// Notes how far down an operation takes the whole sheet.
+    fn face(&mut self, s: &Setup, op: &Value) {
+        if op["kind"] == "face" {
+            let left = (s.model.top + number(&op["p"], "floor_stock", 0.0, 0.0, 20.0).unwrap_or(0.0)).min(s.stock_top);
+            self.faced = Some(self.faced.map_or(left, |f| f.min(left)));
+        }
+    }
+}
+
 /// Calculates one operation.
 pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
-    let faced = start.faced;
     let p = &op["p"];
     let kind = op["kind"].as_str().unwrap_or_default();
-    let top = if faced { s.model.top } else { s.stock_top };
+    let top = start.faced.unwrap_or(s.stock_top);
     let cut = read_cut(s, p, &op["tool"], top, kind.starts_with("adaptive"))?;
     let (bottom, tool) = (s.model.bottom, &cut.tool);
     let needs = |kinds: &[&str]| if kinds.contains(&tool.kind.as_str()) { Ok(()) } else { Err(format!("Diese Operation braucht: {}", kinds.join(" oder "))) };
@@ -226,7 +315,31 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
     let from = |f: &Feature| if f.from >= s.model.top - 1e-3 { top } else { f.from };
     let mut warnings: Vec<String> = Vec::new();
     let mut out = Out::new(&cut, [s.zero[0], s.zero[1]]);
-    let mut stock = if uses_stock(op) { start.stock.clone().unwrap_or_else(|| whole_stock(s)) } else { Stock::new(s.stock, 0.0, top, bottom, 1) };
+    let mut stock = if uses_stock(s, op) { start.stock.clone().unwrap_or_else(|| whole_stock(s)) } else { Stock::new(s.stock, 0.0, top, bottom, 1) };
+    // What this operation has cut so far, for its own finishing and what lies deeper.
+    let follows = matches!(kind, "pocket" | "contour") && (cut.finishes || uses_stock(s, op));
+    let mut own = match () {
+        _ if follows && uses_stock(s, op) => stock.clone(),
+        _ if follows => Stock::new(s.stock, 0.0, top, bottom, 1000),
+        _ => Stock::new(s.stock, 0.0, top, bottom, 1),
+    };
+    let standing = |f: &Feature, stock: &Stock| -> f64 {
+        let low = from(f);
+        if low >= top - 1e-3 || stock.heights.len() < 2 {
+            return low;
+        }
+        let r = tool.diameter / 2.0;
+        let side = if f.kind == Kind::Island { -r } else { r };
+        let along = f.contour.to_pline().parallel_offset(side);
+        let points = along.iter().flat_map(|p| Loop::from_pline(p).points(0.5)).collect::<Vec<P2>>();
+        let every = (0..points.len()).flat_map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % points.len()]);
+            let n = (dist(a, b) / 2.0).ceil().max(1.0) as usize;
+            (0..n).map(move |k| add(a, sub(b, a), k as f64 / n as f64))
+        });
+        let above = every.map(|p| stock.highest(p, (r - 1.5 * stock.cell).max(stock.cell))).fold(f64::MIN, f64::max);
+        if above > low + 0.02 { above.min(top) } else { low }
+    };
     // Open sides reach past the sheet when it is no larger than the part.
     let open_by = if s.stock[0] > s.size[0] - 0.5 { tool.diameter + 1.0 } else { 0.0 };
     match kind {
@@ -235,7 +348,9 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             if s.stock_top - s.model.top < 1e-3 {
                 return Err("Im Setup ist kein Aufmaß oben eingetragen, es gibt nichts plan zu fräsen".into());
             }
-            cam::face(&mut out, rect(s.stock), s.stock_top, s.model.top + cut.floor_stock);
+            // Over a faced sheet once more, from where it is now.
+            let to = s.model.top + cut.floor_stock;
+            cam::face(&mut out, rect(s.stock), if top > to + 1e-3 { top } else { s.stock_top }, to);
         }
         "pocket" | "adaptive2d" => {
             needs(&[END, BULL])?;
@@ -243,7 +358,7 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
                 let b = f.contour.bbox();
                 (b[2] - b[0]).min(b[3] - b[1]) <= 3.0 * tool.diameter
             };
-            let mut list = chosen(s, p, &|f| f.kind == Kind::Pocket || f.kind == Kind::Cutout && small(f))?;
+            let mut list = chosen(s, p, false, &|f| f.kind == Kind::Pocket || f.kind == Kind::Cutout && small(f))?;
             if list.iter().any(|f| f.kind == Kind::Outline) {
                 return Err("Die Außenkontur ist keine Tasche. Dafür gibt es \"2D-Kontur\"".into());
             }
@@ -251,9 +366,15 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             while !list.is_empty() {
                 let highest = list.iter().map(|f| f.from).fold(f64::MIN, f64::max);
                 let gap = |f: &Feature| dist(f.contour.0[0].a, [out.at[0], out.at[1]]);
-                let i = (0..list.len()).filter(|&i| list[i].from > highest - 1e-3).min_by(|a, b| gap(list[*a]).total_cmp(&gap(list[*b]))).unwrap_or(0);
-                let f = list.swap_remove(i);
-                let done = if kind == "pocket" { cam::pocket(&mut out, f, from(f), bottom) } else { cam::adaptive_pocket(&mut out, &mut stock, f, from(f), bottom, open_by) };
+                let i = (0..list.len()).filter(|&i| list[i].from > highest - 1e-3).min_by(|a, b| gap(&list[*a]).total_cmp(&gap(&list[*b]))).unwrap_or(0);
+                let f = &list.swap_remove(i);
+                let done = if kind == "pocket" {
+                    let high = standing(f, &own);
+                    cam::pocket(&mut out, &mut own, f, high, bottom)
+                } else {
+                    let high = standing(f, &stock);
+                    cam::adaptive_pocket(&mut out, &mut stock, f, high, bottom, open_by)
+                };
                 match done {
                     Ok(w) => warnings.extend(w.into_iter().map(|w| format!("{}: {w}", title(f, s.model.top)))),
                     Err(e) => warnings.push(format!("{}: {e}", title(f, s.model.top))),
@@ -262,17 +383,25 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
         }
         "contour" => {
             needs(&[END, BULL])?;
-            if cut.tabs > 0 && cut.tab_height >= s.model.top - bottom {
+            if (cut.tabs > 0 || !cut.tab_spots.is_empty()) && cut.tab_height >= s.model.top - bottom {
                 return Err("Die Haltestege müssen niedriger sein als das Teil".into());
             }
-            let mut list = chosen(s, p, &|f| f.kind == Kind::Outline)?;
+            let mut list = chosen(s, p, true, &|f| f.kind == Kind::Outline)?;
             if list.is_empty() {
                 return Err("Das Teil hat unten keine ebene Fläche, von der eine Außenkontur ausgeht".into());
             }
+            for (key, name) in [("starts", "Startpunkte"), ("tab_spots", "Haltestege")] {
+                let far = |q: &&[f64; 3]| list.iter().all(|f| f.contour.nearest([q[0], q[1]]).0 >= cam::ON_CONTOUR);
+                let lost = points(s, p, key).iter().filter(far).count();
+                if lost > 0 {
+                    return Err(format!("{name}: {lost} gewählte Stelle(n) liegen an keiner Kontur dieser Operation"));
+                }
+            }
             // Inside before outside, while the part is still held.
             list.sort_by_key(|f| f.kind == Kind::Outline);
-            for f in list {
-                match cam::contour(&mut out, f, from(f), bottom, &s.part) {
+            for f in &list {
+                let high = standing(f, &own);
+                match cam::contour(&mut out, &mut own, f, high, bottom, &s.part) {
                     Ok(w) => warnings.extend(w.into_iter().map(|w| format!("{}: {w}", title(f, s.model.top)))),
                     Err(e) => warnings.push(format!("{}: {e}", title(f, s.model.top))),
                 }
@@ -283,7 +412,7 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             needs(if spot { &[SPOT, V, DRILL] } else { &[DRILL] })?;
             let round = |f: &Feature| f.kind != Kind::Outline && f.islands.is_empty() && !f.open.contains(&true) && f.contour.circle().is_some();
             let fits = |f: &Feature| round(f) && (spot || f.contour.circle().is_some_and(|(_, r)| (2.0 * r - tool.diameter).abs() < 0.051));
-            let mut list = chosen(s, p, &fits)?;
+            let mut list = chosen(s, p, false, &fits)?;
             if list.iter().any(|f| !round(f)) {
                 return Err("Eine gewählte Kontur ist kein rundes Loch".into());
             }
@@ -292,9 +421,16 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             }
             while !list.is_empty() {
                 let gap = |f: &Feature| f.contour.circle().map_or(0.0, |(c, _)| dist(c, [out.at[0], out.at[1]]));
-                let i = (0..list.len()).min_by(|a, b| gap(list[*a]).total_cmp(&gap(list[*b]))).unwrap_or(0);
-                let f = list.swap_remove(i);
-                let Some((c, _)) = f.contour.circle() else { continue };
+                let i = (0..list.len()).min_by(|a, b| gap(&list[*a]).total_cmp(&gap(&list[*b]))).unwrap_or(0);
+                let f = &list.swap_remove(i);
+                let Some((c, r)) = f.contour.circle() else { continue };
+                if !spot && 2.0 * r > tool.diameter + 0.051 {
+                    out.left += std::f64::consts::PI * (r * r - tool.diameter * tool.diameter / 4.0);
+                    warnings.push(format!("{}: Der Bohrer hat nur D{:.2}, das Loch wird zu klein", title(f, s.model.top), tool.diameter));
+                }
+                // What was to be cut above the hole may still be there.
+                let above = stock.highest(c, (tool.diameter / 2.0 - 1.5 * stock.cell).max(stock.cell));
+                let from = |f: &Feature| if above > from(f) + 0.05 { above.min(top) } else { from(f) };
                 // A drill's point (118 degrees) is 0.3 diameters long.
                 let to = if spot {
                     // No wider than the hole.
@@ -344,47 +480,69 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             if to >= top - 1e-3 {
                 return Err("Über dem Teil ist nichts zu schruppen".into());
             }
-            let border = if around { rect(s.stock) } else { rect(s.size) };
+            // Next to the part, not on its walls: borders that lie on each other cannot be offset.
+            let border = if around { rect(s.stock) } else { rect([s.size[0] - 0.05, s.size[1] - 0.05, s.size[2] + 0.05, s.size[3] + 0.05]) };
+            let body = cam::Body::new(&s.model.triangles, &s.part, bottom);
             if kind == "rough" {
-                cam::rough(&mut out, &s.model.triangles, &border, around, top, to, &floors)?;
+                warnings.extend(cam::rough(&mut out, &body, &border, around, top, to, &floors)?);
             } else {
-                warnings.extend(cam::adaptive_rough(&mut out, &mut stock, &s.model.triangles, &border, around, top, to, &floors)?);
+                warnings.extend(cam::adaptive_rough(&mut out, &mut stock, &body, &border, around, top, to, &floors)?);
             }
         }
         "parallel" => {
             needs(&[BALL, BULL])?;
             let whole = text(p, "area", "Geneigte Flächen") != "Geneigte Flächen";
-            // Which cells a slope covers.
-            let cell = ((s.size[2] - s.size[0]).max(s.size[3] - s.size[1]) / 1000.0).max(0.1);
-            let (nx, ny) = (((s.size[2] - s.size[0]) / cell) as usize + 1, ((s.size[3] - s.size[1]) / cell) as usize + 1);
-            let mut covered = vec![whole; nx * ny];
-            for t in s.slopes.iter().filter(|_| !whole) {
+            // Which cells a slope covers, and over which the cutter touches one.
+            // The cutter touches a slope beside its axis, so its middle goes on past the slope's foot.
+            let r = tool.diameter / 2.0;
+            let area = [s.size[0] - r, s.size[1] - r, s.size[2] + r, s.size[3] + r];
+            let cell = ((area[2] - area[0]).max(area[3] - area[1]) / 1000.0).max(0.1);
+            let (nx, ny) = (((area[2] - area[0]) / cell) as usize + 1, ((area[3] - area[1]) / cell) as usize + 1);
+            let (corner, mut covered, mut touching) = (if let Shape::Bull(c) = tool.form { c } else { r }, vec![false; nx * ny], vec![false; nx * ny]);
+            let moved = |t: &[P2; 3], n: P2| {
+                let flat = n[0].hypot(n[1]);
+                t.map(|q| add(q, n, (r - corner) / flat + corner))
+            };
+            for (t, cells) in s.slopes.iter().flat_map(|(t, n)| [(*t, false), (moved(t, *n), true)]) {
+                let cells = if cells { &mut touching } else { &mut covered };
                 let lo = |k: usize| t[0][k].min(t[1][k]).min(t[2][k]);
                 let hi = |k: usize| t[0][k].max(t[1][k]).max(t[2][k]);
-                let at = |v: f64, k: usize, n: usize| (((v - s.size[k]) / cell).max(0.0) as usize).min(n - 1);
+                let at = |v: f64, k: usize, n: usize| (((v - area[k]) / cell).max(0.0) as usize).min(n - 1);
                 for j in at(lo(1), 1, ny)..=at(hi(1), 1, ny) {
                     for i in at(lo(0), 0, nx)..=at(hi(0), 0, nx) {
-                        let q = [s.size[0] + (i as f64 + 0.5) * cell, s.size[1] + (j as f64 + 0.5) * cell];
+                        let q = [area[0] + (i as f64 + 0.5) * cell, area[1] + (j as f64 + 0.5) * cell];
                         let inside = (0..3).fold(false, |f, k| f ^ crosses(t[k], t[(k + 1) % 3], q));
                         // Thin slivers count too.
                         if inside || (0..3).any(|k| point_seg(q, t[k], t[(k + 1) % 3]) < 0.75 * cell) {
-                            covered[j * nx + i] = true;
+                            cells[j * nx + i] = true;
                         }
                     }
                 }
             }
+            // Between the facets of a curved face, where they are seen from the cutter's middle.
+            let near = within(&touching, nx, 0.15 * r / cell + 1.0);
+            let floor = if whole { bottom } else { (s.lowest_slope - r).max(bottom) };
             let wanted = |q: P2| {
-                let (x, y) = ((q[0] - s.size[0]) / cell, (q[1] - s.size[1]) / cell);
-                x >= 0.0 && y >= 0.0 && (x as usize) < nx && (y as usize) < ny && covered[y as usize * nx + x as usize]
+                let (x, y) = ((q[0] - area[0]) / cell, (q[1] - area[1]) / cell);
+                if x < 0.0 || y < 0.0 || x as usize >= nx || y as usize >= ny {
+                    return false;
+                }
+                let k = y as usize * nx + x as usize;
+                let inside = whole && q[0] >= s.size[0] && q[0] <= s.size[2] && q[1] >= s.size[1] && q[1] <= s.size[3];
+                // Beside a slope only where the cutter does not stand on something level.
+                inside || covered[k] || near[k] && s.part.height(q, 1e-3, Shape::Flat, floor) < s.part.height(q, r, tool.form, floor) - 0.005
             };
             let angle = number(p, "angle", 0.0, -180.0, 180.0)?.to_radians();
-            let floor = if whole { bottom } else { s.lowest_slope };
-            cam::parallel(&mut out, &s.part, s.size, angle, &wanted, floor)?;
+            cam::parallel(&mut out, &s.part, area, angle, &wanted, floor)?;
         }
         k => return Err(format!("Unbekannte Operation {k}")),
     }
+    let left = out.left;
     let mut moves = std::mem::take(&mut out.moves);
     let cut_before = !moves.is_empty();
+    if cut.finishes && !cut.roughs && slotted(&moves, &stock, tool) {
+        warnings.push("hier steht noch volles Material: Zuerst schruppen, sonst schneidet der Fräser in voller Breite".into());
+    }
     if flag(p, "rest", false) && !kind.starts_with("adaptive") {
         moves = crate::adaptive::rest(&moves, &mut stock, tool, s.safe, cut.plunge);
     }
@@ -406,21 +564,71 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
         warnings.push(format!("{:.1} mm tief bei {:.1} mm Schneidenlänge", top - lowest, tool.flute_length));
     }
     let name = op["name"].as_str().unwrap_or(kind).to_string();
-    cam::check(&name, tool, &moves, &s.part, s.model.top, s.model.tolerance)?;
-    Ok(Path { name, tool: tool.clone(), moves, plunge: cut.plunge, warnings })
+    cam::check(&name, tool, &moves, &s.part, s.model.top, s.model.tolerance, (-cut.wall_stock).max(0.0))?;
+    Ok(Path { name, tool: tool.clone(), moves, plunge: cut.plunge, warnings, left })
+}
+
+/// The cells of a raster, `nx` a row, that are no more than `far` cells from a marked one.
+fn within(marked: &[bool], nx: usize, far: f64) -> Vec<bool> {
+    let n = far.ceil() as usize;
+    let mut near = vec![false; marked.len()];
+    for (j, row) in marked.chunks(nx).enumerate() {
+        // The distance to the nearest marked cell of the row, from either side.
+        let mut away = vec![usize::MAX; nx];
+        for back in [false, true] {
+            let mut last = usize::MAX;
+            for i in 0..nx {
+                let i = if back { nx - 1 - i } else { i };
+                last = if row[i] { 0 } else { last.saturating_add(1) };
+                away[i] = away[i].min(last);
+            }
+        }
+        if !row.contains(&true) {
+            continue;
+        }
+        for y in j.saturating_sub(n)..=(j + n).min(marked.len() / nx - 1) {
+            let wide = (far * far - (y as f64 - j as f64).powi(2)).max(0.0).sqrt() as usize;
+            (0..nx).filter(|i| away[*i] <= wide).for_each(|i| near[y * nx + i] = true);
+        }
+    }
+    near
+}
+
+/// Whether a good part of the way runs through solid material.
+fn slotted(moves: &[Move], stock: &Stock, tool: &Tool) -> bool {
+    let r = tool.diameter / 2.0;
+    let (mut all, mut deep) = (0, 0);
+    let mut at = moves.first().map(Move::to).unwrap_or_default();
+    for m in moves {
+        let to = m.to();
+        let seg = match m {
+            Move::Rapid(_) => Seg { a: [to[0], to[1]], b: [to[0], to[1]], bulge: 0.0 },
+            Move::Arc(_, c, cw, _) => cam::arc_seg(at, to, *c, *cw),
+            Move::Line(..) => Seg { a: [at[0], at[1]], b: [to[0], to[1]], bulge: 0.0 },
+        };
+        at = to;
+        let n = (seg.len() / 2.0) as usize;
+        for k in 0..n {
+            all += 1;
+            deep += usize::from(stock.engaged(seg.at((k as f64 + 0.5) / n as f64), r, to[2]) > 2.6);
+        }
+    }
+    deep * 4 > all
 }
 
 fn run(s: &Setup, ops: &[Value], follow: bool, start: &mut Start) -> Vec<(String, Result<Path, String>)> {
     let active: Vec<&Value> = ops.iter().filter(|o| o["on"] != false).collect();
     // The stock is only kept while something still asks for it.
-    let last = if follow { active.len() } else { active.iter().rposition(|o| uses_stock(o)).unwrap_or(0) };
+    let last = if follow { active.len() } else { active.iter().rposition(|o| uses_stock(s, o)).unwrap_or(0) };
     if last > 0 || follow {
         start.stock.get_or_insert_with(|| whole_stock(s));
     }
     let mut out = Vec::new();
     for (i, op) in active.into_iter().enumerate() {
         let done = plan(s, op, start);
-        start.faced |= op["kind"] == "face" && done.is_ok();
+        if done.is_ok() {
+            start.face(s, op);
+        }
         if let (Ok(path), Some(stock), true) = (&done, &mut start.stock, i < last) {
             // Rapid moves into material are reported before the program is written.
             let _ = stock.cut(&path.tool, &path.moves);

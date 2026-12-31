@@ -50,8 +50,9 @@ class Form:
     def string(self, key, title, description, **more):
         return self.add(key, title, description, type="string", default="", **more)
 
-    def pick(self, key, title, description, *accept):
-        return self.add(key, title, description, type="array", **{"x-solidcraft-selection": {"version": 1, "accept": list(accept)}})
+    def pick(self, key, title, description, *accept, most=None, **more):
+        limit = {"maxItems": most} if most else {}
+        return self.add(key, title, description, type="array", **limit, **more, **{"x-solidcraft-selection": {"version": 1, "accept": list(accept)}})
 
     def hooked(self, key, title, description):
         return self.add(key, title, description, type="string", **{"x-solidcraft-choices": "hook"})
@@ -94,15 +95,39 @@ def direction(f):
 
 
 def finishing(f):
-    f.switch("finish", "Schlichtgang", "Wände erst mit Aufmaß schruppen, dann in einem Zug schlichten", False)
-    return f.number("finish_stock", "Schlichtaufmaß", "Was der Schlichtgang abnimmt", 0.3, 0.01, 5, "mm", only=("finish", True))
+    both, rough, finish = "Schruppen und schlichten", "Nur schruppen", "Nur schlichten"
+    f.section("Schruppen und Schlichten").choice("work", "Bearbeitung", "Nur schruppen und Nur schlichten: für zwei Operationen mit verschiedenen Fräsern", "Direkt auf Maß", both, rough, finish)
+    f.number("finish_stock", "Schlichtaufmaß", "Was ein Schlichtgang an der Wand abnimmt", 0.3, 0.01, 5, "mm", only=("work", [both, rough, finish]))
+    f.number("finish_passes", "Schlichtgänge", "Bahnen nacheinander zur Wand hin", 1, 1, 10, whole=True, only=("work", [both, rough, finish]))
+    f.number("finish_down", "Schlichtzustellung", "Tiefe je Schlichtgang. 0: volle Tiefe in einem Zug", 0, 0, 200, "mm", only=("work", [both, finish]))
+    return f.number("finish_feed", "Schlichtvorschub", "mm/min. 0: wie beim Schruppen", 0, 0, 50000, only=("work", [both, finish]))
 
 
-def linking(f, lead=True):
-    f.section("Verknüpfung", False).number("ramp", "Rampenwinkel", "Beim Eintauchen, in Grad", 3, 0.5, 45)
-    if lead:
-        f.number("lead", "An- und Abfahrradius", "Bogen beim Schlichten; kleiner, wo kein Platz ist", 1, 0, 50, "mm")
-    return f
+def offset(f):
+    return f.number("offset", "Manueller Versatz", "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen", 0, -5, 5, "mm")
+
+
+def entering(f):
+    f.section("Eintauchen").choice("entry", "Art", "Senkrecht nur mit einem Fräser, der über die Mitte schneidet", "Rampe", "Senkrecht")
+    return f.number("ramp", "Rampenwinkel", "In Grad; flacher schont den Fräser", 3, 0.5, 45, only=("entry", "Rampe"))
+
+
+def helix(f):
+    return f.section("Eintauchen", False).number("ramp", "Rampenwinkel", "Der Helix beim Eintauchen, in Grad", 3, 0.5, 45)
+
+
+def leads(f, contour=False):
+    f.section("An- und Abfahrt", False)
+    if contour:
+        f.pick("starts", "Startpunkt", "Punkt, Kante oder Wand an der Kontur, je Kontur einer. Leer: Mitte der längsten Seite", "vertex", "edge", "face")
+    auto = "Automatisch: beim Schlichten ein Bogen" + (", beim Schruppen direkt auf der Kontur" if contour else "")
+    for key, name, end in (("lead_in", "Anfahrt", "Beginn"), ("lead_out", "Abfahrt", "Ende")):
+        f.choice(key, name, auto, "Automatisch", "Bogen", "Gerade", "Punkt", "Keine")
+        f.number(f"{key}_size", f"{name}: Radius oder Länge", "Kürzer, wo kein Platz ist", 3, 0.1, 100, "mm", only=(key, ["Bogen", "Gerade"]))
+        f.number(f"{key}_angle", f"{name}: Winkel", "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht", 90, 0, 90, only=(key, ["Bogen", "Gerade"]))
+        f.pick(f"{key}_at", f"{name}: Punkt", f"{end} der geraden {name}", "vertex", most=1, only=(key, "Punkt"))
+    f.number("overlap", "Überlappung", "Wie weit die Bahn über ihren Anfang hinausläuft", 0, 0, 50, "mm")
+    return f.number("lead", "Automatischer Radius", "Bogen beim Schlichten; kleiner, wo kein Platz ist", 1, 0, 50, "mm")
 
 
 setup = Form().section("Setup").string("op", "Kennung", "Vom Plugin gesetzt").pick("parts", "Modell", "Zu fräsende Körper aus einer Platte. Leer: alle sichtbaren", "body")
@@ -118,34 +143,41 @@ setup.number("change_z", "Wechselhöhe", "Über dem Rohteil, vor und nach dem We
 
 face = direction(operation().section("Durchgänge"))
 face.number("floor_stock", "Aufmaß Boden", "Bleibt über der Modelloberseite stehen", 0, 0, 20, "mm")
-linking(face, lead=False)
+entering(face)
 
 pocket = operation().section("Geometrie").pick("picks", "Taschen", "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche", "face", "edge")
 adaptive2d = operation(over=False).section("Geometrie").pick("picks", "Taschen", "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche", "face", "edge")
 adaptive(adaptive2d)
 adaptive2d.number("wall_stock", "Aufmaß Wand", "Bleibt an den Wänden stehen", 0, 0, 20, "mm")
+offset(adaptive2d)
 adaptive2d.number("floor_stock", "Aufmaß Boden", "Bleibt am Boden stehen", 0, 0, 20, "mm")
 adaptive2d.number("through", "Durchfrästiefe", "Bei Durchbrüchen unter das Teil", 0.2, 0, 10, "mm")
-linking(adaptive2d)
+helix(adaptive2d)
+leads(adaptive2d)
 
 rest(pocket)
+finishing(pocket)
 direction(pocket.section("Durchgänge"))
 pocket.number("wall_stock", "Aufmaß Wand", "Bleibt an den Wänden stehen", 0, 0, 20, "mm")
+offset(pocket)
 pocket.number("floor_stock", "Aufmaß Boden", "Bleibt am Boden stehen", 0, 0, 20, "mm")
-finishing(pocket)
 pocket.number("through", "Durchfrästiefe", "Bei Durchbrüchen unter das Teil", 0.2, 0, 10, "mm")
-linking(pocket)
+entering(pocket)
+leads(pocket)
 
 contour = operation(over=False).section("Geometrie").pick("picks", "Konturen", "Wände oder untere Kanten. Leer: Außenkontur", "face", "edge")
 rest(contour)
+finishing(contour)
 direction(contour.section("Durchgänge"))
 contour.number("wall_stock", "Aufmaß Wand", "Bleibt an der Wand stehen", 0, 0, 20, "mm")
-finishing(contour)
+offset(contour)
 contour.number("through", "Durchfrästiefe", "Unter das Teil", 0.2, 0, 10, "mm")
-contour.section("Haltestege").number("tabs", "Anzahl", "Je Kontur. 0: keine", 4, 0, 50, whole=True)
+contour.section("Anbindungen (Haltestege)").number("tabs", "Anzahl", "Je Kontur, gleichmäßig verteilt. 0: keine", 4, 0, 50, whole=True)
+contour.pick("tab_spots", "Stellen", "Punkte, Kanten oder Wände anklicken, wo Stege stehen sollen. Ersetzt an dieser Kontur die Anzahl", "vertex", "edge", "face")
 contour.number("tab_width", "Breite", "Stehenbleibende Breite", 6, 0.5, 100, "mm")
 contour.number("tab_height", "Höhe", "Über der Unterseite", 2, 0.1, 100, "mm")
-linking(contour)
+entering(contour)
+leads(contour, contour=True)
 
 drill = operation(over=False, down=False).section("Geometrie").pick("picks", "Löcher", "Lochwände oder Kanten. Leer: alle Löcher mit dem Durchmesser des Bohrers", "face", "edge")
 drill.section("Zyklus").choice("mode", "Art", "Zentrieren bohrt nur an", "Bohren", "Zentrieren")
@@ -163,7 +195,7 @@ rest(rough)
 direction(rough.section("Durchgänge"))
 rough.number("wall_stock", "Aufmaß Wand", "Bleibt seitlich stehen", 0.5, 0, 20, "mm")
 rough.number("floor_stock", "Aufmaß Boden", "Bleibt nach oben stehen", 0.3, 0, 20, "mm")
-linking(rough, lead=False)
+entering(rough)
 
 adaptive3d = operation(over=False).section("Geometrie").choice("area", "Bereich", "Rohteil räumt auch rings um das Teil", "Ganzes Rohteil", "Nur über dem Modell")
 adaptive3d.number("bottom", "Unterkante verschieben", "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer", 0, -500, 500, "mm")
@@ -171,7 +203,7 @@ adaptive(adaptive3d)
 adaptive3d.number("fine_down", "Feine Zustellung", "Stufen an Schrägen, von unten nach oben. 0: Zustellung des Werkzeugs", 0, 0, 200, "mm")
 adaptive3d.number("wall_stock", "Aufmaß Wand", "Bleibt seitlich stehen", 0.5, 0, 20, "mm")
 adaptive3d.number("floor_stock", "Aufmaß Boden", "Bleibt nach oben stehen", 0.3, 0, 20, "mm")
-linking(adaptive3d, lead=False)
+helix(adaptive3d)
 
 parallel = operation(down=False).section("Geometrie").choice("area", "Bereich", "Wo geschlichtet wird", "Geneigte Flächen", "Ganzes Modell")
 rest(parallel)
@@ -181,6 +213,7 @@ parallel.number("floor_stock", "Aufmaß", "Bleibt nach oben stehen", 0, 0, 20, "
 MATERIALS = ["Weichholz", "Hartholz", "MDF / Multiplex", "Kunststoff (POM, PE)", "Acrylglas", "Aluminium", "Messing", "GFK / CFK"]
 KINDS = {"Schaftfräser": "kind-end", "Torusfräser": "kind-bull", "Kugelfräser": "kind-ball", "V-Fräser": "kind-v", "Gravierstichel": "kind-engraver",
          "Planfräser": "kind-face", "Bohrer": "kind-drill", "Zentrierbohrer": "kind-spot"}
+setup.section("Programm").choice("feed_unit", "Vorschubeinheit", "Muss zu Estlcam passen: Einstellungen, Vorschubeinheit für CNC-Programme. Falsch heißt 60-mal zu schnell oder zu langsam", "mm/min", "mm/s")
 setup.section("Material").choice("material", "Material", "Wählt die Schnittwerte der Werkzeuge", "Werte des Werkzeugs", *MATERIALS)
 
 
@@ -277,7 +310,8 @@ library = panel(
     "/tools", [("number", "Nr."), ("name", "Name"), ("kind", "Typ"), ("diameter", "Ø mm"), ("flutes", "Z"), ("flute_length", "Schneide"), ("rpm", "U/min"), ("feed", "Vorschub"),
                ("plunge", "Eintauchen"), ("step_down", "Zustellung"), ("used", "Verwendet in")], "edit")
 browser["default_height"] = 480
-library["initially_visible"] = False
+# "enter" shows the browser and "refresh" closes both on the way out: they belong to this workspace alone.
+browser["initially_visible"] = library["initially_visible"] = False
 ui = {
     "ui_version": 1,
     "panels": [browser, library],
@@ -290,7 +324,7 @@ ui = {
             {"name": "3D", "entries": ["adaptive3d", "rough", "parallel"]},
             {"name": "Aktionen", "entries": ["simulate", "post"]},
             {"name": "Verwalten", "entries": ["assign", "tools", "catalog", "tool-new"]}]}],
-        "panels": [["left", ["browser"]]], "builtin_panels": ["browser"], "on_enter": "enter", "on_exit": None}],
+        "panels": [["left", ["browser"]]], "builtin_panels": ["browser"], "on_enter": "enter", "on_exit": "refresh"}],
 }
 
 forms = [("setup", "Setup", setup, True), ("face", "Planfräsen", face, True), ("pocket", "2D-Tasche", pocket, True), ("adaptive2d", "2D-Adaptiv", adaptive2d, True), ("contour", "2D-Kontur", contour, True),
@@ -304,9 +338,10 @@ entries += [entry("post", "Postprozessor (Estlcam)", post, "G-Code schreiben", p
 actions = [("tool-new", "Neues Werkzeug"), ("catalog-open", "Aus Katalog ..."), ("tool-data-open", "Materialwerte ..."), ("assign-open", "Werkzeug zuordnen ..."),
            ("tools", "Werkzeugbibliothek"), ("tool-import", "Werkzeuge importieren"), ("tool-export", "Werkzeuge exportieren"), ("edit", "Bearbeiten"), ("copy", "Duplizieren"),
            ("delete", "Löschen"), ("up", "Nach oben"), ("down", "Nach unten"), ("toggle", "Unterdrücken"), ("recalc", "Neu berechnen")]
-entries += [entry(n, t) for n, t in actions] + [entry("enter", "Arbeitsbereich öffnen", effect="read")]
+entries += [entry(n, t) for n, t in actions] + [entry("refresh", "CAM-Browser auffrischen", effect="read"), entry("enter", "Arbeitsbereich öffnen", effect="read")]
 # The host tells a workspace's hook which workspace it is.
-entries[-1]["input_schema"]["properties"]["workspace"] = {"type": "string", "title": "Arbeitsbereich"}
+for hook in entries[-2:]:
+    hook["input_schema"]["properties"]["workspace"] = {"type": "string", "title": "Arbeitsbereich"}
 
 manifest = {
     "id": "estlcam-cam",
@@ -315,11 +350,12 @@ manifest = {
     "description": "CAM für Estlcam: Setups, 2D- und 3D-Operationen, Werkzeugbibliothek, Simulation und G-Code.",
     "min_host_version": "0.78.0",
     "updates": {"github": "msee-dev/solidcraft-estlcam"},
-    "capabilities": ["commands@0.2", "dialog@0.1", "forms@0.1", "storage@0.1", "ui@0.1", "user-storage@0.1"],
+    "capabilities": ["commands@0.2", "design@0.1", "dialog@0.1", "forms@0.1", "storage@0.1", "ui@0.1", "user-storage@0.1"],
     "runtime": {
         "module": "plugin.wasm",
         "data_format": 1,
         "entries": entries,
+        "listeners": [{"entry": "refresh", "on": ["design.changed"]}],
         "commands": ["plugin.preview", "document.inspect", "model.mesh", "model.faces", "model.edges", "inspect.holes", "timeline.add",
                      "appearance.assign", "view.fit", "storage.get", "storage.set"],
         "limits": {"deadline_ms": 30000, "fuel": 100000000000, "memory_mib": 128},

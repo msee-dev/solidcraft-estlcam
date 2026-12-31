@@ -41,10 +41,11 @@ fn csv_keeps_everything() {
 
 #[test]
 fn a_broken_csv_names_its_line() {
-    let bad = |rows: &str| library::from_csv(&format!("Nummer;Typ;Durchmesser\r\n{rows}")).unwrap_err();
-    assert!(bad("1;Schaftfräser;6\r\n2;Schaftfräser;dick").starts_with("Zeile 3:"));
-    assert!(bad("1;Schaftfräser;6\r\n1;Bohrer;5").contains("zweimal"));
-    assert!(bad("1;Säge;6").contains("Säge"));
+    let bad = |rows: &str| library::from_csv(&format!("Nummer;Typ;Durchmesser;Schneidenlaenge;Schaft;Ausspannlaenge\r\n{rows}")).unwrap_err();
+    assert!(bad("1;Schaftfräser;6;20;6;30\r\n2;Schaftfräser;dick;20;6;30").starts_with("Zeile 3:"));
+    assert!(bad("1;Schaftfräser;6;20;6;30\r\n1;Bohrer;5;20;6;30").contains("zweimal"));
+    assert!(bad("1;Säge;6;20;6;30").contains("Säge"));
+    assert!(bad("1;V-Fräser;6;20;6;30").contains("Spitzenwinkel"));
     assert!(library::from_csv("a;b\r\n1;2").unwrap_err().contains("Nummer"));
 }
 

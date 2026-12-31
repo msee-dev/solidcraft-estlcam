@@ -1,128 +1,13 @@
 //! The whole workflow against recorded answers of SolidCraft (see designs/make.py).
 
-use estlcam_cam::app::{self, Cell, Host};
+mod common;
+
+use common::*;
+use estlcam_cam::app;
 use estlcam_cam::cam::{self, Move};
 use estlcam_cam::drop::Shape;
 use estlcam_cam::{geom::*, job, library, model, sim};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-
-fn array_of(v: &Value) -> Vec<Value> {
-    v.as_array().cloned().unwrap_or_default()
-}
-
-struct Fake {
-    answers: Value,
-    doc: Value,
-    preview: bool,
-    drawn: Vec<Value>,
-    files: BTreeMap<String, String>,
-    user: BTreeMap<String, Value>,
-    forms: Vec<(String, Value)>,
-    cells: BTreeMap<String, String>,
-    rows: String,
-    csv: Vec<u8>,
-}
-
-impl Host for Fake {
-    fn run(&mut self, command: &str, args: Value) -> Result<Value, String> {
-        Ok(match command {
-            "storage.get" => json!({"document": self.doc}),
-            "storage.set" => {
-                assert!(!self.preview, "a preview must not save");
-                self.doc = args["document"].clone();
-                json!({})
-            }
-            "plugin.preview" => json!({"preview": self.preview}),
-            "timeline.add" => {
-                assert!(self.preview, "only a preview draws");
-                assert!(args.to_string().len() < 1 << 20, "the host takes no more than 1 MiB");
-                self.drawn.push(args["feature"]["meshes"][0].clone());
-                json!({})
-            }
-            "view.fit" | "appearance.assign" => json!({}),
-            c => self.answers.get(c).cloned().ok_or(format!("no answer to {c}"))?,
-        })
-    }
-    fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.files.insert(name.into(), String::from_utf8(bytes.to_vec()).unwrap());
-        Ok(())
-    }
-    fn read_tools(&mut self) -> Result<Vec<u8>, String> {
-        Ok(self.csv.clone())
-    }
-    fn write_tools(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.csv = bytes.to_vec();
-        Ok(())
-    }
-    fn load(&mut self, key: &str) -> Option<Value> {
-        self.user.get(key).cloned()
-    }
-    fn keep(&mut self, key: &str, value: &Value) -> Result<(), String> {
-        self.user.insert(key.into(), value.clone());
-        Ok(())
-    }
-    fn open_form(&mut self, entry: &str, params: Value) -> Result<(), String> {
-        self.forms.push((entry.into(), params));
-        Ok(())
-    }
-    fn keep_rows(&mut self, rows: &str) -> Result<(), String> {
-        self.rows = rows.into();
-        Ok(())
-    }
-    fn rows(&mut self) -> String {
-        self.rows.clone()
-    }
-    fn hide(&mut self, panel: &str) -> Result<(), String> {
-        self.cells.retain(|k, _| !k.starts_with(&format!("{panel}/")));
-        Ok(())
-    }
-    fn panel(&mut self, panel: &str, cells: Vec<(String, Cell)>, _show: bool) -> Result<(), String> {
-        // As the host does: only this panel's data is replaced.
-        self.cells.retain(|k, _| !k.starts_with(&format!("{panel}/")));
-        self.cells.extend(cells.into_iter().map(|(k, v)| (format!("{panel}{k}"), match v { Cell::Text(t) => t, Cell::Int(i) => i.to_string() })));
-        Ok(())
-    }
-}
-
-fn open(name: &str) -> Fake {
-    let text = match name {
-        "plate" => include_str!("answers/plate.json"),
-        "curved" => include_str!("answers/curved.json"),
-        _ => include_str!("answers/chamfer.json"),
-    };
-    Fake {
-        answers: serde_json::from_str(text).unwrap(),
-        doc: Value::Null,
-        preview: false,
-        drawn: vec![],
-        files: BTreeMap::new(),
-        user: BTreeMap::new(),
-        forms: vec![],
-        cells: BTreeMap::new(),
-        rows: String::new(),
-        csv: vec![],
-    }
-}
-
-impl Fake {
-    fn go(&mut self, entry: &str, p: Value) -> Value {
-        app::execute(self, entry, &p).unwrap_or_else(|e| panic!("{entry}: {e}"))
-    }
-    fn refuse(&mut self, entry: &str, p: Value) -> String {
-        app::execute(self, entry, &p).expect_err(entry)
-    }
-    fn setup(&mut self, p: Value) -> job::Setup {
-        job::read_setup(&mut |c: &str, a: Value| self.run(c, a), &p).unwrap()
-    }
-    fn tool_of(&self, i: usize) -> i64 {
-        self.doc["setups"][0]["ops"][i]["tool"]["number"].as_f64().unwrap() as i64
-    }
-}
-
-fn tool(number: i64) -> Value {
-    library::starter()[number as usize - 1].clone()
-}
 
 fn volume(m: &Value) -> f64 {
     let p: Vec<f64> = m["positions"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
@@ -221,6 +106,11 @@ fn operations_are_edited_ordered_and_suppressed() {
     h.cells.clear();
     h.go("enter", json!({}));
     assert_eq!(h.cells.clone().into_iter().collect::<Vec<_>>(), shown);
+    // Leaving it closes the panels.
+    let mut left = open("plate");
+    (left.doc, left.rows, left.cells) = (h.doc.clone(), h.rows.clone(), h.cells.clone());
+    left.go("refresh", json!({"workspace": "cam"}));
+    assert_eq!(left.hidden, ["browser", "tools"]);
     assert_eq!((h.cells["browser/ops/1/id"].as_str(), h.cells["browser/ops/1/indent"].as_str()), ("o3", "1"));
     h.go("copy", json!({"row": "s1"}));
     let ids: Vec<String> = h.doc["setups"].as_array().unwrap().iter().flat_map(|s| s["ops"].as_array().unwrap()).map(|o| o["id"].to_string()).collect();
@@ -253,7 +143,7 @@ fn the_program_uses_only_what_estlcam_reads() {
     h.go("post", json!({}));
     let text = &h.files["Täst (1).nc"];
     assert!(text.is_ascii() && text.starts_with("(Taest <1>.nc)\r\n"), "{}", &text[..40]);
-    let mut at = [f64::NAN; 3];
+    let (mut at, mut helices) = ([f64::NAN; 3], 0);
     for line in text.lines().filter(|l| !l.starts_with('(')) {
         let code = line.split('(').next().unwrap();
         let words: Vec<&str> = code.split_whitespace().collect();
@@ -263,7 +153,7 @@ fn the_program_uses_only_what_estlcam_reads() {
         assert_eq!(get('F').is_some(), ["G01", "G02", "G03"].contains(&words[0]), "{line}");
         if words[0] == "G02" || words[0] == "G03" {
             let (to, c) = ([get('X').unwrap(), get('Y').unwrap()], [at[0] + get('I').unwrap(), at[1] + get('J').unwrap()]);
-            assert!(get('Z').is_none(), "{line}");
+            helices += usize::from(get('Z').is_some());
             let (r0, r1) = ((at[0] - c[0]).hypot(at[1] - c[1]), (to[0] - c[0]).hypot(to[1] - c[1]));
             assert!((r0 - r1).abs() < 0.003, "{line}: {r0} {r1}");
         }
@@ -274,6 +164,7 @@ fn the_program_uses_only_what_estlcam_reads() {
             at[k] = get(c).unwrap_or(at[k]);
         }
     }
+    assert!(helices > 10, "ramps on arcs are helices: {helices}");
     let tools: Vec<&str> = text.lines().filter(|l| l.starts_with("M06")).collect();
     assert_eq!(tools.len(), 3, "{tools:?}");
     assert!(text.ends_with("M05\r\n"));
@@ -410,10 +301,6 @@ fn standing(s: &job::Setup, ops: &[Value]) -> (f64, f64) {
     (deep, high)
 }
 
-fn op(kind: &str, number: i64, p: Value) -> Value {
-    json!({"id": kind, "kind": kind, "name": kind, "on": true, "p": p, "tool": tool(number)})
-}
-
 #[test]
 fn a_chamfer_is_cut_to_size_and_a_slope_is_finished() {
     let mut h = open("chamfer");
@@ -447,7 +334,9 @@ fn climb_milling_and_tabs() {
         for finish in [false, true] {
             let path = job::plan(&s, &op("contour", 1, json!({"direction": direction, "tabs": 4, "tab_height": 2.0, "tab_width": 6.0, "finish": finish})), &job::Start::default()).unwrap();
             // The four round corners: outside, climb milling runs clockwise.
-            let arcs: Vec<bool> = path.moves.iter().filter_map(|m| if let Move::Arc(_, _, cw, _) = m { Some(*cw) } else { None }).collect();
+            // On the slope behind a tab it goes back and forth.
+            let level = path.moves.windows(2).filter(|w| w[0].to()[2] == w[1].to()[2]);
+            let arcs: Vec<bool> = level.filter_map(|w| if let Move::Arc(_, _, cw, _) = w[1] { Some(cw) } else { None }).collect();
             assert!(arcs.len() >= 4 && arcs.iter().all(|cw| *cw == clockwise), "{direction} {finish}");
             let mut stock = sim::Stock::new(s.stock, 4.0, s.stock_top, s.model.bottom, 520);
             stock.cut(&path.tool, &path.moves).unwrap();
@@ -476,7 +365,7 @@ fn a_path_into_the_part_is_refused() {
     let mut h = open("plate");
     let s = h.setup(json!({}));
     let mut path = job::plan(&s, &op("pocket", 1, json!({})), &job::Start::default()).unwrap();
-    let check = |p: &job::Path| cam::check("x", &p.tool, &p.moves, &s.part, s.model.top, s.model.tolerance);
+    let check = |p: &job::Path| cam::check("x", &p.tool, &p.moves, &s.part, s.model.top, s.model.tolerance, 0.0);
     check(&path).unwrap();
     for m in &mut path.moves {
         match m {
@@ -498,7 +387,7 @@ fn previews_draw_closed_meshes_and_save_nothing() {
     let mut h = open("plate");
     h.go("setup", json!({}));
     h.go("pocket", json!({"tool": "1"}));
-    let before = h.doc.clone();
+    let (before, user) = (h.doc.clone(), h.user.clone());
     h.preview = true;
     h.go("setup", json!({"stock_side": 10}));
     h.go("contour", json!({"tool": "1"}));
@@ -510,7 +399,7 @@ fn previews_draw_closed_meshes_and_save_nothing() {
     h.go("tool", json!({"number": 50, "kind": "Schaftfräser", "diameter": 4, "flute_length": 12, "shank": 4, "reach": 30}));
     h.go("assign", json!({"which": "all", "tool": "auto"}));
     assert_eq!(h.doc, before);
-    assert!(h.user.is_empty());
+    assert_eq!(h.user, user);
 }
 
 #[test]
@@ -703,4 +592,704 @@ fn a_curved_part_can_be_simulated() {
     h.go("simulate", json!({}));
     assert_eq!(h.drawn.len(), 2, "the workpiece and the tool");
     assert!(h.drawn[0]["positions"].as_array().unwrap().len() > 30_000, "still a fine picture");
+}
+
+/// Where the front left corner of the plate's lower side is. It is 120 x 80 x 18 with round corners.
+const CORNER: [f64; 3] = [5.0, 7.0, 2.0];
+
+fn milled(s: &job::Setup, ops: &[Value]) -> sim::Stock {
+    let mut stock = sim::Stock::new(s.stock, 6.0, s.stock_top, s.model.bottom, 560);
+    for (id, path) in job::plan_all(s, ops) {
+        let path = path.unwrap_or_else(|e| panic!("{id}: {e}"));
+        stock.cut(&path.tool, &path.moves).unwrap_or_else(|e| panic!("{id}: {e}"));
+    }
+    stock
+}
+
+/// What stands at a point of the plate, above its lower side.
+fn height(stock: &sim::Stock, x: f64, y: f64) -> f64 {
+    let c = |v: f64, k: usize| ((v - stock.origin[k]) / stock.cell) as usize;
+    stock.heights[c(y + CORNER[1], 1) * stock.nx + c(x + CORNER[0], 0)] - CORNER[2]
+}
+
+fn at(x: f64, y: f64, z: f64) -> Value {
+    json!([{"type": "vertex", "body": "Platte", "point": [x + CORNER[0], y + CORNER[1], z + CORNER[2]]}])
+}
+
+#[test]
+fn tabs_stand_where_they_were_picked() {
+    let mut h = open("plate");
+    let s = h.setup(json!({}));
+    let spots = json!([{"type": "edge", "point": [35.0, 7.0, 2.0]}, {"type": "face", "point": [125.0, 40.0, 7.0]}, {"type": "vertex", "point": [95.0, 87.0, 20.0]}]);
+    for work in [job::TO_SIZE, job::BOTH] {
+        for lead in ["Automatisch", "Bogen", "Gerade"] {
+            // The first tab is right where the contour is to begin.
+            let p = json!({"tab_spots": spots, "tabs": 4, "tab_width": 8.0, "tab_height": 3.0, "work": work, "lead_in": lead, "lead_out": lead, "starts": at(30.0, 0.0, 0.0)});
+            let stock = milled(&s, &[op("contour", 1, p)]);
+            let kerf = |k: f64| -> [f64; 2] {
+                match k {
+                    k if k < 100.0 => [10.0 + k, -3.0],
+                    k if k < 160.0 => [123.0, 10.0 + k - 100.0],
+                    k => [110.0 - (k - 160.0), 83.0],
+                }
+            };
+            let tabs: Vec<f64> = (0..2600).map(|k| k as f64 / 10.0).filter(|k| height(&stock, kerf(*k)[0], kerf(*k)[1]) > 1.0).collect();
+            for (middle, name) in [(20.0, "front"), (123.0, "right"), (180.0, "back")] {
+                let own: Vec<f64> = tabs.iter().copied().filter(|k| (k - middle).abs() < 8.0).collect();
+                let (a, b) = (own[0], own[own.len() - 1]);
+                assert!((b - a - 8.0).abs() < 0.8 && ((a + b) / 2.0 - middle).abs() < 0.5, "{work} {lead} {name}: {a} to {b}");
+            }
+            assert!(tabs.iter().all(|k| [20.0, 123.0, 180.0].iter().any(|m| (k - m).abs() < 5.0)), "{work} {lead}: a tab too many");
+        }
+    }
+    let lost = op("contour", 1, json!({"tab_spots": at(50.0, 30.0, 18.0)}));
+    assert!(job::plan(&s, &lost, &job::Start::default()).err().unwrap().contains("Haltestege: 1"));
+}
+
+#[test]
+fn ways_onto_and_off_a_contour() {
+    let mut h = open("plate");
+    let s = h.setup(json!({}));
+    let ends = |p: Value| {
+        let path = job::plan(&s, &op("contour", 1, p), &job::Start::default()).unwrap();
+        // The last full round: from its last level way on to the way off.
+        let z = path.moves.iter().map(|m| m.to()[2]).fold(f64::MAX, f64::min);
+        let low: Vec<[f64; 3]> = path.moves.iter().map(Move::to).filter(|p| (p[2] - z).abs() < 1e-9).collect();
+        (low[0], low[low.len() - 1], path)
+    };
+    // Climb milling runs clockwise around the part: along its front from right to left.
+    let base = json!({"tabs": 0, "starts": at(40.0, 0.0, 18.0), "through": 0.2});
+    let with = |more: Value| {
+        let mut p = base.clone();
+        more.as_object().unwrap().iter().for_each(|(k, v)| p[k.as_str()] = v.clone());
+        p
+    };
+    let close = |a: [f64; 3], x: f64, y: f64| assert!((a[0] - x - CORNER[0]).abs() < 0.01 && (a[1] - y - CORNER[1]).abs() < 0.01, "{a:?}, not {x} {y}");
+    let (on, off, _) = ends(with(json!({"lead_in": "Bogen", "lead_in_size": 4.0, "lead_out": "Gerade", "lead_out_size": 6.0, "lead_out_angle": 30.0})));
+    close(on, 44.0, -7.0);
+    close(off, 40.0 - 6.0 * 0.75_f64.sqrt(), -6.0);
+    let (on, off, _) = ends(with(json!({"lead_in": "Gerade", "lead_in_size": 5.0, "lead_in_angle": 0.0, "lead_out": "Bogen", "lead_out_size": 4.0, "lead_out_angle": 60.0, "overlap": 7.0})));
+    close(on, 45.0, -3.0);
+    close(off, 33.0 - 4.0 * 0.75_f64.sqrt(), -5.0);
+    let (on, off, _) = ends(with(json!({"lead_in": "Punkt", "lead_in_at": at(52.0, -11.0, 0.0), "lead_out": "Keine"})));
+    close(on, 52.0, -11.0);
+    close(off, 40.0, -3.0);
+    // Off the wall only: the cutter ramps down on the contour and still leaves at the start.
+    let (_, off, _) = ends(with(json!({"lead_out": "Gerade", "lead_out_size": 5.0})));
+    close(off, 40.0, -8.0);
+    // A way through the part is left out, and the operation says so.
+    let (_, _, path) = ends(with(json!({"lead_in": "Punkt", "lead_in_at": at(60.0, 60.0, 0.0)})));
+    assert!(path.warnings.iter().any(|w| w.contains("Anfahrt")), "{:?}", path.warnings);
+    assert!(job::plan(&s, &op("contour", 1, with(json!({"lead_in": "Punkt"}))), &job::Start::default()).is_err());
+}
+
+#[test]
+fn every_way_on_and_off_leaves_the_same_part() {
+    let mut h = open("plate");
+    let s = h.setup(json!({}));
+    let hole = json!([{"type": "face", "point": [105.0, 52.0, 6.0]}]);
+    // Only the part counts: what stands beside it is waste.
+    let inside = |p: [f64; 2]| {
+        let corner = [p[0].clamp(10.0, 110.0), p[1].clamp(10.0, 70.0)];
+        dist(p, corner) < 9.7
+    };
+    let seen = |ops: &[Value]| {
+        let stock = milled(&s, ops);
+        let mut out = Vec::new();
+        for j in 0..stock.ny {
+            for i in 0..stock.nx {
+                let c = stock.center(i, j);
+                let p = [c[0] - CORNER[0], c[1] - CORNER[1]];
+                let d = dist(p, [80.0, 45.0]);
+                if inside(p) && (d > 20.3 || d < 19.7 && d > 14.5) {
+                    out.push((p, stock.heights[j * stock.nx + i].max(s.model.bottom)));
+                }
+            }
+        }
+        out
+    };
+    let ops = |more: Value| {
+        let mut list = vec![op("contour", 1, json!({"tabs": 0, "picks": hole})), op("contour", 1, json!({"tabs": 0})), op("pocket", 1, json!({}))];
+        for o in &mut list {
+            more.as_object().unwrap().iter().for_each(|(k, v)| o["p"][k.as_str()] = v.clone());
+        }
+        list
+    };
+    let want = seen(&ops(json!({})));
+    let mut k = 0;
+    for way in ["Bogen", "Gerade", "Keine", "Automatisch"] {
+        for work in [job::TO_SIZE, job::BOTH] {
+            let (entry, direction) = [("Rampe", "Gleichlauf"), ("Senkrecht", "Gegenlauf"), ("Rampe", "Gegenlauf")][k % 3];
+            k += 1;
+            let p = json!({"work": work, "finish_passes": 2, "finish_down": if k % 2 == 0 { 0.0 } else { 5.0 }, "lead_in": way, "lead_out": way, "lead_in_angle": 70.0, "overlap": 2.0, "entry": entry, "direction": direction});
+            for ((q, a), (_, b)) in seen(&ops(p.clone())).iter().zip(&want) {
+                // On a wall, a cell may fall to either side.
+                let wall = || want.iter().any(|(o, c)| dist(*o, *q) < 0.4 && (b - c).abs() > 0.05);
+                assert!((a - b).abs() < 0.05 || wall(), "{a} and not {b} at {q:?}: {p}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ramps_and_plunges() {
+    let mut h = open("plate");
+    let s = h.setup(json!({"stock_side": 12.0}));
+    for kind in ["contour", "pocket"] {
+        for lead in ["Automatisch", "Bogen"] {
+            for (entry, steep) in [("Rampe", false), ("Senkrecht", true)] {
+                let path = job::plan(&s, &op(kind, 1, json!({"entry": entry, "ramp": 5.0, "lead_in": lead, "tabs": 0})), &job::Start::default()).unwrap();
+                let (mut at, mut plunges) = ([0.0, 0.0, 99.0], 0);
+                let mut cut = sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 400);
+                for m in &path.moves {
+                    let to = m.to();
+                    let run = match m {
+                        Move::Arc(_, c, cw, _) => cam::arc_seg(at, to, *c, *cw).len(),
+                        _ => dist([at[0], at[1]], [to[0], to[1]]),
+                    };
+                    let down = at[2] - to[2];
+                    if let Move::Line(_, f) | Move::Arc(_, _, _, f) = m {
+                        if down > 1e-6 && run < 1e-6 && cut.stands([to[0], to[1]], to[2] + 0.05) {
+                            // The cutter is as wide as this hole.
+                            plunges += usize::from(dist([to[0], to[1]], [58.0, 72.0]) > 0.1);
+                        }
+                        if down > 1e-6 && run > 1e-6 && !steep {
+                            assert!(down / run < 5.0_f64.to_radians().tan() * 1.02, "{kind} {lead}: {down} on {run}");
+                        }
+                        if down > 1e-6 {
+                            assert!(f * down / run.hypot(down) <= path.plunge * 1.01, "{kind} {lead} {entry}: too fast down");
+                        }
+                    }
+                    if !matches!(m, Move::Rapid(_)) && at[2] < 50.0 {
+                        let _ = cut.cut(&path.tool, &[Move::Line(at, 1.0), *m]);
+                    }
+                    at = to;
+                }
+                assert_eq!(plunges > 0, steep, "{kind} {lead} {entry}: {plunges} plunges");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_feed_unit_is_the_one_estlcam_is_set_to() {
+    let mut h = open("plate");
+    let feeds = |text: &str| -> Vec<f64> { text.lines().filter(|l| !l.starts_with('(')).filter_map(|l| l.split(" F").nth(1)).map(|v| v.parse().unwrap()).collect() };
+    h.go("setup", json!({}));
+    h.go("pocket", json!({"tool": "1", "feed": 1000, "plunge": 200}));
+    h.go("post", json!({"file": "minutes"}));
+    h.go("setup", json!({"op": "s1", "feed_unit": "mm/s"}));
+    h.go("post", json!({"file": "seconds"}));
+    let (a, b) = (feeds(&h.files["minutes.nc"]), feeds(&h.files["seconds.nc"]));
+    assert!(a.len() == b.len() && a.contains(&1000.0) && b.contains(&16.667), "{b:?}");
+    assert!(a.iter().zip(&b).all(|(a, b)| (a / 60.0 - b).abs() < 0.01));
+    assert!(h.files["minutes.nc"].contains("(Einheiten: mm und mm/min,") && h.files["seconds.nc"].contains("(Einheiten: mm und mm/s,"));
+    assert!(h.files["seconds.html"].contains("Vorschub mm/s"));
+}
+
+#[test]
+fn the_helix_of_adaptive_clearing_is_made_of_arcs() {
+    let mut h = open("plate");
+    let s = h.setup(json!({}));
+    let path = planned(&s, &[], &op("adaptive2d", 1, json!({"ramp": 3.0}))).unwrap();
+    let (mut at, mut turns) = ([0.0; 3], 0.0);
+    for m in &path.moves {
+        if let Move::Arc(to, c, cw, _) = m {
+            let seg = cam::arc_seg(at, *to, *c, *cw);
+            assert!(seg.sweep().abs() < 3.142, "half a circle at most: {}", seg.sweep());
+            if at[2] - to[2] > 1e-6 {
+                assert!(!cw, "climbing goes counter-clockwise");
+                assert!(((at[2] - to[2]) / seg.len() - 3.0_f64.to_radians().tan()).abs() < 1e-4);
+                turns += seg.sweep();
+            }
+        }
+        at = m.to();
+    }
+    assert!(turns > 6.0, "{turns}");
+}
+
+#[test]
+fn roughing_and_finishing_as_two_operations() {
+    let mut h = open("plate");
+    let s = h.setup(json!({}));
+    let rough = |kind: &str| op(kind, 1, json!({"work": job::ROUGH, "finish_stock": 0.4, "finish_passes": 2, "tabs": 0}));
+    let finish = |kind: &str| op(kind, 1, json!({"work": job::FINISH, "finish_stock": 0.4, "finish_passes": 2, "finish_feed": 333.0, "tabs": 0}));
+    // The front wall and the pocket's left wall, X 10.
+    let edge = |ops: &[Value]| {
+        let stock = milled(&s, ops);
+        let first = |x0: f64, dx: f64, y: f64, high: bool| (0..400).map(|k| x0 + dx * k as f64).find(|x| (height(&stock, *x, y) > 17.0) == high).unwrap();
+        (first(-3.0, 0.05, 40.0, true), first(12.0, -0.05, 30.0, true))
+    };
+    let (outer, inner) = edge(&[rough("contour"), rough("pocket")]);
+    assert!((outer + 0.8).abs() < 0.3 && (inner - 10.8).abs() < 0.3, "{outer} {inner}");
+    let (outer, inner) = edge(&[rough("contour"), rough("pocket"), finish("contour"), finish("pocket")]);
+    assert!(outer.abs() < 0.3 && (inner - 10.0).abs() < 0.3, "{outer} {inner}");
+    for kind in ["contour", "pocket"] {
+        let ready = job::start(&s, &[rough(kind)], &finish(kind));
+        let path = job::plan(&s, &finish(kind), &ready).unwrap();
+        assert!(!path.warnings.iter().any(|w| w.contains("volles Material")), "{kind}: {:?}", path.warnings);
+        assert!(path.moves.iter().any(|m| matches!(m, Move::Line(_, f) if *f == 333.0)));
+        let path = job::plan(&s, &finish(kind), &job::start(&s, &[], &finish(kind))).unwrap();
+        assert!(path.warnings.iter().any(|w| w.contains("volles Material")), "{kind}");
+    }
+}
+
+#[test]
+fn a_path_can_be_moved_off_or_into_the_part() {
+    let mut h = open("plate");
+    let s = h.setup(json!({}));
+    for offset in [-0.6, 0.6] {
+        for kind in ["pocket", "adaptive2d", "contour"] {
+            let p = json!({"offset": offset, "tabs": 0});
+            let stock = milled(&s, &[op(kind, 1, p)]);
+            let wall = if kind == "contour" {
+                -(0..400).map(|k| -4.0 + k as f64 * 0.05).find(|x| height(&stock, *x, 40.0) > 17.0).unwrap()
+            } else {
+                (0..400).map(|k| 13.0 - k as f64 * 0.05).find(|x| height(&stock, *x, 30.0) > 17.0).unwrap() - 10.0
+            };
+            assert!((wall - offset).abs() < 0.3, "{kind}: the wall is {wall} off for {offset}");
+        }
+    }
+    let deep = op("pocket", 1, json!({"offset": -3.0}));
+    assert!(job::plan(&s, &deep, &job::Start::default()).err().unwrap().contains("Versatz"));
+}
+
+#[test]
+fn a_design_of_the_first_version_keeps_its_finishing() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("pocket", json!({"tool": "1", "finish": true}));
+    h.go("post", json!({"file": "old"}));
+    h.go("edit", json!({"row": "o2"}));
+    let form = h.forms.last().unwrap().1.clone();
+    assert!(form["work"] == job::BOTH && form["finish"].is_null(), "{form}");
+    h.go("pocket", form);
+    h.go("post", json!({"file": "new"}));
+    assert_eq!(h.files["old.nc"].lines().skip(1).collect::<Vec<_>>(), h.files["new.nc"].lines().skip(1).collect::<Vec<_>>());
+}
+
+
+fn row_info(h: &Fake, id: &str) -> String {
+    h.rows.lines().find(|l| l.starts_with(&format!("{id}\t"))).unwrap_or_default().to_string()
+}
+
+const CSV_HEAD: &str = "Nummer;Name;Typ;Durchmesser;Schneidenlaenge;Schaft;Ausspannlaenge;Drehzahl;Vorschub";
+
+#[test]
+fn another_size_gets_its_own_material_data() {
+    let mut h = open("plate");
+    h.go("setup", json!({"material": "Weichholz"}));
+    h.go("copy", json!({"row": "1"}));
+    h.go("edit", json!({"row": "12"}));
+    let mut p = h.forms.pop().unwrap().1;
+    p["diameter"] = json!(2.0);
+    p["shank"] = json!(2.0);
+    h.go("tool", p);
+    h.go("contour", json!({"tool": "12"}));
+    h.go("post", json!({"file": "x"}));
+    let deepest: Vec<f64> = h.files["x.nc"].lines().filter(|l| ["G01", "G02", "G03"].contains(&&l[..3])).filter_map(|l| l.split_whitespace().find_map(|w| w.strip_prefix('Z'))).map(|z| z.parse().unwrap()).collect();
+    let step = deepest.windows(2).map(|w| w[0] - w[1]).fold(0.0, f64::max);
+    assert!(step <= 1.01, "{step} mm at once with a 2 mm cutter");
+}
+
+#[test]
+fn a_csv_without_lengths_is_refused() {
+    let mut h = open("plate");
+    h.csv = "Nummer;Name;Typ;Durchmesser\r\n2;Neu;Schaftfräser;3\r\n".into();
+    h.refuse("tool-import", json!({}));
+    h.csv = format!("{CSV_HEAD}\r\n2;Neu;Schaftfräser;3;;3;;18000;400\r\n").into();
+    assert!(h.refuse("tool-import", json!({})).starts_with("Zeile 2:"));
+}
+
+#[test]
+fn a_csv_row_needs_number_type_and_diameter() {
+    for row in [";Ohne;Schaftfräser;2;8;2;30;18000;400", "5;X;Bohrer;;30;5;40;5000;300", "8;X;;5;20;5;30;18000;400"] {
+        let done = library::from_csv(&format!("{CSV_HEAD}\r\n{row}\r\n"));
+        assert!(done.as_ref().is_err_and(|e| e.starts_with("Zeile 2:")), "{row}: {done:?}");
+    }
+}
+
+#[test]
+fn a_thousands_separator_is_no_decimal_point() {
+    for row in ["7;T;Schaftfräser;6;20;6;30;18.000;1200", "7;T;Schaftfräser;6;20;6;30;18000;1.200"] {
+        let done = library::from_csv(&format!("{CSV_HEAD}\r\n{row}\r\n"));
+        assert!(done.as_ref().map_or(true, |t| t[0]["rpm"] == json!(18000.0) && t[0]["feed"] == json!(1200.0)), "{row}: {done:?}");
+    }
+}
+
+#[test]
+fn a_number_in_use_is_not_given_away() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("contour", json!({"tool": "3"}));
+    h.go("delete", json!({"row": "3"}));
+    h.go("catalog", json!({"kind": "Schaftfräser", "size": "Schaftfräser 10 mm"}));
+    h.go("recalc", json!({}));
+    assert_eq!(h.doc["setups"][0]["ops"][0]["tool"]["name"], "Schaftfräser 8 mm");
+    // Another cutter under the same number is said.
+    let mut t = tool(1);
+    t["number"] = json!(3);
+    h.go("tool", t);
+    h.go("recalc", json!({}));
+    assert!(h.rows.contains("(!) T3") && h.rows.contains("Schaftfräser 8 mm"), "{}", h.rows);
+}
+
+#[test]
+fn setups_do_not_share_a_default_file() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("setup", json!({}));
+    h.go("contour", json!({"tool": "1"}));
+    h.go("post", json!({}));
+    let first = h.files["Setup 2.nc"].clone();
+    h.go("delete", json!({"row": "s1"}));
+    h.go("setup", json!({}));
+    h.go("drill", json!({"tool": "9"}));
+    h.go("post", json!({}));
+    assert_eq!(h.files["Setup 2.nc"], first);
+}
+
+#[test]
+fn a_broken_setup_leaves_the_others_alone() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("contour", json!({"tool": "1"}));
+    h.go("setup", json!({}));
+    h.go("contour", json!({"tool": "1"}));
+    h.go("drill", json!({"tool": "9"}));
+    h.doc["setups"][0]["p"]["side"] = json!("none"); // cannot be read any more
+    h.go("recalc", json!({}));
+    assert!(row_info(&h, "o2").contains("Fehler") && !row_info(&h, "o4").contains("Fehler"), "{}", h.rows);
+    h.go("delete", json!({"row": "o4,o5"}));
+}
+
+#[test]
+fn rows_that_are_gone_do_not_block_a_button() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    (0..3).for_each(|_| drop(h.go("drill", json!({"tool": "9"}))));
+    h.go("delete", json!({"row": "o2"}));
+    h.go("up", json!({"row": "o2,o4"}));
+    assert_eq!(h.doc["setups"][0]["ops"][0]["id"], "o4");
+    let before = h.doc.clone();
+    h.refuse("down", json!({"row": "o3,o4"}));
+    assert_eq!(h.doc, before);
+}
+
+#[test]
+fn a_copy_is_calculated() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("adaptive2d", json!({"tool": "1"}));
+    h.go("copy", json!({"row": "o2"}));
+    assert!(row_info(&h, "o3").contains("kein Material mehr"), "{}", h.rows);
+    assert!(h.refuse("post", json!({"file": "x"})).contains("2D-Adaptiv Kopie"));
+}
+
+#[test]
+fn a_form_of_a_deleted_operation_is_refused() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("pocket", json!({"tool": "1"}));
+    h.go("edit", json!({"row": "o2"}));
+    let p = h.forms.pop().unwrap().1;
+    h.go("delete", json!({"row": "o2"}));
+    h.go("setup", json!({}));
+    h.go("drill", json!({"tool": "9"}));
+    let before = h.doc.clone();
+    h.refuse("contour", json!({"op": "o5", "tool": "1"}));
+    assert_eq!(h.doc, before);
+    h.refuse("pocket", p);
+    h.refuse("setup", json!({"op": "s99"}));
+    assert_eq!(h.doc, before);
+}
+
+#[test]
+fn a_setup_s_remarks_are_renewed() {
+    let mut h = open("plate");
+    h.go("setup", json!({"side": "-Z"}));
+    let rows = h.rows.clone();
+    assert!(rows.contains("Hinweis"));
+    h.doc["setups"][0]["note"] = json!("Hinweis: alt");
+    h.go("recalc", json!({}));
+    assert_eq!(h.rows, rows);
+}
+
+#[test]
+fn two_setups_of_one_name_need_a_file_name() {
+    let mut h = open("plate");
+    for _ in 0..2 {
+        h.go("setup", json!({"name": "Oben"}));
+        h.go("contour", json!({"tool": "1"}));
+    }
+    assert!(h.refuse("post", json!({})).contains("Dateinamen"));
+    h.go("post", json!({"file": "zwei"}));
+}
+
+#[test]
+fn a_rapid_move_needs_room_for_the_whole_cutter() {
+    let t = library::read(&tool(1)).unwrap();
+    let mut s = sim::Stock::new([0.0, 0.0, 40.0, 40.0], 0.0, 10.0, 0.0, 400);
+    s.disc([20.0, 20.0], 1.0, 0.0);
+    assert!(s.cut(&t, &[Move::Rapid([20.0, 20.0, 15.0]), Move::Rapid([20.0, 20.0, 1.0])]).is_err());
+    // A hole of its own width is free.
+    s.disc([20.0, 20.0], 3.0, 0.0);
+    s.cut(&t, &[Move::Rapid([20.0, 20.0, 15.0]), Move::Rapid([20.0, 20.0, 1.0])]).unwrap();
+    let mut h = open("plate");
+    h.go("setup", json!({"zero_z": "Modell Oberseite"}));
+    h.go("drill", json!({"tool": "8", "picks": [{"type": "face", "point": [47, 72, 17]}]}));
+    h.go("contour", json!({"tool": "1", "picks": [{"type": "face", "point": [43.5, 72, 10]}]}));
+    // The counterbore is only drilled in its middle: the contour below it starts at the top.
+    h.go("post", json!({"file": "a"}));
+    let text = h.files["a.nc"].split("(2D-Kontur)").nth(1).unwrap().to_string();
+    assert!(text.lines().filter(|l| l.starts_with("G00")).all(|l| !l.contains("Z-")), "{text}");
+}
+
+#[test]
+fn a_thin_rim_is_no_place_to_touch_off() {
+    for (side, warned) in [(0.0, true), (0.4, true), (5.0, false)] {
+        let mut h = open("plate");
+        h.go("setup", json!({"stock_top": 1.5, "stock_side": side}));
+        h.go("adaptive3d", json!({"tool": "3", "area": "Nur über dem Modell", "floor_stock": 0, "fine_down": 0.5}));
+        h.go("contour", json!({"tool": "1"}));
+        let w = h.go("post", json!({"file": "a"}))["warnings"].to_string();
+        assert_eq!(w.contains("Antasten"), warned, "side {side}: {w}");
+    }
+}
+
+#[test]
+fn another_number_of_flutes_is_another_cutter() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("pocket", json!({"tool": "1"}));
+    let mut t = tool(1);
+    t["old"] = json!("1");
+    t["name"] = json!("Renamed");
+    h.go("tool", t.clone());
+    h.go("contour", json!({"tool": "1"}));
+    // A new name alone is still the same cutter.
+    h.go("post", json!({"file": "a"}));
+    t["flutes"] = json!(1);
+    h.go("tool", t);
+    h.go("contour", json!({"op": "o3", "tool": "1"}));
+    assert!(h.refuse("post", json!({"file": "b"})).contains("nicht dasselbe Werkzeug"));
+    h.go("recalc", json!({}));
+    h.go("post", json!({"file": "b"}));
+}
+
+#[test]
+fn a_setup_does_not_replace_another_one_s_program() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("setup", json!({}));
+    h.go("delete", json!({"row": "s1"}));
+    h.go("setup", json!({"zero_z": "Unterseite"}));
+    let names: Vec<Value> = array_of(&h.doc["setups"]).iter().map(|s| s["name"].clone()).collect();
+    assert_ne!(names[0], names[1]);
+    // The same name given twice: a file name is asked for, or the files differ.
+    h.go("setup", json!({"op": "s4", "name": "Setup 2", "zero_z": "Unterseite"}));
+    h.go("contour", json!({"setup": "s2", "tool": "1"}));
+    h.go("contour", json!({"setup": "s4", "tool": "1"}));
+    let _ = app::execute(&mut h, "post", &json!({"setup": "s2"}));
+    let before = h.files.clone();
+    let _ = app::execute(&mut h, "post", &json!({"setup": "s4"}));
+    assert!(before.iter().all(|(k, v)| h.files[k] == *v), "{:?}", h.files.keys());
+}
+
+#[test]
+fn no_feed_is_written_as_zero() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.refuse("contour", json!({"tool": "1", "feed": 0.4}));
+    h.refuse("contour", json!({"tool": "1", "plunge": 0.4}));
+    // Adaptive clearing slows down in tight corners.
+    h.go("adaptive2d", json!({"tool": "1", "feed": 1, "plunge": 1}));
+    h.go("post", json!({"file": "a"}));
+    assert!(!h.files["a.nc"].contains(" F0\r\n"));
+}
+
+#[test]
+fn a_change_after_facing_says_where_to_touch_off() {
+    let mut h = open("plate");
+    h.go("setup", json!({"stock_top": 1.5, "zero_z": "Modell Oberseite"}));
+    h.go("face", json!({"tool": "3"}));
+    h.go("pocket", json!({"tool": "1"}));
+    let w = h.go("post", json!({"file": "a"}))["warnings"].to_string();
+    assert!(w.contains("Wechsel auf T1") && w.contains("weggefräst"), "{w}");
+}
+
+#[test]
+fn a_changed_tool_that_left_the_library_has_a_way_out() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("pocket", json!({"tool": "1"}));
+    let mut t = tool(1);
+    t["reach"] = json!(30);
+    t["old"] = json!("1");
+    h.go("tool", t);
+    h.go("contour", json!({"tool": "1"}));
+    h.go("delete", json!({"row": "1"}));
+    h.go("recalc", json!({}));
+    let why = h.refuse("post", json!({"file": "a"}));
+    assert!(why.contains("zuordnen") && !why.contains("Neu berechnen"), "{why}");
+    h.go("assign", json!({"which": "tool:1", "tool": "3"}));
+    h.go("post", json!({"file": "a"}));
+}
+
+fn face_at(x: f64, y: f64, z: f64) -> Value {
+    json!([{"type": "face", "point": [x, y, z]}])
+}
+
+/// Where a path goes below a height: the middle of each hole.
+fn holes(path: &job::Path, z: f64) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = path.moves.iter().map(Move::to).filter(|p| p[2] < z).map(|p| [p[0].round(), p[1].round()]).collect();
+    out.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    out.dedup();
+    out
+}
+
+#[test]
+fn chamfers_and_roundings_hide_no_pocket() {
+    let s = open("board").setup(json!({}));
+    let find = |x: f64, y: f64, z: f64, kind: model::Kind| s.model.features.iter().find(|f| f.kind == kind && (f.to - z).abs() < 0.01 && f.contour.contains([x, y])).unwrap_or_else(|| panic!("{x} {y} {z}"));
+    let close = |l: &Loop, area: f64| assert!((l.area() - area).abs() < 0.3, "{} and not {area}", l.area());
+    // Its rim chamfered past the middle of its depth; its floor rounded; an island tapered.
+    close(&find(55.0, 20.0, 14.0, model::Kind::Pocket).contour, 600.0);
+    close(&find(95.0, 20.0, 12.0, model::Kind::Pocket).contour, 26.0 * 16.0);
+    let around = find(45.0, 45.0, 10.0, model::Kind::Pocket);
+    assert_eq!(around.islands.len(), 1);
+    close(&around.islands[0], 36.0 * std::f64::consts::PI);
+    // A dowel hole in the edge does not take the outline.
+    close(&find(130.0, 5.0, 0.0, model::Kind::Outline).contour, 16000.0);
+    // Deburred below, a hole is still one.
+    let path = planned(&s, &[], &op("drill", 9, json!({}))).unwrap();
+    assert_eq!(holes(&path, 0.0), [[20.0, 20.0], [20.0, 50.0], [20.0, 75.0]]);
+    planned(&s, &[], &op("contour", 1, json!({}))).unwrap();
+}
+
+#[test]
+fn a_hole_s_rim_in_a_floor_means_the_hole() {
+    let s = open("board").setup(json!({}));
+    let path = planned(&s, &[], &op("drill", 9, json!({"picks": [{"type": "edge", "point": [24.0, 20.0, 12.0]}]}))).unwrap();
+    assert!(!holes(&path, 0.0).is_empty(), "it is not drilled through");
+    // The floor around it still means the counterbore.
+    let path = planned(&s, &[], &op("contour", 1, json!({"picks": face_at(26.0, 20.0, 12.0)}))).unwrap();
+    assert!(path.moves.iter().all(|m| m.to()[2] > 11.9));
+}
+
+#[test]
+fn a_wall_picked_beside_its_curve_is_found() {
+    let s = open("plate").setup(json!({}));
+    // In the middle of a facet of the app's picture of the D40 cut-out.
+    let a = 0.3_f64;
+    let p = json!([{"type": "face", "point": [85.0 + 19.86 * a.cos(), 52.0 + 19.86 * a.sin(), 9.0]}]);
+    planned(&s, &[], &op("contour", 1, json!({"picks": p}))).unwrap();
+}
+
+#[test]
+fn an_island_can_be_finished_alone() {
+    let s = open("board").setup(json!({}));
+    let rough = op("pocket", 1, json!({"wall_stock": 1.0}));
+    let path = planned(&s, std::slice::from_ref(&rough), &op("contour", 1, json!({"picks": face_at(71.0, 60.0, 11.0)}))).unwrap();
+    let low: Vec<f64> = path.moves.iter().map(Move::to).filter(|p| p[2] < 10.1).map(|p| dist([p[0], p[1]], [65.0, 60.0])).collect();
+    assert!(!low.is_empty() && low.iter().all(|d| *d > 8.95 && *d < 14.0), "{low:?}");
+    assert!(path.moves.iter().all(|m| m.to()[2] > 9.99));
+}
+
+#[test]
+fn roughing_above_the_part_alone() {
+    for name in ["board", "curved"] {
+        let mut h = open(name);
+        let s = h.setup(json!({"stock_top": 2.0}));
+        for number in [1, 3] {
+            planned(&s, &[], &op("rough", number, json!({"area": "Nur über dem Modell"}))).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_faced_sheet_may_still_have_its_allowance() {
+    let s = open("plate").setup(json!({"stock_top": 6.0}));
+    let ops = [op("face", 1, json!({"floor_stock": 0.9})), op("contour", 1, json!({"step_down": 3.0, "tabs": 0}))];
+    let path = planned(&s, &ops[..1], &ops[1]).unwrap();
+    let first = path.moves.iter().map(|m| m.to()[2]).filter(|z| *z < s.model.top + 0.9 - 1e-6).fold(f64::MIN, f64::max);
+    assert!(first >= s.model.top + 0.9 - 3.0 - 1e-6);
+    let full = path.moves.windows(2).filter(|w| dist([w[0].to()[0], w[0].to()[1]], [w[1].to()[0], w[1].to()[1]]) > 20.0 && matches!(w[1], Move::Line(..))).map(|w| w[1].to()[2]).fold(f64::MIN, f64::max);
+    assert!(full >= s.model.top + 0.9 - 3.0 - 1e-6, "the first round is at {full}");
+    milled(&s, &ops);
+}
+
+#[test]
+fn a_cutter_that_does_not_fit_everywhere_is_said_and_not_chosen() {
+    let mut h = open("board");
+    h.go("setup", json!({}));
+    // The slot is 4 mm wide: only the 3 mm cutter gets in.
+    let big = h.go("rough", json!({"tool": "3", "wall_stock": 0}));
+    assert!(big["warnings"].to_string().contains("Engstellen"), "{big}");
+    // A pocket with a channel for the 3 mm cutter and a nick for none.
+    let p = json!({"tool": "auto", "picks": face_at(110.0, 70.0, 12.0)});
+    assert_eq!(h.go("pocket", p)["tool"], 2);
+}
+
+#[test]
+fn drills_fit_their_holes() {
+    let mut h = open("board");
+    h.go("setup", json!({}));
+    let done = h.go("drill", json!({"tool": "auto", "picks": face_at(153.5, 90.0, 9.0)}));
+    assert!(done["tool"] == 8 && done["warnings"].to_string().contains("zu klein"), "{done}");
+    // Marking holes is for the spot drill.
+    assert_eq!(h.go("drill", json!({"tool": "auto", "mode": "Zentrieren"}))["tool"], 10);
+}
+
+#[test]
+fn holes_in_a_floor_that_is_not_cut_yet() {
+    for mode in ["Zentrieren", "Bohren"] {
+        let mut h = open("board");
+        h.go("setup", json!({}));
+        h.go("drill", json!({"tool": if mode == "Bohren" { "9" } else { "10" }, "mode": mode}));
+        h.go("pocket", json!({"tool": "1", "picks": face_at(26.0, 20.0, 12.0)}));
+        h.go("post", json!({"file": "a"}));
+        // Afterwards it starts from the floor again.
+        h.go("up", json!({"row": "o3"}));
+        h.go("post", json!({"file": "b"}));
+        assert!(mode != "Bohren" || h.files["b.nc"].lines().count() < h.files["a.nc"].lines().count());
+    }
+}
+
+#[test]
+fn the_browser_follows_undo_and_redo() {
+    let mut h = open("plate");
+    h.go("setup", json!({"stock_top": 1.0}));
+    h.go("face", json!({}));
+    let names = |h: &Fake| (0..9).map_while(|i| h.cells.get(&format!("browser/ops/{i}/name")).cloned()).collect::<Vec<_>>();
+    let mut states = vec![(h.doc.clone(), h.rows.clone(), names(&h))];
+    h.go("contour", json!({}));
+    states.push((h.doc.clone(), h.rows.clone(), names(&h)));
+    h.go("delete", json!({"row": "o2,o3"}));
+    states.push((h.doc.clone(), h.rows.clone(), names(&h)));
+    // The host tells the plugin about its own changes as well.
+    let refresh = |h: &mut Fake| h.go("refresh", json!({"design": {"document_id": "d", "revision": format!("ab:{}", h.state)}}));
+    refresh(&mut h);
+    assert_eq!(names(&h), ["Setup 1"]);
+    for k in [1, 0, 1, 2, 0, 2] {
+        let (doc, rows, seen) = states[k].clone();
+        (h.doc, h.rows) = (doc, rows);
+        h.state += 2;
+        refresh(&mut h);
+        let shown = names(&h);
+        assert_eq!(shown[..seen.len()], seen);
+        assert!(shown[seen.len()..].iter().all(String::is_empty), "{shown:?}");
+        // An emptied row must not stand for a tool or an operation.
+        for i in seen.len()..shown.len() {
+            let id = h.cells[&format!("browser/ops/{i}/id")].clone();
+            assert!(h.refuse("delete", json!({"row": id})).contains("gibt es nicht mehr"));
+        }
+    }
+    h.go("setup", json!({}));
+    refresh(&mut h);
+    assert!(names(&h).iter().all(|n| !n.is_empty()));
+    // Nothing is open.
+    h.rows.clear();
+    h.doc = Value::Null;
+    h.go("refresh", json!({"design": null}));
 }

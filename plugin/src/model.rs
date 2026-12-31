@@ -57,6 +57,8 @@ pub enum Kind {
     Outline,
     Cutout,
     Pocket,
+    /// What stands in a pocket, to be cut around. Only made where one is picked.
+    Island,
 }
 
 /// Something to cut. Heights are the model's, along the spindle axis.
@@ -247,11 +249,16 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
 
     // Levels: the heights of the flat faces square to the spindle.
     let (mut up, mut down) = (Vec::new(), Vec::new());
+    // Faces that may run smoothly into a floor.
+    let mut curved: Vec<String> = Vec::new();
     // Slopes: the face's name, and its angle to the spindle.
     let mut slopes: Vec<(String, f64)> = Vec::new();
     let upright = |v: &Value| p3(v).map(|a| frame.map(a)).is_some_and(|a| a[2].abs() > 1.0 - 1e-7);
     for f in list(&faces["faces"]) {
         let name = f["name"].as_str().unwrap_or_default().to_string();
+        if f["surface_type"] != "plane" && !upright(&f["cylinder"]["axis"]) && !upright(&f["cone"]["axis"]) {
+            curved.push(name.clone());
+        }
         if let Some(n) = p3(&f["plane_normal"]).map(|n| frame.map(n)) {
             let at = p3(&f["point"]).or_else(|| p3(&f["centroid"])).map(|p| frame.map(p)[2]);
             match at {
@@ -304,26 +311,39 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
     let slabs: Vec<Slab> = levels.windows(2).map(slab).collect();
 
     let probe = (3.0 * tolerance).max(0.05);
-    let beside = |s: &Seg, side: f64| {
+    // A point to the left of a segment, or with a negative distance to the right.
+    let beside = |s: &Seg, by: f64| {
         let t = s.tangent(0.5);
-        add(s.at(0.5), [-t[1], t[0]], side * probe)
+        add(s.at(0.5), [-t[1], t[0]], by)
     };
-    // Whether each slab, from below, has material there.
+    // Whether each slab, from below, has material there, in the middle of its height.
     let column = |p: P2| slabs.iter().map(|s| s.solid(p)).collect::<Vec<_>>();
 
     let mut features: Vec<Feature> = Vec::new();
     // Where deeper features enter a floor: (height, loop).
     let mut rims: Vec<(f64, Loop)> = Vec::new();
     for (l, &z) in levels.iter().enumerate().take(levels.len() - 1) {
+        // Just above and just below the level: further away a chamfer or a rounding may have moved
+        // the walls.
+        let close = |s: &Slab| 0.02_f64.min((s.hi - s.lo) / 2.0);
+        let above = Slab { lo: z, hi: z, edges: mesh.slice(z + close(&slabs[l])) };
+        let below = l.checked_sub(1).map(|k| Slab { lo: z, hi: z, edges: mesh.slice(z - close(&slabs[k])) });
+        let near = |p: P2| (above.solid(p), below.as_ref().is_some_and(|b| b.solid(p)));
+        // How far from the edge its two sides differ. A rounding rises slowly from its floor.
+        let reach = |s: &Seg, curved: bool| {
+            let mut tries = [probe, 0.3, 0.6, 1.2].into_iter().take(if curved { 4 } else { 1 });
+            tries.find(|d| near(beside(s, *d)) != near(beside(s, -d)))
+        };
         let mut pieces: Vec<Vec<Seg>> = Vec::new();
-        for Edge(a, m, b, at, len, _) in flat_edges.iter().filter(|e| (e.3 - z).abs() < EPS) {
+        for Edge(a, m, b, at, len, name) in flat_edges.iter().filter(|e| (e.3 - z).abs() < EPS) {
             let Some(segs) = edge_segs(*a, *m, *b, *len).or_else(|| mesh.trace(*a, *m, *b, *at, *len)) else {
                 issue(format!("eine Kontur auf Höhe {z:.2} mm konnte nicht gelesen werden"));
                 continue;
             };
             // An edge inside one flat area separates nothing.
             let s = &segs[segs.len() / 2];
-            if column(beside(s, 1.0)) != column(beside(s, -1.0)) {
+            let own = |c: &String| faces_of(name).iter().any(|f| f == c || f.strip_prefix(c.as_str()).is_some_and(|r| r.starts_with([' ', '#'])));
+            if reach(s, curved.iter().any(own)).is_some() {
                 pieces.push(segs);
             }
         }
@@ -335,10 +355,12 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
         let mut islands: Vec<Loop> = Vec::new();
         for contour in loops {
             let Some(longest) = contour.0.iter().max_by(|a, b| a.len().total_cmp(&b.len())) else { continue };
-            let inside = column(beside(longest, 1.0));
+            let by = reach(longest, true).unwrap_or(probe);
+            let inside = column(beside(longest, by));
+            let (over, under) = near(beside(longest, by));
             let mut feature = Feature { kind: Kind::Pocket, open: vec![false; contour.0.len()], islands: vec![], from: top, to: z, contour };
-            if l == 0 && inside[0] {
-                if feature.contour.0.iter().any(|s| column(beside(s, -1.0)).contains(&true)) {
+            if l == 0 && over {
+                if feature.contour.0.iter().any(|s| column(beside(s, -reach(s, true).unwrap_or(probe))).contains(&true)) {
                     issue("der Körper ist oben breiter als unten (Hinterschnitt)".into());
                 }
                 feature.kind = Kind::Outline;
@@ -348,14 +370,14 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
             } else if l == 0 {
                 feature.kind = Kind::Cutout;
                 found.push(feature);
-            } else if inside[l] {
+            } else if over {
                 islands.push(feature.contour);
-            } else if !inside[l - 1] {
+            } else if !under {
                 rims.push((z, feature.contour));
             } else if inside[l..].contains(&true) {
                 issue(format!("eine Fläche auf Höhe {z:.2} mm liegt unter Material (Hinterschnitt)"));
             } else {
-                feature.open = feature.contour.0.iter().map(|s| !column(beside(s, -1.0))[l]).collect();
+                feature.open = feature.contour.0.iter().map(|s| !near(beside(s, -reach(s, true).unwrap_or(probe))).0).collect();
                 found.push(feature);
             }
         }
@@ -369,13 +391,18 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
         }
         features.extend(found);
     }
+    if !features.iter().any(|f| f.kind == Kind::Outline) {
+        issue("unten ist keine ebene Fläche, von der eine Außenkontur ausgeht".into());
+    }
 
-    // Blind holes with a drill point have no flat floor: they come from the hole list.
+    // Blind holes with a drill point have no flat floor, and a chamfer at the lower end hides a
+    // through hole: they come from the hole list.
     for h in list(&holes["holes"]) {
         let (Some(c), Some(axis)) = (p3(&h["center"]), p3(&h["axis"])) else { continue };
         let (c, axis) = (frame.map(c), frame.map(axis));
         let (r, depth) = (num(&h["diameter"]) / 2.0, num(&h["depth"]));
-        if h["through"] == true || axis[2] > -1.0 + 1e-7 || !(r > 0.0 && depth > 0.0) {
+        let through = h["through"] == true;
+        if (if through { axis[2].abs() } else { -axis[2] }) < 1.0 - 1e-7 || !(r > 0.0 && depth > 0.0) {
             continue;
         }
         let known = |f: &Feature| f.contour.circle().is_some_and(|(k, q)| dist(k, flat(c)) < 0.01 && (q - r).abs() < 0.01);
@@ -384,7 +411,12 @@ fn read_body(run: &mut Run, body: &str, frame: Frame) -> Result<Model, String> {
         }
         let (a, b) = ([c[0] - r, c[1]], [c[0] + r, c[1]]);
         let contour = Loop(vec![Seg { a, b, bulge: 1.0 }, Seg { a: b, b: a, bulge: 1.0 }]);
-        features.push(Feature { kind: Kind::Pocket, open: vec![false; 2], islands: vec![], from: top, to: c[2] - depth, contour });
+        if through && contour.points(0.1).iter().any(|p| column(add(flat(c), sub(*p, flat(c)), 1.0 - probe / r)).contains(&true)) {
+            issue(format!("ein Loch D{:.2} ist von oben nicht frei", 2.0 * r));
+            continue;
+        }
+        let (kind, to) = if through { (Kind::Cutout, bottom) } else { (Kind::Pocket, c[2] - depth) };
+        features.push(Feature { kind, open: vec![false; 2], islands: vec![], from: top, to, contour });
     }
     let mut chamfers: Vec<Chamfer> = Vec::new();
     // Neighbouring slopes of one height and angle make one chamfer.

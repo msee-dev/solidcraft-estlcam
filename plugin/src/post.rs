@@ -1,9 +1,11 @@
 //! Writes movements as a CNC program for Estlcam's controller.
 //!
-//! Estlcam documents a small set (estlcam.de, "CNC Programme"): G00 to G03, one G and one M word
-//! per line, every G word written out, arcs with I and J from the start point, no cycles. Tool
-//! changes follow Estlcam 12: `M06 T1 (name)`, or M00 where the controller should only stop. The
-//! spindle is off at a change. All coordinates are absolute, in mm.
+//! Estlcam documents a small set (estlcam.de, "Requirements for CNC programs"): G00 to G03, one G
+//! or M word per line, every G word written out, arcs in X and Y with I and J from the start point
+//! and less than a full circle, which may change Z on the way, no cycles. Tool changes follow
+//! Estlcam 12: `M06 T1 (name)`, or M00 where the controller should only stop. The spindle is off at
+//! a change. All coordinates are absolute, in mm. Estlcam reads F in the unit of its own setting,
+//! mm/min or mm/s, so the program has to match that.
 
 use crate::cam::{arc_seg, Move, Tool};
 use crate::geom::P2;
@@ -50,7 +52,7 @@ pub fn minutes(moves: &[Move]) -> f64 {
         sum += match m {
             Move::Rapid(_) => way / RAPID,
             Move::Line(_, f) => way / f,
-            Move::Arc(_, c, cw, f) => arc_seg(from, to, *c, *cw).len() / f,
+            Move::Arc(_, c, cw, f) => arc_seg(from, to, *c, *cw).len().hypot(to[2] - from[2]) / f,
         };
     }
     sum
@@ -70,10 +72,17 @@ pub struct Frame {
     pub safe: f64,
     pub change: f64,
     pub stop: bool,
+    /// Whether F is in mm/s, and not in mm/min.
+    pub seconds: bool,
+}
+
+/// The unit of F, for people.
+pub fn unit(seconds: bool) -> &'static str {
+    if seconds { "mm/s" } else { "mm/min" }
 }
 
 pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> String {
-    let Frame { zero, safe, change, stop } = *frame;
+    let Frame { zero, safe, change, stop, seconds } = *frame;
     let mut text = String::new();
     let mut line = |s: String| {
         text.push_str(&s);
@@ -83,6 +92,7 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> St
     for note in notes {
         line(format!("({})", plain(note)));
     }
+    line(format!("(Einheiten: mm und {}, so muss es auch in Estlcam eingestellt sein)", unit(seconds)));
     let mut tool = None;
     let mut rpm = 0;
     let mut at: Option<[f64; 3]> = None;
@@ -107,6 +117,7 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> St
         }
         line(format!("({})", plain(op.name)));
         for m in op.moves {
+            let feed = |f: &f64| if seconds { format!("F{}", n(f.max(1.0) / 60.0)) } else { format!("F{:.0}", f.max(1.0)) };
             let to = m.to();
             let p = [to[0] - zero[0], to[1] - zero[1], to[2] - zero[2]];
             let mut words = String::new();
@@ -124,7 +135,7 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> St
                 }
                 Move::Line(_, f) => {
                     if !words.is_empty() {
-                        line(format!("G01{words} F{f:.0}"));
+                        line(format!("G01{words} {}", feed(f)));
                     }
                 }
                 Move::Arc(_, c, cw, f) => {
@@ -133,8 +144,10 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> St
                         // Too flat or too small for the rounding of an arc's centre.
                         let count = crate::geom::chords(&seg, 0.005);
                         for i in 1..=count {
-                            let q = seg.at(i as f64 / count as f64);
-                            line(format!("G01 X{} Y{} F{f:.0}", n(q[0] - zero[0]), n(q[1] - zero[1])));
+                            let t = i as f64 / count as f64;
+                            let q = seg.at(t);
+                            let z = from[2] + (to[2] - from[2]) * t - zero[2];
+                            line(format!("G01 X{} Y{} Z{} {}", n(q[0] - zero[0]), n(q[1] - zero[1]), n(z), feed(f)));
                         }
                     } else {
                         // The centre is given from the start point as it was rounded.
@@ -142,7 +155,9 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> St
                         let start: P2 = [round(from[0] - zero[0]), round(from[1] - zero[1])];
                         let (i, j) = (c[0] - zero[0] - start[0], c[1] - zero[1] - start[1]);
                         let g = if *cw { "G02" } else { "G03" };
-                        line(format!("{g} X{} Y{} I{} J{} F{f:.0}", n(p[0]), n(p[1]), n(i), n(j)));
+                        // A helix, where the height changes.
+                        let z = if n(from[2] - zero[2]) != n(p[2]) { format!(" Z{}", n(p[2])) } else { String::new() };
+                        line(format!("{g} X{} Y{}{z} I{} J{} {}", n(p[0]), n(p[1]), n(i), n(j), feed(f)));
                     }
                 }
             }

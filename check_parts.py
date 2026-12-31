@@ -61,6 +61,32 @@ def two(x, y):
     return z
 
 
+def boxes(x0, y0, x1, y1):
+    return [(x0, y0), (x0, y1), (x1, y0), (x1, y1)]
+
+
+def keyhole(x, y):
+    z = np.zeros_like(x)
+    z[rounded(x, y, 10, 10, 50, 50, 0) | rounded(x, y, 50, 26.85, 90, 33.15, 0)] = -16
+    z[~rounded(x, y, 0, 0, 100, 60, 0)] = -20
+    return z
+
+
+def step(x, y):
+    z = np.zeros_like(x)
+    z[rounded(x, y, 10, 10, 50, 50, 0)] = -6
+    z[rounded(x, y, 60, 10, 72, 50, 0)] = -10
+    z[disc(x, y, 30, 30, 9) | ~rounded(x, y, 0, 0, 80, 60, 0)] = -20
+    return z
+
+
+# Sharp corners of pockets, where a round cutter leaves something.
+CORNERS = {
+    upright: boxes(10, 10, 40, 30),
+    keyhole: boxes(10, 10, 50, 50) + boxes(50, 26.85, 90, 33.15),
+    step: boxes(10, 10, 50, 50) + boxes(60, 10, 72, 50),
+}
+
 MILL = {"tool": "1", "step_down": 3}
 SMALL = {"tool": "20", "step_down": 1.5}
 LONG = {"number": 20, "name": "Schaft 3 lang", "kind": "Schaftfräser", "diameter": 3, "flute_length": 20, "shank": 3, "reach": 25}
@@ -72,7 +98,7 @@ WALL = [{"type": "face", "point": [15, 37, 15]}, {"type": "face", "point": [115,
 # name, design, setup, operations, size, part, loose pieces (x, y, radius), smallest cutter
 jobs = [
     ("plate D6", "plate", {}, [("pocket", MILL), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
-    ("plate finished", "plate", {"stock_top": 1.5}, [("face", MILL), ("pocket", {**MILL, "finish": True}), ("contour", {**CUTOUT, "finish": True, "picks": BIG_WALL}), ("contour", {**CUTOUT, "finish": True})], (120, 80, 18), plate, SLUG, 6),
+    ("plate finished", "plate", {"stock_top": 1.5}, [("face", MILL), ("pocket", {**MILL, "work": "Schruppen und schlichten"}), ("contour", {**CUTOUT, "work": "Schruppen und schlichten", "picks": BIG_WALL}), ("contour", {**CUTOUT, "work": "Schruppen und schlichten"})], (120, 80, 18), plate, SLUG, 6),
     ("plate D3 conventional", "plate", {}, [("pocket", {**SMALL, "direction": "Gegenlauf"}), ("contour", {**SMALL, "tabs": 0, "direction": "Gegenlauf", "picks": BIG_WALL}), ("contour", {**SMALL, "tabs": 0, "direction": "Gegenlauf"})], (120, 80, 18), plate, SLUG, 3),
     ("plate drilled", "plate", {}, [("drill", {"tool": "9"}), ("pocket", {**MILL, "picks": WALL}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
     ("plate centre", "plate", {"zero": "Modell Mitte", "zero_z": "Unterseite"}, [("pocket", MILL), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
@@ -81,6 +107,9 @@ jobs = [
     ("plate rest", "plate", {}, [("adaptive3d", {"tool": "3", "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {"tool": "1", "rest": True}), ("contour", {**CUTOUT, "rest": True, "picks": BIG_WALL}), ("contour", {**CUTOUT, "rest": True})], (120, 80, 18), plate, SLUG, 6),
     ("plate two cutters", "plate", {"stock_top": 1.5, "change": "M00", "change_z": 30}, [("face", {"tool": "3"}), ("pocket", MILL), ("drill", {"tool": "9"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
     ("upright +X", "upright", {"side": "+X"}, [("pocket", SMALL), ("contour", {**SMALL, "tabs": 0})], (60, 40, 10), upright, [], 3),
+    ("channel finished", "keyhole", {}, [("pocket", {**MILL, "work": "Schruppen und schlichten"}), ("contour", {**CUTOUT, "lead_in": "Gerade", "lead_out": "Bogen", "overlap": 2})], (100, 60, 20), keyhole, [], 6),
+    ("step upright entry", "step", {"feed_unit": "mm/s"}, [("pocket", {**MILL, "entry": "Senkrecht", "lead_in": "Bogen"}), ("contour", {**CUTOUT, "entry": "Senkrecht"})], (80, 60, 20), step, [], 6),
+    ("step two cutters", "step", {}, [("pocket", {"tool": "3", "work": "Nur schruppen"}), ("pocket", {**MILL, "work": "Nur schlichten", "finish_passes": 2}), ("contour", CUTOUT)], (80, 60, 20), step, [], 6),
     ("two parts", "two", {}, [("pocket", MILL), ("contour", CUTOUT)], (100, 30, 12), two, [], 6),
 ]
 
@@ -143,10 +172,9 @@ def measure(job):
     left = even & (got > want + 0.02)
     for cx, cy, r in slugs:
         left &= ~disc(gx, gy, cx, cy, r + 0.3 - d)
-    for c in range(4 if part is upright else 0):
-        # A round cutter leaves the pocket's sharp corners.
-        left &= ~disc(gx, gy, (10, 40)[c % 2], (10, 30)[c // 2], d / 2)
-    if part in (upright, two, plate):
+    for cx, cy in CORNERS.get(part, []):
+        left &= ~disc(gx, gy, cx, cy, d / 2)
+    if part in (upright, two, plate, keyhole, step):
         # Waste between and beside the parts, out of the cutter's reach.
         near = np.zeros_like(left)
         for a in np.linspace(0, 2 * np.pi, 48, endpoint=False):

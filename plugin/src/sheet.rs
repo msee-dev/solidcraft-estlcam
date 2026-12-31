@@ -31,6 +31,7 @@ pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths:
     order.dedup();
     row("Werkzeuge der Reihe nach", order.join(", "));
     row("Wechselhöhe über Z0", format!("{:.2} mm, Befehl {}", s.change - s.zero[2], if s.stop { "M00" } else { "M06" }));
+    row("Einheiten in Estlcam für CNC-Programme", format!("Länge mm, Vorschub {}", post::unit(s.seconds)));
     row("Programme", files.join(", "));
     row("Laufzeit etwa", time(paths.iter().map(|p| post::minutes(&p.moves)).sum()));
     h += "</table>\n<h2>Werkzeuge</h2>\n<table><tr><th>Nr.</th><th>Werkzeug</th><th>Durchmesser</th><th>Größte Tiefe</th></tr>\n";

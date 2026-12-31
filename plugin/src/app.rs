@@ -31,6 +31,9 @@ const COLORS: [[f64; 3]; 8] = [
     [0.90, 0.15, 0.20], [0.10, 0.70, 0.75], [0.60, 0.45, 0.10], [0.45, 0.30, 0.85],
 ];
 
+/// How many states of the design the host counts for one command of the plugin.
+const OWN_CHANGES: u64 = 1;
+
 /// A cell of a panel's data.
 pub enum Cell {
     Text(String),
@@ -52,7 +55,11 @@ pub trait Host {
     /// The CAM browser's rows as text, kept in the design beside the program.
     fn keep_rows(&mut self, rows: &str) -> Result<(), String>;
     fn rows(&mut self) -> String;
+    /// Names the design's state.
+    fn revision(&mut self) -> String;
     fn hide(&mut self, panel: &str) -> Result<(), String>;
+    /// Sets some of a panel's cells; the others stay.
+    fn update(&mut self, panel: &str, cells: Vec<(String, Cell)>) -> Result<(), String>;
     /// Replaces a panel's data; shows the panel when asked to.
     fn panel(&mut self, panel: &str, cells: Vec<(String, Cell)>, show: bool) -> Result<(), String>;
 }
@@ -133,7 +140,13 @@ fn browser_rows(doc: &Value) -> String {
     out
 }
 
-fn show_browser(h: &mut dyn Host, rows: &str) -> Result<(), String> {
+/// The run of SolidCraft and the number of the design's state in a revision like "3f:42".
+fn state(revision: &str) -> Option<(String, u64)> {
+    let (run, n) = revision.rsplit_once(':')?;
+    Some((run.into(), n.parse().ok()?))
+}
+
+fn browser_cells(rows: &str) -> Vec<(String, Cell)> {
     let mut cells = Vec::new();
     for (i, line) in rows.lines().enumerate() {
         let mut part = line.splitn(4, '\t');
@@ -145,7 +158,26 @@ fn show_browser(h: &mut dyn Host, rows: &str) -> Result<(), String> {
         cells.push((at.clone() + "name", Cell::Text(name.into())));
         cells.push((at + "info", Cell::Text(info.into())));
     }
-    h.panel("browser", cells, true)
+    cells
+}
+
+/// Brings the CAM browser up to date after a change of the design, as undo is. The host lets the
+/// plugin set cells here, but neither clear them nor keep anything. Rows that are gone are emptied:
+/// as many as `store` has seen, unless this is the change `store` itself has made.
+fn refresh_browser(h: &mut dyn Host, rows: &str, revision: &str) -> Result<(), String> {
+    let mut cells = browser_cells(rows);
+    if let (Some(seen), Some((run, n))) = (h.load("browser"), state(revision)) {
+        let own = n.checked_sub(seen["state"].as_u64().unwrap_or(0));
+        if seen["run"] == json!(run) && own.is_none_or(|d| d > OWN_CHANGES) {
+            for i in rows.lines().count() as u64..seen["most"].as_u64().unwrap_or(0) {
+                // Without an id the host would use the row's number, which is a tool's.
+                for (key, v) in [("id", "-"), ("name", ""), ("info", "")] {
+                    cells.push((format!("/ops/{i}/{key}"), Cell::Text(v.into())));
+                }
+            }
+        }
+    }
+    h.update("browser", cells)
 }
 
 fn show_tools(h: &mut dyn Host, list: &Value, show: bool) -> Result<(), String> {
@@ -173,8 +205,14 @@ fn show_tools(h: &mut dyn Host, list: &Value, show: bool) -> Result<(), String> 
 fn store(h: &mut dyn Host, doc: &Value) -> Result<(), String> {
     h.run("storage.set", json!({"document": doc}))?;
     let rows = browser_rows(doc);
+    let before = h.rows().lines().count();
     h.keep_rows(&rows)?;
-    show_browser(h, &rows)?;
+    h.panel("browser", browser_cells(&rows), true)?;
+    if let Some((run, n)) = state(&h.revision()) {
+        let seen = h.load("browser").filter(|s| s["run"] == json!(run));
+        let most = seen.and_then(|s| s["most"].as_u64()).unwrap_or(0).max(before.max(rows.lines().count()) as u64);
+        h.keep("browser", &json!({"run": run, "state": n, "most": most}))?;
+    }
     // Which operations use a tool may have changed.
     let list = tools(h);
     show_tools(h, &list, false)
@@ -260,12 +298,16 @@ fn do_setup(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     }
     let mut doc = read_doc(h)?;
     let id = text(p, "op", "").to_string();
+    if !id.is_empty() && !matches!(place(&doc, &id), Some((_, None))) {
+        return Err("Dieses Setup gibt es nicht mehr".into());
+    }
     let mut params = p.clone();
     if let Some(o) = params.as_object_mut() {
         o.remove("op");
     }
-    let count = array(&doc["setups"]).len();
-    let name = Some(text(p, "name", "").trim()).filter(|n| !n.is_empty()).map_or_else(|| format!("Setup {}", count + 1), String::from);
+    let taken = |n: &str| array(&doc["setups"]).iter().any(|s| s["name"] == n);
+    let free = (1..).map(|n| format!("Setup {n}")).find(|n| !taken(n)).unwrap_or_default();
+    let name = Some(text(p, "name", "").trim()).filter(|n| !n.is_empty()).map_or(free, String::from);
     let id = if let Some((i, None)) = place(&doc, &id) {
         doc["setups"][i]["p"] = params;
         if !text(p, "name", "").trim().is_empty() {
@@ -281,19 +323,30 @@ fn do_setup(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         id
     };
     if let Some((i, _)) = place(&doc, &id) {
-        let note = s.model.issues.iter().map(|w| format!("Hinweis: {w}")).collect::<Vec<_>>().join("; ");
-        doc["setups"][i]["note"] = json!(note);
+        doc["setups"][i]["note"] = json!(remarks(&s));
     }
     store(h, &doc)?;
     Ok(json!({"setup": id, "issues": s.model.issues, "chamfers": s.model.chamfers.len(), "features": s.model.features.len()}))
 }
 
+fn remarks(s: &Setup) -> String {
+    s.model.issues.iter().map(|w| format!("Hinweis: {w}")).collect::<Vec<_>>().join("; ")
+}
+
 fn recalculate(h: &mut dyn Host, doc: &mut Value, i: usize) -> Result<Vec<(String, Result<Path, String>)>, String> {
     let ops = array(&doc["setups"][i]["ops"]).to_vec();
-    if ops.is_empty() {
-        return Ok(vec![]);
-    }
-    let s = setup_of(h, &doc["setups"][i]["p"])?;
+    let s = match setup_of(h, &doc["setups"][i]["p"]) {
+        Ok(s) => s,
+        Err(e) => {
+            // The other setups still work.
+            doc["setups"][i]["note"] = json!(format!("Fehler: {e}"));
+            if let Some(l) = doc["setups"][i]["ops"].as_array_mut() {
+                l.iter_mut().for_each(|o| note(o, &Err(e.clone())));
+            }
+            return Ok(vec![]);
+        }
+    };
+    doc["setups"][i]["note"] = json!(remarks(&s));
     let done = job::plan_all(&s, &ops);
     for (id, d) in &done {
         if let Some((_, Some(j))) = place(doc, id) {
@@ -305,12 +358,14 @@ fn recalculate(h: &mut dyn Host, doc: &mut Value, i: usize) -> Result<Vec<(Strin
 
 /// The largest tool of the library that leaves nothing standing, or the one that leaves least.
 fn best_tool(s: &Setup, op: &Value, types: &[&str], library: &Value, start: &job::Start) -> Result<Value, String> {
+    // A twist drill wanders off where a hole is only marked.
+    let types = if text(&op["p"], "mode", "") == "Zentrieren" { &[SPOT, V, DRILL] } else { types };
     let mut fits: Vec<&Value> = array(library).iter().filter(|t| types.contains(&text(t, "kind", ""))).collect();
     // The operation's own type before its stand-ins, large before small.
     let rank = |t: &Value| types.iter().position(|k| *k == text(t, "kind", ""));
     let size = |t: &Value| t["diameter"].as_f64().unwrap_or(0.0);
     fits.sort_by(|a, b| rank(a).cmp(&rank(b)).then(size(b).total_cmp(&size(a))));
-    let mut fallback: Option<(usize, Value)> = None;
+    let mut fallback: Option<(f64, usize, Value)> = None;
     let mut why = String::from("In der Werkzeugbibliothek fehlt ein passendes Werkzeug");
     for t in fits {
         let mut trial = op.clone();
@@ -318,19 +373,23 @@ fn best_tool(s: &Setup, op: &Value, types: &[&str], library: &Value, start: &job
         match job::plan(s, &trial, start) {
             Ok(path) if path.warnings.is_empty() => return Ok(t.clone()),
             Ok(path) => {
-                if fallback.as_ref().is_none_or(|f| path.warnings.len() < f.0) {
-                    fallback = Some((path.warnings.len(), t.clone()));
+                // A little less is not worth a smaller cutter.
+                if fallback.as_ref().is_none_or(|f| path.left < 0.9 * f.0 || path.left <= f.0 && path.warnings.len() < f.1) {
+                    fallback = Some((path.left, path.warnings.len(), t.clone()));
                 }
             }
             Err(e) => why = format!("Kein Werkzeug der Bibliothek passt. Zuletzt {}: {e}", library::title(t)),
         }
     }
-    fallback.map(|f| f.1).ok_or(why)
+    fallback.map(|f| f.2).ok_or(why)
 }
 
 fn do_operation(h: &mut dyn Host, kind: &str, title: &str, types: &[&str], p: &Value) -> Result<Value, String> {
     let mut doc = read_doc(h)?;
-    let old = place(&doc, text(p, "op", "")).and_then(|(i, j)| j.map(|j| (i, j)));
+    let old = match text(p, "op", "") {
+        "" => None,
+        id => Some(place(&doc, id).and_then(|(i, j)| Some((i, j?))).filter(|(i, j)| doc["setups"][*i]["ops"][*j]["kind"] == kind).ok_or("Diese Operation gibt es nicht mehr")?),
+    };
     let i = match old {
         Some((i, _)) => i,
         None => pick_setup(&doc, p)?,
@@ -385,7 +444,7 @@ fn do_operation(h: &mut dyn Host, kind: &str, title: &str, types: &[&str], p: &V
         id
     };
     // Later ones may start from what this one leaves.
-    if array(&doc["setups"][i]["ops"]).iter().skip(before.saturating_add(1)).any(job::uses_stock) {
+    if array(&doc["setups"][i]["ops"]).iter().skip(before.saturating_add(1)).any(|o| job::uses_stock(&s, o)) {
         recalculate(h, &mut doc, i)?;
     }
     store(h, &doc)?;
@@ -429,7 +488,7 @@ fn do_assign(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
             note(&mut op, &Ok(path));
             doc["setups"][i]["ops"][j] = op;
         }
-        if array(&doc["setups"][i]["ops"]).iter().any(job::uses_stock) {
+        if array(&doc["setups"][i]["ops"]).iter().any(|o| job::uses_stock(&s, o)) {
             recalculate(h, &mut doc, i)?;
         }
     }
@@ -453,20 +512,34 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
     if action == "recalc" {
         // Take over changed tools, then calculate everything.
         let library = tools(h);
+        let (mut swapped, mut missing) = (Vec::new(), Vec::new());
         for i in 0..array(&doc["setups"]).len() {
+            let mut other = Vec::new();
             for j in 0..array(&doc["setups"][i]["ops"]).len() {
-                let number = doc["setups"][i]["ops"][j]["tool"]["number"].to_string();
-                if let Some(t) = find_tool(&library, &number) {
+                let old = doc["setups"][i]["ops"][j]["tool"].clone();
+                if let Some(t) = find_tool(&library, &old["number"].to_string()) {
+                    if old["kind"] != t["kind"] || old["diameter"].as_f64() != t["diameter"].as_f64() {
+                        other.push((j, format!("T{} war {}, jetzt {}", t["number"], text(&old, "name", "?"), text(&t, "name", "?"))));
+                    }
                     doc["setups"][i]["ops"][j]["tool"] = t;
+                } else {
+                    missing.push(format!("{}: T{}", text(&doc["setups"][i]["ops"][j], "name", ""), old["number"]));
                 }
             }
             recalculate(h, &mut doc, i)?;
+            for (j, w) in other {
+                let op = &mut doc["setups"][i]["ops"][j];
+                op["warning"] = json!([w.as_str(), text(op, "warning", "")].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join("; "));
+                swapped.push(w);
+            }
         }
         store(h, &doc)?;
-        return Ok(json!({"recalculated": true}));
+        return Ok(json!({"recalculated": true, "tools": swapped, "missing_tools": missing}));
     }
-    let id = row(p)?;
-    let several: Vec<String> = text(p, "row", "").split(',').map(String::from).collect();
+    row(p)?;
+    // The host keeps rows picked that are gone.
+    let several: Vec<String> = text(p, "row", "").split(',').filter(|r| place(&doc, r).is_some()).map(String::from).collect();
+    let id = several.first().ok_or("Diese Zeile gibt es nicht mehr")?.clone();
     if several.len() > 1 && (action == "delete" || action == "toggle") {
         for id in &several {
             // An operation may have gone with its setup.
@@ -484,6 +557,9 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
         store(h, &doc)?;
         return Ok(json!({"done": action}));
     }
+    if several.len() > 1 {
+        return Err("Bitte nur eine Zeile wählen".into());
+    }
     let (i, j) = place(&doc, &id).ok_or("Diese Zeile gibt es nicht mehr")?;
     if action == "edit" {
         let item = match j {
@@ -493,6 +569,11 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
         let mut params = item["p"].clone();
         params["op"] = json!(id);
         params["name"] = item["name"].clone();
+        if !params["finish"].is_null() {
+            // From the first version, where it was a switch.
+            params["work"] = json!(job::work(&params));
+            params.as_object_mut().map(|o| o.remove("finish"));
+        }
         let entry = item["kind"].as_str().unwrap_or("setup").to_string();
         h.open_form(&entry, params)?;
         return Ok(json!({"edit": id}));
@@ -527,15 +608,18 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
         _ => {}
     }
     // The order and what is faced before it change what an operation starts from.
-    if j.is_some() && action != "copy" {
+    if j.is_some() {
         recalculate(h, &mut doc, i)?;
     }
     store(h, &doc)?;
     Ok(json!({"done": action}))
 }
 
-fn free_number(list: &Value) -> u64 {
-    (1..).find(|n| !array(list).iter().any(|t| t["number"].as_u64() == Some(*n))).unwrap_or(1)
+/// A number that neither the library nor an operation of this design has.
+fn free_number(doc: &Value, list: &Value) -> u64 {
+    let used = array(&doc["setups"]).iter().flat_map(|s| array(&s["ops"])).map(|o| &o["tool"]);
+    let taken: Vec<f64> = array(list).iter().chain(used).filter_map(|t| t["number"].as_f64()).collect();
+    (1..).find(|n| !taken.contains(&(*n as f64))).unwrap_or(1)
 }
 
 fn keep_tools(h: &mut dyn Host, list: &mut Value) -> Result<(), String> {
@@ -551,8 +635,9 @@ fn keep_tools(h: &mut dyn Host, list: &mut Value) -> Result<(), String> {
 
 fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> {
     let mut list = tools(h);
+    let doc = read_doc(h)?;
     match action {
-        "tool-new" => h.open_form("tool", json!({"number": free_number(&list)}))?,
+        "tool-new" => h.open_form("tool", json!({"number": free_number(&doc, &list)}))?,
         "catalog-open" => h.open_form("catalog", json!({}))?,
         "tool-data-open" => {
             let id = row(p)?;
@@ -583,7 +668,8 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
                 o.remove("old");
             }
             if let (Some(b), true) = (&before, t["presets"].is_null()) {
-                t["presets"] = b["presets"].clone();
+                let same = b["kind"] == t["kind"] && ["diameter", "flutes"].iter().all(|k| b[*k].as_f64() == t[*k].as_f64());
+                t["presets"] = if same { b["presets"].clone() } else { library::presets(&t) };
             }
             let made = library::read(&t)?;
             for (k, v) in [("rpm", 18000.0), ("feed", 1000.0), ("plunge", 200.0), ("step_down", 1.0), ("step_over", 40.0)] {
@@ -606,7 +692,7 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
         "tool-copy" => {
             let id = row(p)?;
             let mut t = find_tool(&list, &id).ok_or("Dieses Werkzeug gibt es nicht mehr")?;
-            t["number"] = json!(free_number(&list));
+            t["number"] = json!(free_number(&doc, &list));
             t["name"] = json!(format!("{} Kopie", text(&t, "name", "")));
             if let Some(l) = list.as_array_mut() {
                 l.push(t);
@@ -620,7 +706,7 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
             for mut t in library::catalogue(kind) {
                 let known = array(&list).iter().any(|o| o["name"] == t["name"]);
                 if (wanted == "Alle" || t["name"] == wanted) && !known {
-                    t["number"] = json!(free_number(&list));
+                    t["number"] = json!(free_number(&doc, &list));
                     if let Some(l) = list.as_array_mut() {
                         l.push(t);
                     }
@@ -819,11 +905,19 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     }
     let mut paths = Vec::new();
     for (id, d) in done {
-        paths.push(d.map_err(|e| format!("Operation {id}: {e}. Es wurde kein G-Code geschrieben"))?);
+        let name = place(&doc, &id).and_then(|(i, j)| Some(format!("{}. \"{}\"", j? + 1, text(&doc["setups"][i]["ops"][j?], "name", "")))).unwrap_or(id);
+        paths.push(d.map_err(|e| format!("Operation {name}: {e}. Es wurde kein G-Code geschrieben"))?);
     }
     // Each operation has its own copy of its tool. One number for two tools would leave out a change.
+    let library = tools(h);
     for (k, q) in paths.iter().enumerate() {
         if let Some(o) = paths[..k].iter().find(|o| o.tool.number == q.tool.number && !o.tool.same_as(&q.tool)) {
+            if find_tool(&library, &q.tool.number.to_string()).is_none() {
+                return Err(format!(
+                    "T{} steht in \"{}\" und \"{}\" für zwei verschiedene Werkzeuge und fehlt in der Bibliothek. Mit \"Werkzeug zuordnen\" ein anderes wählen. Es wurde kein G-Code geschrieben",
+                    q.tool.number, o.name, q.name
+                ));
+            }
             return Err(format!(
                 "T{} ist in \"{}\" und \"{}\" nicht dasselbe Werkzeug, weil es in der Bibliothek geändert wurde. Im CAM-Browser \"Neu berechnen\" drücken. Es wurde kein G-Code geschrieben",
                 q.tool.number, o.name, q.name
@@ -840,9 +934,21 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
                 q.tool.number, q.name
             ));
         }
+        // The surface that the first tool was touched off on.
+        if changed && s.zero[2] > s.model.bottom && s.zero[2] < s.stock_top - 0.02 && stock.offers(s.zero[2]) && !stock.offers(s.stock_top) {
+            hints.push(format!(
+                "Wechsel auf T{} vor \"{}\": Die Rohteiloberseite (Z{:.2}) ist dann weggefräst. Beim Antasten liegt die gefräste Fläche auf Z0",
+                q.tool.number, q.name, s.stock_top - s.zero[2]
+            ));
+        }
         stock.cut(&q.tool, &q.moves).map_err(|e| format!("\"{}\": {e}. Es wurde kein G-Code geschrieben", q.name))?;
     }
     let wanted = text(p, "file", "");
+    // Another setup's program must not be replaced unasked.
+    let stem_of = |s: &Value| file_stem(text(s, "name", "Setup")).unwrap_or_default().to_lowercase();
+    if wanted.trim().is_empty() && array(&doc["setups"]).iter().filter(|s| stem_of(s) == stem_of(&at)).count() > 1 {
+        return Err(format!("Mehrere Setups heißen \"{}\". Bitte einen Dateinamen eingeben. Es wurde kein G-Code geschrieben", text(&at, "name", "Setup")));
+    }
     let stem = file_stem(if wanted.trim().is_empty() { text(&at, "name", "Setup") } else { wanted })?;
     let names = (text(&at["p"], "zero", "Rohteil links vorne"), text(&at["p"], "zero_z", "Rohteil Oberseite"));
     let notes = |k: &str| {
@@ -874,7 +980,7 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         }
     }
     groups.retain(|g| !g.is_empty());
-    let frame = post::Frame { zero: s.zero, safe: s.safe, change: s.change, stop: s.stop };
+    let frame = post::Frame { zero: s.zero, safe: s.safe, change: s.change, stop: s.stop, seconds: s.seconds };
     let mut files = Vec::new();
     let count = groups.len();
     for (n, g) in groups.iter().enumerate() {
@@ -915,13 +1021,24 @@ pub fn execute(h: &mut dyn Host, entry: &str, p: &Value) -> Result<Value, String
         // Both lists have these buttons. A tool's row is its number; other rows begin with a letter.
         "edit" | "delete" | "copy" if text(p, "row", "").starts_with(|c: char| c.is_ascii_digit()) => do_tools(h, &format!("tool-{entry}"), p),
         "edit" | "delete" | "copy" | "up" | "down" | "toggle" | "recalc" => do_browser(h, entry, p),
-        "enter" => {
-            // The host gives this 1,000,000 fuel: too little to read a whole program or the tools.
+        // Leaving the workspace, which has no entry of its own: the host allows only 32.
+        "refresh" if !text(p, "workspace", "").is_empty() => {
+            h.hide("browser")?;
+            h.hide("tools")?;
+            Ok(json!({}))
+        }
+        // The host runs "refresh" after every change of the design, also after undo and redo.
+        "enter" | "refresh" => {
+            // The host gives these 1,000,000 fuel: too little to read a whole program or the tools.
             let rows = match h.rows() {
                 r if r.is_empty() => browser_rows(&read_doc(h)?),
                 r => r,
             };
-            show_browser(h, &rows)?;
+            if entry == "refresh" {
+                refresh_browser(h, &rows, text(&p["design"], "revision", ""))?;
+                return Ok(json!({}));
+            }
+            h.panel("browser", browser_cells(&rows), true)?;
             // The host remembers that the library was open, but not what was in it.
             h.hide("tools")?;
             Ok(json!({}))

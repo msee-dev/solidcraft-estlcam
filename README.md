@@ -43,6 +43,15 @@ Setup → Operationen → Simulation → Postprozessor.
 - 2D-Adaptiv fährt am Ende jeder Tiefe die Wand auf Maß. 3D-Adaptiv lässt das Aufmaß stehen und fräst Schrägen in Stufen
   (**Feine Zustellung**) von unten nach oben.
 
+## Bahnen im Detail
+
+- **Schruppen und Schlichten** (2D-Tasche, 2D-Kontur): direkt auf Maß, beides in einer Operation, oder getrennt mit zwei Fräsern. Schlichtaufmaß,
+  Zahl der Schlichtgänge, Schlichtzustellung und Schlichtvorschub sind einstellbar.
+- **Manueller Versatz**: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen.
+- **Anbindungen**: gleichmäßig verteilt oder an angeklickten Stellen.
+- **An- und Abfahrt**: Bogen, Gerade, gewählter Punkt oder keine, getrennt für beide; dazu Startpunkt und Überlappung.
+- **Eintauchen**: Rampe oder Helix mit wählbarem Winkel, oder senkrecht.
+
 ## Restmaterial
 
 **Nur Restmaterial** gibt es bei 2D-Tasche, 2D-Kontur, 3D-Schruppen und 3D-Parallel. Das Plugin simuliert, was die früheren
@@ -73,7 +82,8 @@ Eilgang durch Material. Sonst wird nichts geschrieben. Spannmittel, Maschinenbet
 
 ## G-Code
 
-Nur G00 bis G03, M03, M05 und M06 (oder M00); ein Befehl je Zeile, absolute Koordinaten in mm, Bögen mit I/J bis 180°. Ein Programm mit mehr als
+Nur G00 bis G03, M03, M05 und M06 (oder M00); ein Befehl je Zeile, absolute Koordinaten in mm, Bögen mit I/J bis 180°, beim Eintauchen auch
+als Helix. Die Vorschubeinheit (mm/min oder mm/s) steht im Setup und **muss zu der in Estlcam passen**. Ein Programm mit mehr als
 20 000 Bewegungen wird auf mehrere Dateien verteilt, weil SolidCraft höchstens 1 MiB je Datei schreibt.
 
 ## Werkzeugwechsel

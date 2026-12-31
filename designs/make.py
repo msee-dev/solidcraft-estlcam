@@ -68,6 +68,53 @@ designs = {
         ("solid.fillet", {"edges": [[0, 0, 12], [90, 0, 12], [0, 60, 12], [90, 60, 12]], "radius": 18}),
         ("solid.fillet", {"edges": [[45, 0, 24]], "radius": 12}),
     ],
+    # What a joiner's board has, and what is easily overlooked in it.
+    "board": [
+        box(0, 0, 0, 160, 100, 18, body_name="Brett"),
+        # A through hole under a counterbore.
+        cylinder(20, 20, 12, 8, 6, **CUT),
+        cylinder(20, 20, 0, 4, 18, **CUT),
+        # A pocket whose chamfered rim goes down past its middle.
+        box(40, 10, 14, 30, 20, 4, **CUT),
+        ("solid.chamfer", {"edges": [[55, 10, 18], [55, 30, 18], [40, 20, 18], [70, 20, 18]], "distance": 2.5}),
+        # One with a rounded floor.
+        box(80, 10, 12, 30, 20, 6, **CUT),
+        ("solid.fillet", {"edges": [[95, 10, 12], [95, 30, 12], [80, 20, 12], [110, 20, 12]], "radius": 2}),
+        # One with a tapered island.
+        box(40, 40, 10, 50, 40, 8, **CUT),
+        cylinder(65, 60, 10, 6, 8, **JOIN),
+        ("solid.chamfer", {"edges": [[71, 60, 18]], "distance": 5}),
+        # Two through holes, one of them deburred on both sides.
+        cylinder(20, 50, 0, 4, 18, **CUT),
+        ("solid.chamfer", {"edges": [[24, 50, 18], [24, 50, 0]], "distance": 1}),
+        cylinder(20, 75, 0, 4, 18, **CUT),
+        cylinder(150, 90, 0, 3.5, 18, **CUT),
+        # A narrow slot, and a pocket with a narrow channel and a nick.
+        box(100, 50, 12, 45, 4, 6, **CUT),
+        box(100, 62, 12, 20, 30, 6, **CUT),
+        box(120, 75, 12, 25, 5, 6, **CUT),
+        box(105, 92, 12, 2.5, 2.5, 6, **CUT),
+        # A dowel hole in the edge.
+        cylinder(130, 0, 9, 4, 20, axis=[0, 1, 0], **CUT),
+    ],
+    # A pocket with a channel hardly wider than the cutter.
+    "keyhole": [
+        box(0, 0, 0, 100, 60, 20, body_name="Kanal"),
+        box(10, 10, 4, 40, 40, 16, **CUT),
+        box(50, 26.85, 4, 40, 6.3, 16, **CUT),
+    ],
+    # A square pocket with a hole in its floor.
+    "step": [
+        box(0, 0, 0, 80, 60, 20, body_name="Stufe"),
+        box(10, 10, 14, 40, 40, 6, **CUT),
+        cylinder(30, 30, 0, 9, 14, **CUT),
+        box(60, 10, 10, 12, 40, 10, **CUT),
+    ],
+    # A slope down to the outer side.
+    "wedge": [
+        box(0, 0, 0, 40, 30, 20, body_name="Keil"),
+        ("solid.chamfer", {"edges": [[40, 15, 20]], "distance": 14}),
+    ],
     # A groove in the side that no cut from above reaches.
     "undercut": [
         box(0, 0, 0, 50, 30, 12, body_name="Nut"),
@@ -94,7 +141,7 @@ for name, commands in designs.items():
 # What SolidCraft answers about two of them, for the plugin's own tests.
 answers = root / "plugin/tests/answers"
 answers.mkdir(exist_ok=True)
-for name, body in (("plate", "Platte"), ("chamfer", "Fase"), ("curved", "Griff")):
+for name, body in (("plate", "Platte"), ("chamfer", "Fase"), ("curved", "Griff"), ("board", "Brett"), ("keyhole", "Kanal"), ("step", "Stufe"), ("wedge", "Keil")):
     if only and name not in only:
         continue
     said = {}

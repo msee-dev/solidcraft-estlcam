@@ -510,19 +510,24 @@ fn area(out: &mut Out, stock: &mut Stock, g: &Raster, a: &Area, from: f64, z: f6
 }
 
 /// Down along a helix onto a circle of radius `rho`.
-fn helix(out: &mut Out, c: P2, rho: f64, from: f64, z: f64) {
+pub fn helix(out: &mut Out, c: P2, rho: f64, from: f64, z: f64) {
     let turn = if out.c.climb { 1.0 } else { -1.0 };
-    let n = chords(&Seg { a: [c[0] - rho, c[1]], b: [c[0] + rho, c[1]], bulge: 1.0 }, 0.01).max(6) * 2;
-    let at = |k: usize| {
-        let (s, k) = (k as f64 / n as f64 * std::f64::consts::TAU * turn).sin_cos();
+    let at = |angle: f64| {
+        let (s, k) = (angle * turn).sin_cos();
         [c[0] + rho * k, c[1] + rho * s]
     };
-    out.enter(at(0), from, from);
-    let drop = std::f64::consts::TAU * rho * out.c.ramp / n as f64;
-    let steps = ((from - z) / drop).ceil().max(1.0) as usize;
+    out.enter(at(0.0), from, from);
+    let down = (from - z) / (rho * out.c.ramp);
     let feed = out.c.feed.min(out.c.plunge * (1.0 + 1.0 / (out.c.ramp * out.c.ramp)).sqrt());
-    (1..=steps).for_each(|k| out.line(at(k), from + (z - from) * k as f64 / steps as f64, feed));
-    (1..=n).for_each(|k| out.line(at(steps + k), z, feed));
+    // In thirds of a turn, down and then once around level.
+    const THIRD: f64 = std::f64::consts::TAU / 3.0;
+    let steps = (down / THIRD).ceil().max(1.0) as usize;
+    let arc = |a: f64, by: f64| Seg { a: at(a), b: at(a + by), bulge: (by / 4.0).tan() * turn };
+    for k in 0..steps {
+        let by = down / steps as f64;
+        out.seg(&arc(by * k as f64, by), from + (z - from) * (k + 1) as f64 / steps as f64, feed);
+    }
+    (0..3).for_each(|k| out.seg(&arc(down + THIRD * k as f64, THIRD), z, feed));
 }
 
 /// Cuts one pass: gets there through cleared space, and slows down where more than the allowed
@@ -558,6 +563,10 @@ fn follow(out: &mut Out, stock: &mut Stock, ground: &mut Ground, pass: &Pass, fr
         while on + 1 < p.len() && length < 0.7 * r {
             length += dist(p[on], p[on + 1]);
             on += 1;
+        }
+        // Not across a corner of the part.
+        while on > 0 && !ground.inside(start, p[on]) {
+            on -= 1;
         }
         let mut path = vec![start];
         path.extend(&p[on..]);
@@ -816,7 +825,8 @@ pub fn rest(moves: &[crate::cam::Move], stock: &mut Stock, tool: &crate::cam::To
         };
         for k in 0..n {
             let (a, b) = (p(k), p(k + 1));
-            let above = stock.highest([a[0], a[1]], r);
+            // Under the part there is nothing to know of, so no rapid move goes there.
+            let above = stock.highest([a[0], a[1]], r).max(stock.bottom);
             let cuts = stock.takes(a, b, r - 0.05, tool.form);
             stock.sweep(a, b, r, tool.form);
             let length = dist([a[0], a[1]], [b[0], b[1]]).max((a[2] - b[2]).abs());

@@ -146,7 +146,51 @@ impl Loop {
     pub fn from_pline(p: &Polyline<f64>) -> Loop {
         Loop(segs_of(p).into_iter().filter(|s| s.len() > 1e-7).collect())
     }
-    /// The same loop, started at the point nearest to `p`.
+    /// The point nearest to `p`: its distance, its segment and the fraction of it.
+    pub fn nearest(&self, p: P2) -> (f64, usize, f64) {
+        let mut best = (f64::MAX, 0, 0.0);
+        for (i, s) in self.0.iter().enumerate() {
+            let t = if s.is_arc() {
+                let (u, v) = (sub(s.a, s.center()), sub(p, s.center()));
+                let turned = (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]) * s.bulge.signum();
+                let t = turned.rem_euclid(2.0 * PI) / s.sweep().abs();
+                // Beyond the arc its nearer end counts.
+                if t <= 1.0 { t } else if dist(p, s.a) < dist(p, s.b) { 0.0 } else { 1.0 }
+            } else {
+                let d = sub(s.b, s.a);
+                let v = sub(p, s.a);
+                ((v[0] * d[0] + v[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-18)).clamp(0.0, 1.0)
+            };
+            let d = dist(s.at(t), p);
+            if d < best.0 - 1e-9 {
+                best = (d, i, t);
+            }
+        }
+        best
+    }
+    /// The point at length `s` along the loop, and the direction there.
+    pub fn along(&self, s: f64) -> (P2, P2) {
+        let mut left = s.rem_euclid(self.length().max(1e-9));
+        for g in &self.0 {
+            let len = g.len();
+            if left <= len {
+                return (g.at(left / len), g.tangent(left / len));
+            }
+            left -= len;
+        }
+        (self.0[0].a, self.0[0].tangent(0.0))
+    }
+    /// The same loop, started in segment `i` at fraction `t`.
+    pub fn started_in(&self, i: usize, t: f64) -> Loop {
+        let (i, t) = if t > 1.0 - 1e-9 { ((i + 1) % self.0.len(), 0.0) } else { (i, t.max(0.0)) };
+        let mut out = vec![self.0[i].part(t, 1.0)];
+        out.extend(self.0[i + 1..].iter().chain(&self.0[..i]).copied());
+        if t > 1e-9 {
+            out.push(self.0[i].part(0.0, t));
+        }
+        Loop(out)
+    }
+    /// The same loop, started at about the point nearest to `p`.
     pub fn started_near(&self, p: P2) -> Loop {
         let mut best = (f64::MAX, 0, 0.0);
         for (i, s) in self.0.iter().enumerate() {
@@ -159,13 +203,7 @@ impl Loop {
                 }
             }
         }
-        let (_, i, t) = best;
-        let mut out = vec![self.0[i].part(t, 1.0)];
-        out.extend(self.0[i + 1..].iter().chain(&self.0[..i]).copied());
-        if t > 0.0 {
-            out.push(self.0[i].part(0.0, t));
-        }
-        Loop(out)
+        self.started_in(best.1, best.2)
     }
 }
 

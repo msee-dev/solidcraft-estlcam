@@ -112,7 +112,8 @@
      }
     ]
    },
-   "default_height": 480
+   "default_height": 480,
+   "initially_visible": false
   },
   {
    "id": "tools",
@@ -326,7 +327,7 @@
     "browser"
    ],
    "on_enter": "enter",
-   "on_exit": null
+   "on_exit": "refresh"
   }
  ]
 }

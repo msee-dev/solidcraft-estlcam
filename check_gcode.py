@@ -36,7 +36,7 @@ def moves(text):
             aloft = -math.inf
         points = [tuple(at), tuple(to)]
         if code[0] in ("G02", "G03"):
-            assert "R" not in word and "Z" not in word, f"line {number}: {line}"
+            assert "R" not in word, f"line {number}: {line}"
             cx, cy = at[0] + word["I"], at[1] + word["J"]
             r = math.hypot(at[0] - cx, at[1] - cy)
             assert abs(r - math.hypot(to[0] - cx, to[1] - cy)) < 0.003, f"line {number}: {line}"
@@ -45,7 +45,7 @@ def moves(text):
             sweep = (b - a) % math.tau if code[0] == "G03" else -((a - b) % math.tau)
             assert abs(sweep) < math.pi + 0.01, f"line {number}: more than half a circle: {line}"
             n = max(2, math.ceil(abs(sweep) * math.sqrt(r / 0.02)))
-            points = [(cx + r * math.cos(a + sweep * i / n), cy + r * math.sin(a + sweep * i / n), at[2]) for i in range(n)]
+            points = [(cx + r * math.cos(a + sweep * i / n), cy + r * math.sin(a + sweep * i / n), at[2] + (to[2] - at[2]) * i / n) for i in range(n)]
             points.append(tuple(to))
         elif code[0] == "G01":
             assert word.get("F", 0) > 0, f"line {number}: no feed: {line}"
@@ -66,6 +66,10 @@ def cut(text, box, top, bottom, cell):
             r = diameter / 2
             assert not rapid or (a[0], a[1]) == (b[0], b[1]), f"rapid move through the sheet: {a} {b}"
             if rapid:
+                if b[2] < a[2]:
+                    gx, gy = np.meshgrid(x, y)
+                    under = height[np.hypot(gx - a[0], gy - a[1]) <= max(r - 1.5 * cell, cell)]
+                    assert under.max(initial=-np.inf) <= b[2] + 0.05, f"rapid move down into the sheet: {a} {b}"
                 continue
             i0, i1 = np.searchsorted(x, [min(a[0], b[0]) - r, max(a[0], b[0]) + r])
             j0, j1 = np.searchsorted(y, [min(a[1], b[1]) - r, max(a[1], b[1]) + r])
