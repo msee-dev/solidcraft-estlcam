@@ -12,7 +12,12 @@ fn time(minutes: f64) -> String {
     format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
-pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths: &[Path], hints: &[String]) -> String {
+/// What replaces a sheet that no longer belongs to a program.
+pub fn outdated(name: &str, made: &str) -> String {
+    format!("<!DOCTYPE html>\n<html lang=\"de\"><head><meta charset=\"utf-8\"><title>{0}</title></head><body><h1>{0}: veraltet</h1>\n<p>Zur neuen Ausgabe gibt es kein Einrichteblatt: {1}</p></body></html>\n", safe(name), safe(made))
+}
+
+pub fn write(name: &str, made: &str, s: &Setup, zero: (&str, &str), files: &[String], paths: &[Path], hints: &[String]) -> String {
     let mut h = String::from("<!DOCTYPE html>\n<html lang=\"de\"><head><meta charset=\"utf-8\"><title>");
     h += &safe(name);
     h += "</title><style>body{font:14px sans-serif;margin:2em;max-width:60em}table{border-collapse:collapse;width:100%;margin:0 0 1.5em}th,td{border:1px solid #999;padding:.35em .6em;text-align:left}th{background:#eee}td.n{text-align:right}</style></head><body>\n<h1>Einrichteblatt ";
@@ -20,6 +25,7 @@ pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths:
     h += "</h1>\n<table>";
     let mut row = |k: &str, v: String| h += &format!("<tr><th>{}</th><td>{}</td></tr>\n", safe(k), safe(&v));
     let (a, b) = (s.stock, s.size);
+    row("Ausgabe", made.into());
     row("Rohteil X x Y x Z", format!("{:.2} x {:.2} x {:.2} mm", a[2] - a[0], a[3] - a[1], s.stock_top - s.model.bottom));
     row("Fertigteil X x Y x Z", format!("{:.2} x {:.2} x {:.2} mm", b[2] - b[0], b[3] - b[1], s.model.top - s.model.bottom));
     row("Nullpunkt XY", zero.0.into());
@@ -62,7 +68,7 @@ pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths:
         let on = if switched { format!("<td>{on}</td>") } else { String::new() };
         h += &format!(
             "<tr><td>{}</td><td>T{}</td><td class=\"n\">{}</td>{on}<td class=\"n\">{}</td><td>{}</td></tr>\n",
-            safe(&p.name), p.tool.number, p.tool.rpm, time(post::minutes(&p.moves)), safe(&p.warnings.join("; "))
+            safe(&p.name), p.tool.number, p.tool.rpm, time(post::minutes(&p.moves)), safe(&p.remarks().join("; "))
         );
     }
     h += "</table>\n";

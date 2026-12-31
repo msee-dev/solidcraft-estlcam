@@ -15,6 +15,7 @@ pub enum Shape {
 
 impl Shape {
     /// How far the cutter's surface lies above its tip, `d` away from the axis.
+    #[inline]
     pub fn rise(&self, r: f64, d: f64) -> f64 {
         match self {
             Shape::Flat => 0.0,
@@ -26,6 +27,47 @@ impl Shape {
             Shape::Cone { angle, tip } => (d - tip).max(0.0) / (angle.to_radians() / 2.0).tan(),
         }
     }
+
+    /// How high material may still stand at `p` after the tip went straight from `a` to `b`;
+    /// `None` where the cutter does not come. On a slope it is not the nearest place that cuts
+    /// deepest, but one further down.
+    pub fn left(&self, r: f64, a: [f64; 3], b: [f64; 3], p: P2) -> Option<f64> {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len = d[0].hypot(d[1]);
+        if len < 1e-6 {
+            let away = dist(p, [b[0], b[1]]);
+            return (away <= r).then(|| a[2].min(b[2]) + self.rise(r, away));
+        }
+        let to = [p[0] - a[0], p[1] - a[1]];
+        let along = (to[0] * d[0] + to[1] * d[1]) / len;
+        let slope = (b[2] - a[2]) / len;
+        if slope.abs() < 1e-9 {
+            let s = along.clamp(0.0, len);
+            let away = dist(p, [a[0] + d[0] * s / len, a[1] + d[1] * s / len]);
+            return (away <= r).then(|| a[2] + self.rise(r, away));
+        }
+        let beside = (to[0] * d[1] - to[1] * d[0]).abs() / len;
+        let reach = (r * r - beside * beside).max(0.0).sqrt();
+        let (lo, hi) = ((along - reach).max(0.0), (along + reach).min(len));
+        if beside > r || lo > hi {
+            return None;
+        }
+        let height = |s: f64| a[2] + slope * s + self.rise(r, beside.hypot(s - along).min(r));
+        let lowest = match self {
+            Shape::Flat => if slope > 0.0 { lo } else { hi },
+            Shape::Ball => (along - reach * slope / slope.hypot(1.0)).clamp(lo, hi),
+            // The height is convex along the way.
+            _ => {
+                let (mut lo, mut hi) = (lo, hi);
+                for _ in 0..24 {
+                    let third = (hi - lo) / 3.0;
+                    if height(lo + third) < height(hi - third) { hi -= third } else { lo += third }
+                }
+                (lo + hi) / 2.0
+            }
+        };
+        Some(height(lowest))
+    }
 }
 
 struct Tri {
@@ -33,6 +75,9 @@ struct Tri {
     /// The upward unit normal; `None` for an upright triangle.
     n: Option<[f64; 3]>,
     top: f64,
+    /// From where to where it reaches.
+    x: (f64, f64),
+    y: (f64, f64),
 }
 
 /// The part's triangles in square cells.
@@ -64,17 +109,29 @@ impl Part {
                     hi[k] = hi[k].max(q[k]);
                 }
             }
-            tris.push(Tri { p, n, top: p[0][2].max(p[1][2]).max(p[2][2]) });
+            let span = |k: usize| (p[0][k].min(p[1][k]).min(p[2][k]), p[0][k].max(p[1][k]).max(p[2][k]));
+            tris.push(Tri { p, n, top: span(2).1, x: span(0), y: span(1) });
         }
         let cell = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 128.0).max(0.5);
         let (nx, ny) = (((hi[0] - lo[0]) / cell) as usize + 1, ((hi[1] - lo[1]) / cell) as usize + 1);
         let mut part = Part { tris, cell, origin: lo, nx, ny, cells: vec![Vec::new(); nx * ny] };
         for (i, t) in part.tris.iter().enumerate() {
-            let min = |k: usize| t.p[0][k].min(t.p[1][k]).min(t.p[2][k]);
-            let max = |k: usize| t.p[0][k].max(t.p[1][k]).max(t.p[2][k]);
+            // Long thin triangles pass by most of the cells in their box.
+            let beside = |x: usize, y: usize| {
+                let m = [lo[0] + (x as f64 + 0.5) * cell, lo[1] + (y as f64 + 0.5) * cell];
+                (0..3).any(|k| {
+                    let (a, b, o) = (t.p[k], t.p[(k + 1) % 3], t.p[(k + 2) % 3]);
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    let side = |p: P2| d[0] * (p[1] - a[1]) - d[1] * (p[0] - a[0]);
+                    let l = d[0].hypot(d[1]);
+                    let (far, own) = (0.5 * cell * (d[0].abs() + d[1].abs()) + 1e-3 * l, side([o[0], o[1]]));
+                    let m = side(m);
+                    l > 1e-6 && (m > far && own <= 1e-6 * l || m < -far && own >= -1e-6 * l)
+                })
+            };
             let at = |v: f64, k: usize, n: usize| (((v - lo[k]) / cell).max(0.0) as usize).min(n - 1);
-            for y in at(min(1), 1, ny)..=at(max(1), 1, ny) {
-                for x in at(min(0), 0, nx)..=at(max(0), 0, nx) {
+            for y in at(t.y.0, 1, ny)..=at(t.y.1, 1, ny) {
+                for x in (at(t.x.0, 0, nx)..=at(t.x.1, 0, nx)).filter(|x| !beside(*x, y)) {
                     part.cells[y * nx + x].push(i as u32);
                 }
             }
@@ -87,10 +144,27 @@ impl Part {
         part
     }
 
+    /// Where the part begins over `p`, seen from below. `None` beside it.
+    pub fn lowest(&self, p: P2) -> Option<f64> {
+        let index = |k: usize| ((p[k] - self.origin[k]) / self.cell).floor();
+        let (x, y) = (index(0), index(1));
+        if x < 0.0 || y < 0.0 || x as usize >= self.nx || y as usize >= self.ny {
+            return None;
+        }
+        let over = |t: &&Tri| (0..3).fold(false, |i, k| {
+            let (a, b) = (t.p[k], t.p[(k + 1) % 3]);
+            i ^ crosses([a[0], a[1]], [b[0], b[1]], p)
+        });
+        let all = self.cells[y as usize * self.nx + x as usize].iter().map(|i| &self.tris[*i as usize]).filter(|t| t.n.is_some()).filter(over);
+        let at = |t: &Tri| t.n.map(|n| t.p[0][2] - (n[0] * (p[0] - t.p[0][0]) + n[1] * (p[1] - t.p[0][1])) / n[2]);
+        all.filter_map(at).min_by(f64::total_cmp)
+    }
+
     /// The lowest height of the tool's tip over `c`, or `floor` when nothing higher is below it.
     pub fn height(&self, c: P2, r: f64, shape: Shape, floor: f64) -> f64 {
         let index = |v: f64, k: usize| ((v - self.origin[k]) / self.cell).floor() as i64;
         let mut z = floor;
+        let far = r + 1e-6;
         // How far a cell is from the axis, one way.
         let away = |i: i64, k: usize| {
             let lo = self.origin[k] + i as f64 * self.cell;
@@ -107,6 +181,9 @@ impl Part {
                 let t = &self.tris[i as usize];
                 if t.top - rise <= z {
                     break;
+                }
+                if t.x.0 - c[0] > far || c[0] - t.x.1 > far || t.y.0 - c[1] > far || c[1] - t.y.1 > far {
+                    continue;
                 }
                 z = z.max(touch(t, c, r, shape, z));
             }

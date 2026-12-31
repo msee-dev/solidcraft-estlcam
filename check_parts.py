@@ -23,6 +23,7 @@ from check_gcode import cut, moves
 root = pathlib.Path(__file__).parent
 package = root / "package/estlcam-cam"
 cli = pathlib.Path(sys.argv[1]).resolve()
+FUEL = json.loads((package / "plugin.json").read_text())["runtime"]["limits"]["fuel"]
 
 
 def rounded(x, y, x0, y0, x1, y1, r):
@@ -156,7 +157,7 @@ def measure(job):
 
         seen = run("plugin.install", {"path": zipped, "dry_run": True})
         folders = [{"name": n, "path": str(folder / "out"), "read": n != "gcode", "write": True} for n in ("gcode", "werkzeuge")]
-        run("plugin.install", {"path": zipped, "approval": seen["approval"], "archive": seen["archive"], "approve": {"folders": folders}})
+        run("plugin.install", {"path": zipped, "approval": seen["approval"], "archive": seen["archive"], "approve": {"folders": folders, "fuel": FUEL}})
         work = folder / "work.sc"
         shutil.copy(package / f"tests/{design}.sc", work)
         wcs = {"zero": "Modell links vorne", "zero_z": "Modell Oberseite", **setup}

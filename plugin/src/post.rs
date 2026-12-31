@@ -93,6 +93,12 @@ pub fn unit(seconds: bool) -> &'static str {
     if seconds { "mm/s" } else { "mm/min" }
 }
 
+/// What replaces a file that no longer belongs to a program: it moves nothing.
+pub fn outdated(title: &str, made: &str) -> String {
+    let lines = [plain(title), "VERALTET, nicht verwenden".into(), plain(&format!("Neu: {made}"))];
+    lines.iter().map(|l| format!("({l})\r\n")).chain(["M05\r\n".to_string()]).collect()
+}
+
 pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> String {
     let Frame { zero, safe, change, stop, seconds } = *frame;
     let mut text = String::new();

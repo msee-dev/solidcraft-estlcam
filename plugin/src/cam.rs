@@ -183,12 +183,14 @@ pub struct Out<'a> {
     bent: f64,
     /// Corners that should be freed but are too tight for the cutter.
     pub missed: Vec<P2>,
+    /// The upper edge of the highest tab.
+    pub tab_top: f64,
 }
 
 impl<'a> Out<'a> {
     pub fn new(c: &'a Cut, at: P2) -> Out<'a> {
         let met = if let Relief::At(spots) = &c.relief { vec![false; spots.len()] } else { vec![] };
-        Out { c, at: [at[0], at[1], c.safe], moves: Vec::new(), left: 0.0, corners: Vec::new(), high: c.top, freed: Vec::new(), met, bent: 0.0, missed: Vec::new() }
+        Out { c, at: [at[0], at[1], c.safe], moves: Vec::new(), left: 0.0, corners: Vec::new(), high: c.top, freed: Vec::new(), met, bent: 0.0, missed: Vec::new(), tab_top: f64::MIN }
     }
     pub fn push(&mut self, m: Move) {
         self.at = m.to();
@@ -418,7 +420,7 @@ fn turn(l: &Loop, i: usize) -> f64 {
 
 /// What a round cutter of radius `r` has to leave in the sharp corners of `l`, on the side to its
 /// left.
-fn corner_rest(l: &Loop, r: f64) -> f64 {
+pub fn corner_rest(l: &Loop, r: f64) -> f64 {
     (0..l.0.len()).map(|i| corner_left(turn(l, i), r)).sum()
 }
 
@@ -618,7 +620,7 @@ impl Region {
         for l in loops(&offsets(&self.shape, r)).into_iter().filter(|l| l.length() > least) {
             let l = if out.c.climb { l } else { l.reversed() };
             let free = |p: P2| self.walls.nearest(p, r - 0.02).is_none() && inside(&self.borders, p);
-            finish(out, stock, &Wall { l, left: out.c.climb, free: &free, tabs: &[], outside: false, bottom: z, start: None }, from, z, notes);
+            finish(out, stock, &Wall { l, left: out.c.climb, free: &free, tabs: &[], outside: false, tab_top: z, start: None }, from, z, notes);
         }
     }
 }
@@ -743,8 +745,8 @@ struct Wall<'a> {
     tabs: &'a [P2],
     /// Whether the path goes around the part.
     outside: bool,
-    /// The part's lower side, where tabs stand.
-    bottom: f64,
+    /// The upper edge of its tabs.
+    tab_top: f64,
     start: Option<P2>,
 }
 
@@ -1165,7 +1167,7 @@ fn walls(out: &mut Out, stock: &mut Stock, region: &Region, keep: f64, from: f64
             }
         } else {
             let free = |p: P2| region.walls.nearest(p, r - FIT + keep - 0.02).is_none() && inside(&region.borders, p);
-            around(out, stock, &Wall { l, left: out.c.climb, free: &free, tabs: &[], outside: false, bottom: z, start: None }, from, &[z], true, notes);
+            around(out, stock, &Wall { l, left: out.c.climb, free: &free, tabs: &[], outside: false, tab_top: z, start: None }, from, &[z], true, notes);
         }
         out.retract();
     }
@@ -1214,51 +1216,29 @@ pub fn adaptive_pocket(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64,
 /// The part as a cutter from above meets it.
 pub struct Body<'a> {
     triangles: &'a [[[f64; 3]; 3]],
-    part: &'a Part,
     /// Whether some of it stands over a hollow, such as a dowel hole in an edge.
     hollow: bool,
     /// Its lower side.
     bottom: f64,
+    /// How exact the mesh is.
+    tolerance: f64,
 }
 
 impl<'a> Body<'a> {
-    pub fn new(triangles: &'a [[[f64; 3]; 3]], part: &'a Part, bottom: f64) -> Body<'a> {
+    pub fn new(triangles: &'a [[[f64; 3]; 3]], bottom: f64, tolerance: f64) -> Body<'a> {
         let down = |t: &[[f64; 3]; 3]| {
             let area = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
-            area < -1e-6 && t.iter().any(|p| p[2] > bottom + 0.01)
+            // Facets of an upright round wall lean by as much as the mesh is off.
+            let wide = (0..3).map(|k| (t[k][0] - t[(k + 1) % 3][0]).hypot(t[k][1] - t[(k + 1) % 3][1])).fold(0.0, f64::max);
+            area < -tolerance * wide && t.iter().any(|p| p[2] > bottom + 0.01)
         };
-        Body { triangles, part, hollow: triangles.iter().any(down), bottom }
+        Body { triangles, hollow: triangles.iter().any(down), bottom, tolerance }
     }
-    /// Its outlines at a height, straight across the mouth of what lies under material. Below the
-    /// part they are those of its lower side.
+    /// Its outlines at a height, together with all that stands over them higher up: the cutter
+    /// cannot pass through that. Below the part they are those of its lower side.
     fn section(&self, z: f64) -> Result<Vec<Loop>, String> {
         let z = z.max(self.bottom);
-        let all = crate::model::section(self.triangles, z)?;
-        if !self.hollow {
-            return Ok(all);
-        }
-        let covered = |s: &Seg| {
-            let (p, t) = (s.at(0.5), s.tangent(0.5));
-            [0.05, -0.05].iter().all(|d| self.part.height(add(p, [-t[1], t[0]], *d), 1e-3, Form::Flat, f64::MIN) > z + 0.05)
-        };
-        let open = |l: Loop| {
-            let hidden: Vec<bool> = l.0.iter().map(covered).collect();
-            let n = l.0.len();
-            let Some(first) = (0..n).find(|&i| !hidden[i] && hidden[(i + n - 1) % n]) else { return if hidden.contains(&false) { Some(l) } else { None } };
-            let mut out: Vec<Seg> = Vec::new();
-            for k in (0..n).map(|k| (first + k) % n).filter(|&k| !hidden[k]) {
-                if let Some(last) = out.last().filter(|s| dist(s.b, l.0[k].a) > 1e-6) {
-                    out.push(Seg { a: last.b, b: l.0[k].a, bulge: 0.0 });
-                }
-                out.push(l.0[k]);
-            }
-            let (end, start) = (out[out.len() - 1].b, out[0].a);
-            if dist(end, start) > 1e-6 {
-                out.push(Seg { a: end, b: start, bulge: 0.0 });
-            }
-            Some(Loop(out)).filter(|l| l.0.len() > 2)
-        };
-        Ok(all.into_iter().filter_map(open).collect())
+        if self.hollow { crate::model::above(self.triangles, z, self.tolerance) } else { crate::model::section(self.triangles, z) }
     }
 }
 
@@ -1366,7 +1346,7 @@ fn tabs_on(l: &Loop, w: &Wall, c: &Cut) -> Tabs {
             spans.push((0.0, b - length));
         }
     }
-    Tabs { spans, top: w.bottom + c.tab_height }
+    Tabs { spans, top: w.tab_top }
 }
 
 /// Follows a contour, outside an outline and inside anything else.
@@ -1432,6 +1412,26 @@ pub fn contour(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom:
     if picked && lost > 0 {
         warnings.push(format!("{lost} gewählte(r) Haltesteg(e) liegen dort, wo der Fräser nicht hinkommt, und fehlen"));
     }
+    // Where the part stands back below, by a chamfer or an undercut, tabs go up to where it begins.
+    let start_of = |p: &P2| {
+        let (_, i, t) = f.contour.nearest(*p);
+        let (at, d) = (f.contour.0[i].at(t), f.contour.0[i].tangent(t));
+        // Into the part; at a corner one of the places beside it is in it as well.
+        let n = if outside { [-d[1], d[0]] } else { [d[1], -d[0]] };
+        [-0.35, 0.0, 0.35].iter().filter_map(|k| part.lowest(add(add(at, d, k * c.tab_width), n, 0.15))).fold(bottom, f64::max)
+    };
+    let begins = places.iter().map(start_of).fold(bottom, f64::max);
+    let begins = if begins > bottom + 0.05 { begins } else { bottom };
+    let mut tab_top = begins + c.tab_height;
+    if begins > bottom {
+        // Not above the way over the stock.
+        tab_top = tab_top.min(from + 0.5).min(c.safe);
+        let what = if tab_top > from - 1e-6 { "an den Haltestegen bleibt deshalb die ganze Höhe stehen".into() } else { format!("die Haltestege sind deshalb {:.1} mm hoch", tab_top - bottom) };
+        warnings.push(format!("das Teil steht unten zurück und beginnt an der Kontur erst {:.1} mm über der Unterseite, {what}", begins - bottom));
+    }
+    if !places.is_empty() {
+        out.tab_top = out.tab_top.max(tab_top);
+    }
     let along = |out: &mut Out, stock: &mut Stock, paths: &[Loop], keep: f64, from: f64, depths: &[f64], finishing: bool, warnings: &mut Vec<String>| {
         for (k, l) in paths.iter().enumerate() {
             // Each tab belongs to the path next to it.
@@ -1446,7 +1446,7 @@ pub fn contour(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom:
             // Outside, arcs and part are on opposite sides of the path.
             let left = if outside { l.area() < 0.0 } else { l.area() > 0.0 };
             let free = |p: P2| part.height(p, r + keep - 0.03, c.tool.form, f64::MIN) <= to + 1e-3;
-            let wall = Wall { l: l.clone(), left, free: &free, tabs: &tabs, outside, bottom, start };
+            let wall = Wall { l: l.clone(), left, free: &free, tabs: &tabs, outside, tab_top, start };
             if finishing {
                 finish(out, stock, &wall, from, depths[0], warnings);
             } else {
@@ -1774,16 +1774,17 @@ pub fn check(name: &str, tool: &Tool, moves: &[Move], part: &Part, top: f64, tol
             };
             let shrink = if matches!(tool.form, Form::Flat | Form::Bull(_)) { side + inward } else { 0.0 };
             // A flat cutter sits at least as high as any other and is quicker to work out.
-            let mut floor = part.height(p, (r - shrink).max(0.01), Form::Flat, f64::MIN);
+            // What lies lower need not be looked at.
+            let mut floor = part.height(p, (r - shrink).max(0.01), Form::Flat, z);
             if floor > z + slack && tool.form != Form::Flat {
-                floor = part.height(p, (r - shrink).max(0.01), tool.form, f64::MIN);
+                floor = part.height(p, (r - shrink).max(0.01), tool.form, z);
             }
             if floor > z + slack {
                 return Err(format!("Kollisionsprüfung: \"{name}\" würde bei X{:.2} Y{:.2} Z{z:.2} (Modell) {:.2} mm tief ins Teil schneiden", p[0], p[1], floor - z));
             }
             // Above its flutes the tool is as thick as its shank.
             if tool.shank > tool.diameter + 0.01 {
-                let wide = part.height(p, tool.shank / 2.0 - side - inward, Form::Flat, f64::MIN);
+                let wide = part.height(p, tool.shank / 2.0 - side - inward, Form::Flat, z);
                 if wide > z + tool.flute_length {
                     return Err(format!("Kollisionsprüfung: Bei \"{name}\" streift der Schaft (D{:.2}) das Teil bei X{:.2} Y{:.2} Z{z:.2} (Modell). Ein Fräser mit längerer Schneide hilft", tool.shank, p[0], p[1]));
                 }

@@ -262,7 +262,9 @@ fn parallel_lines_do_not_notch_walls() {
     for name in ["plate", "curved", "step"] {
         let s = open(name).setup(json!({}));
         for d in [6.0, 10.0] {
-            let op = sized("parallel", 4, "Kugelfräser", d, json!({"area": "Ganzes Modell", "step_over": 15}));
+            let mut op = sized("parallel", 4, "Kugelfräser", d, json!({"area": "Ganzes Modell", "step_over": 15}));
+            // Long enough to do without roughing.
+            op["tool"]["flute_length"] = json!(40.0);
             let path = job::plan(&s, &op, &job::Start::default()).unwrap();
             let (deep, place) = into_walls(&s, &path);
             assert!(deep < 0.035, "{name} D{d}: {deep:.3} mm into a wall at {place:.2?}");

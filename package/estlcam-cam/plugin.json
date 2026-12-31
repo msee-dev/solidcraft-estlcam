@@ -162,6 +162,23 @@
        "title": "Ausgang 2",
        "description": "M10 schaltet ein, M11 aus. Etwa für Absaugung oder Kühlung; jede Operation kann abweichen"
       },
+      "rpm_min": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Kleinste Drehzahl",
+       "description": "U/min, die die Spindel sicher durchzieht. Langsamere Werkzeuge laufen dann so, der Vorschub wächst mit. 0: keine Angabe",
+       "x-solidcraft-section": "Spindel"
+      },
+      "rpm_max": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Größte Drehzahl",
+       "description": "U/min. Schnellere Werkzeuge laufen dann so, der Vorschub sinkt mit. 0: keine Angabe"
+      },
       "feed_unit": {
        "type": "string",
        "enum": [
@@ -2496,7 +2513,7 @@
        ],
        "default": "Werkstück",
        "title": "Anzeige",
-       "description": "Das Werkstück nach dem Fräsen, oder alle Bahnen mit einer Farbe je Werkzeug"
+       "description": "Werkstück bei 100 %: Orange steht noch auf dem Teil, Rot ist zu tief gefräst. Oder alle Bahnen mit einer Farbe je Werkzeug"
       },
       "place": {
        "type": "string",
@@ -2539,7 +2556,7 @@
        "type": "string",
        "default": "",
        "title": "Dateiname",
-       "description": "Ohne Endung. Leer: Name des Setups"
+       "description": "Ohne Endung. Leer: Name des Setups, bei \"Setup 1\" mit dem Namen des Entwurfs davor"
       },
       "split": {
        "type": "string",
@@ -2550,6 +2567,12 @@
        "default": "Eine Datei",
        "title": "Dateien",
        "description": "Je Werkzeug eine Datei braucht keinen Werkzeugwechsel im Programm"
+      },
+      "replace": {
+       "type": "boolean",
+       "default": false,
+       "title": "Vorhandene ersetzen",
+       "description": "Auch Dateien, die ein anderer Entwurf oder ein anderes Setup geschrieben hat"
       },
       "sheet": {
        "type": "boolean",
@@ -2563,6 +2586,7 @@
      "x-solidcraft-preview": false
     },
     "dialog_hook": true,
+    "job": true,
     "slots": []
    },
    {
@@ -3153,6 +3177,7 @@
      "title": "Neu berechnen",
      "x-solidcraft-dialog": false
     },
+    "job": true,
     "slots": []
    },
    {
@@ -3203,6 +3228,7 @@
    "model.faces",
    "model.edges",
    "inspect.holes",
+   "component.list",
    "timeline.add",
    "appearance.assign",
    "view.fit",
@@ -3211,7 +3237,7 @@
   ],
   "limits": {
    "deadline_ms": 30000,
-   "fuel": 100000000000,
+   "fuel": 8000000000000,
    "memory_mib": 128
   },
   "permissions": {
@@ -3225,7 +3251,8 @@
      "read": true,
      "write": true
     }
-   ]
+   ],
+   "clock": true
   },
   "ui": {
    "ui_version": 1,

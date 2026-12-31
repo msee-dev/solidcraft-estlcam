@@ -143,6 +143,158 @@ designs = {
         ("sketch.finish", {}),
         ("solid.extrude", {"distance": -5, "operation": "cut"}),
     ],
+    # What a program may leave: a screw hole's counterbore, a bore, a rebate around a cut-out, and a
+    # rounded boss in a pocket.
+    "leftover": [
+        box(0, 0, 0, 160, 100, 18, body_name="Rest"),
+        cylinder(15, 15, 0, 2.5, 18, **CUT),
+        cylinder(15, 15, 13, 5, 5, **CUT),
+        cylinder(45, 25, 6, 15, 12, **CUT),
+        box(75, 10, 0, 40, 30, 18, **CUT),
+        box(70, 5, 14, 50, 40, 4, **CUT),
+        box(60, 55, 8, 90, 40, 10, **CUT),
+        cylinder(105, 75, 8, 10, 10, **JOIN),
+        ("solid.fillet", {"edges": [[115, 75, 18]], "radius": 5}),
+    ],
+    # Chamfered on both sides, with rounded corners, a hole and a slot chamfered below, and a hole
+    # stepped below.
+    "below": [
+        box(0, 0, 0, 120, 80, 20, body_name="Beidseitig"),
+        ("solid.fillet", {"edges": [[0, 0, 10], [120, 0, 10], [120, 80, 10], [0, 80, 10]], "radius": 10}),
+        cylinder(30, 40, 0, 8, 20, **CUT),
+        box(60, 30, 0, 30, 20, 20, **CUT),
+        cylinder(105, 40, 0, 4, 20, **CUT),
+        cylinder(105, 40, 0, 7, 5, **CUT),
+        ("solid.chamfer", {"edges": [[60, 0, 0], [60, 0, 20], [38, 40, 0], [75, 30, 0], [75, 50, 0], [60, 40, 0], [90, 40, 0]], "distance": 1}),
+    ],
+    # Rounded below, at sharp corners.
+    "rounded": [
+        box(0, 0, 0, 120, 80, 20, body_name="Rund"),
+        ("solid.fillet", {"edges": [[60, 0, 0], [60, 80, 0], [0, 40, 0], [120, 40, 0]], "radius": 3}),
+    ],
+    # Two boards crossing: no cross-section is as large as the whole. The upper one is round at one
+    # end, and one of its sides leans outwards.
+    "crossed": [
+        box(0, 0, 0, 40, 120, 10, body_name="Kreuz"),
+        box(-30, 40, 10, 100, 40, 10, **JOIN),
+        ("solid.fillet", {"edges": [[-30, 40, 15], [-30, 80, 15]], "radius": 12}),
+        ("solid.chamfer", {"edges": [[70, 60, 10]], "distance": 6}),
+    ],
+    # A foot narrower than what stands on it, with a groove around: undercuts for roughing.
+    "stool": [
+        box(10, 10, 0, 60, 40, 10, body_name="Hocker"),
+        box(0, 0, 10, 80, 60, 10, **JOIN),
+        box(20, 15, 20, 40, 30, 8, **JOIN),
+        box(20, 15, 21, 40, 4, 3, **CUT),
+    ],
+    # More round holes than a fine mesh has triangles for.
+    "holes": [
+        box(0, 0, 0, 600, 400, 18, body_name="Lochplatte"),
+        ("solid.fillet", {"edges": [[0, 0, 9], [600, 0, 9], [600, 400, 9], [0, 400, 9]], "radius": 20}),
+        ("sketch.create", {"plane": "XY", "name": "Raster"}),
+        *[("sketch.circle.center", {"center": [15 + 30 * i, 13 + 26.7 * j], "radius": 4}) for i in range(20) for j in range(15) if (i, j) not in ((0, 0), (19, 0), (0, 14), (19, 14))],
+        *[("sketch.circle.center", {"center": [30 + 30 * i, 26.35 + 26.7 * j], "radius": 4}) for i in range(2, 4) for j in range(2, 4)],
+        ("sketch.finish", {}),
+        ("solid.extrude", {"distance": 18, "operation": "cut", "all_profiles": True}),
+        box(560, 100, 10, 40, 200, 8, **CUT),
+    ],
+    # Many round holes and a rounded upper edge: that one is read less finely.
+    "edged": [
+        box(0, 0, 0, 300, 300, 18, body_name="Randplatte"),
+        ("solid.fillet", {"edges": [[150, 0, 18], [150, 300, 18], [0, 150, 18], [300, 150, 18]], "radius": 6}),
+        ("sketch.create", {"plane": "XY", "name": "Raster"}),
+        *[("sketch.circle.center", {"center": [17 + 38 * i, 17 + 38 * j], "radius": 4}) for i in range(8) for j in range(8)],
+        ("sketch.finish", {}),
+        ("solid.extrude", {"distance": 18, "operation": "cut", "all_profiles": True}),
+    ],
+    # A joiner's plate: many chamfered holes, a chamfer around it over rounded corners, flat dowel
+    # holes in an edge, and recesses that are open to the side: one half round, one less.
+    "joinery": [
+        box(0, 0, 0, 300, 240, 18, body_name="Platine"),
+        ("solid.fillet", {"edges": [[0, 0, 9], [300, 0, 9], [300, 240, 9], [0, 240, 9]], "radius": 15}),
+        ("sketch.create", {"plane": "XY", "name": "Raster"}),
+        *[("sketch.circle.center", {"center": [25 + 27 * i, 25 + 27 * j], "radius": 4}) for i in range(9) for j in range(8)],
+        ("sketch.finish", {}),
+        ("solid.extrude", {"distance": 18, "operation": "cut", "all_profiles": True}),
+        ("solid.chamfer", {"edges": [[29 + 27 * i, 25 + 27 * j, 18] for i in range(9) for j in range(8)], "distance": 1}),
+        *[cylinder(0, y, 9, d / 2, t, axis=[1, 0, 0], **CUT) for y, d, t in ((40, 5, 9), (90, 8, 15), (200, 8, 15))],
+        cylinder(300, 90, 9, 20, 9, **CUT),
+        cylinder(308, 180, 12, 24, 6, **CUT),
+    ],
+    # Slots in the outline and in a cut-out that are narrower than the cutter, and a pocket with
+    # sharp corners.
+    "slots": [
+        box(0, 0, 2, 200, 110, 10, body_name="Kamm"),
+        *[box(x, 0, 2, 5, 20, 10, **CUT) for x in (20, 40)],
+        cylinder(40, 75, 2, 20, 10, **CUT),
+        box(55, 73, 2, 25, 4, 10, **CUT),
+        ("sketch.create", {"plane": "XY", "offset": 12, "name": "Dreieck"}),
+        ("sketch.line", {"points": [[90, 10], [185, 10], [90, 95], [90, 10]]}),
+        ("sketch.finish", {}),
+        ("solid.extrude", {"distance": -6, "operation": "cut"}),
+    ],
+    # Upright holes that meet holes from the side: a bed bolt's barrel nut, one of them blind, a cam
+    # fitting, a set screw and a crossing.
+    "fittings": [
+        box(0, 0, 0, 240, 100, 19, body_name="Beschlag"),
+        cylinder(40, 40, 0, 5, 19, **CUT),
+        cylinder(40, 0, 9.5, 3, 50, axis=[0, 1, 0], **CUT),
+        cylinder(80, 40, 6, 5, 13, **CUT),
+        cylinder(80, 0, 9.5, 3.5, 40, axis=[0, 1, 0], **CUT),
+        cylinder(120, 34, 6, 7.5, 13, **CUT),
+        cylinder(120, 0, 9.5, 4, 34, axis=[0, 1, 0], **CUT),
+        cylinder(160, 50, 0, 10, 19, **CUT),
+        cylinder(160, 0, 9.5, 2, 50, axis=[0, 1, 0], **CUT),
+        cylinder(200, 50, 0, 2.5, 19, **CUT),
+        cylinder(200, 0, 9.5, 4, 60, axis=[0, 1, 0], **CUT),
+    ],
+    # A round flange with a set screw.
+    "flange": [
+        cylinder(0, 0, 0, 40, 20, body_name="Flansch"),
+        cylinder(0, 0, 0, 10, 20, **CUT),
+        cylinder(0, 0, 10, 2.5, 45, axis=[1, 0, 0], **CUT),
+    ],
+    # A large plate with a small notch in its lower edge, and slots with round ends: one plain, one
+    # chamfered below.
+    "notch": [
+        box(0, 0, 0, 500, 300, 18, body_name="Kerbe"),
+        box(200, 0, 0, 8, 5, 6, **CUT),
+        *[c for y in (100, 200) for c in (box(100, y - 6, 0, 40, 12, 18, **CUT), cylinder(100, y, 0, 6, 18, **CUT), cylinder(140, y, 0, 6, 18, **CUT))],
+        ("solid.chamfer", {"edges": [[120, 94, 0]], "distance": 2}),
+    ],
+    # Chamfers at two levels.
+    "levels": [
+        box(0, 0, 0, 100, 60, 18, body_name="Ebenen"),
+        cylinder(50, 30, 16, 12, 2, **CUT),
+        cylinder(50, 30, 0, 6, 16, **CUT),
+        ("solid.chamfer", {"edges": [[56, 30, 16]], "distance": 1}),
+        ("solid.chamfer", {"edges": [[50, 0, 18], [50, 60, 18], [0, 30, 18], [100, 30, 18]], "distance": 3}),
+    ],
+    # Components: one that was moved and turned, with another one in it, two more copies of it, and
+    # one turned on its place, where its box stays the same.
+    "components": [
+        ("component.create", {"name": "Teil", "grounded": False}),
+        box(0, 0, 0, 60, 40, 12, body_name="Winkel"),
+        box(5, 5, 6, 20, 12, 6, **CUT),
+        cylinder(50, 30, 0, 4, 12, **CUT),
+        ("component.create", {"name": "Klotz", "grounded": False}),
+        box(0, 50, 0, 20, 14, 12, body_name="Klotz"),
+        box(2, 52, 8, 6, 6, 4, **CUT),
+        ("component.activate", {"component": 0}),
+        ("component.create", {"name": "Platz", "grounded": False}),
+        box(-20, -100, 0, 40, 40, 12, body_name="Platz"),
+        box(-15, -95, 6, 12, 8, 6, **CUT),
+        ("component.activate", {"component": 0}),
+        box(200, -100, 0, 20, 20, 12, body_name="Lose"),
+        ("occurrence.move", {"occurrence": "Teil:1", "translate": [100, 20, 0]}),
+        ("occurrence.move", {"occurrence": "Teil:1", "axis": [0, 0, 1], "angle": "30 deg", "origin": [100, 20, 0], "space": "world"}),
+        ("component.capture_position", {}),
+        ("occurrence.copy", {"component": "Teil", "translate": [0, 120, 0]}),
+        ("occurrence.copy", {"component": "Teil", "translate": [120, 0, 0]}),
+        ("occurrence.move", {"occurrence": "Teil:3", "axis": [0, 0, 1], "angle": "90 deg", "origin": [220, 20, 0], "space": "world"}),
+        ("occurrence.move", {"occurrence": "Platz:1", "axis": [0, 0, 1], "angle": "90 deg", "origin": [0, -80, 0], "space": "world"}),
+        ("component.capture_position", {}),
+    ],
 }
 
 cli = pathlib.Path(sys.argv[1]).resolve()
@@ -159,7 +311,8 @@ for name, commands in designs.items():
 # What SolidCraft answers about two of them, for the plugin's own tests.
 answers = root / "plugin/tests/answers"
 answers.mkdir(exist_ok=True)
-for name, body in (("plate", "Platte"), ("chamfer", "Fase"), ("curved", "Griff"), ("board", "Brett"), ("keyhole", "Kanal"), ("step", "Stufe"), ("wedge", "Keil"), ("corners", "Ecken")):
+for name, body in (("plate", "Platte"), ("chamfer", "Fase"), ("curved", "Griff"), ("board", "Brett"), ("keyhole", "Kanal"), ("step", "Stufe"), ("wedge", "Keil"), ("corners", "Ecken"),
+                   ("leftover", "Rest"), ("spline", "Freiform"), ("slots", "Kamm"), ("levels", "Ebenen")):
     if only and name not in only:
         continue
     said = {}
@@ -169,3 +322,25 @@ for name, body in (("plate", "Platte"), ("chamfer", "Fase"), ("curved", "Griff")
         said[command] = json.loads(done.stdout)
     said["document.inspect"] = {"bodies": said["document.inspect"]["bodies"]}
     (answers / f"{name}.json").write_text(json.dumps(said, separators=(",", ":")) + "\n")
+
+# The same as a list of calls with their answers or errors, where a body takes several.
+for name in ("below", "rounded", "crossed", "stool", "undercut", "holes", "edged", "joinery", "fittings", "flange", "notch", "components"):
+    if only and name not in only:
+        continue
+    calls = []
+
+    def ask(command, params):
+        done = subprocess.run([cli, "exec", "--in", out / f"{name}.sc", command, json.dumps(params)], capture_output=True, text=True)
+        calls.append({"command": command, "params": params, **({"error": done.stderr.strip()} if done.returncode else {"answer": json.loads(done.stdout)})})
+        return done.returncode == 0
+
+    ask("document.inspect", {"timeline": False})
+    calls[0]["answer"] = {"bodies": calls[0]["answer"]["bodies"]}
+    ask("component.list", {"compact": True, "bodies": True})
+    for body in [b["name"] for b in calls[0]["answer"]["bodies"]]:
+        for tolerance in (0.01, 0.03, 0.08, 0.15, 0.5, 2.0):
+            if ask("model.mesh", {"body": body, "tolerance": tolerance}) or "budget" not in calls[-1]["error"]:
+                break
+        for command in ("model.faces", "model.edges", "inspect.holes"):
+            ask(command, {"body": body})
+    (answers / f"{name}.json").write_text(json.dumps(calls, separators=(",", ":")) + "\n")

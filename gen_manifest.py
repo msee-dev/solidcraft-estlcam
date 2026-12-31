@@ -232,6 +232,8 @@ KINDS = {"Schaftfräser": "kind-end", "Torusfräser": "kind-bull", "Kugelfräser
 setup.section("Ausgänge der Steuerung", False)
 for k, words in OUTPUTS:
     setup.choice(f"out{k}", f"Ausgang {k}", f"{words}. Etwa für Absaugung oder Kühlung; jede Operation kann abweichen", "Aus", "Beim Fräsen")
+setup.section("Spindel").number("rpm_min", "Kleinste Drehzahl", "U/min, die die Spindel sicher durchzieht. Langsamere Werkzeuge laufen dann so, der Vorschub wächst mit. 0: keine Angabe", 0, 0, 100000, whole=True)
+setup.number("rpm_max", "Größte Drehzahl", "U/min. Schnellere Werkzeuge laufen dann so, der Vorschub sinkt mit. 0: keine Angabe", 0, 0, 100000, whole=True)
 setup.section("Programm").choice("feed_unit", "Vorschubeinheit", "Muss zu Estlcam passen: Einstellungen, Vorschubeinheit für CNC-Programme. Falsch heißt 60-mal zu schnell oder zu langsam", "mm/min", "mm/s")
 setup.section("Material").choice("material", "Material", "Wählt die Schnittwerte der Werkzeuge", "Werte des Werkzeugs", *MATERIALS)
 
@@ -264,14 +266,15 @@ catalog.hooked("size", "Größe", "Schnittwerte sind vorsichtig gerechnete Start
 
 simulate = Form().section("Simulation").hooked("setup", "Setup", "Was simuliert wird")
 simulate.number("progress", "Fortschritt", "Anteil der Laufzeit in Prozent", 100, 0, 100)
-simulate.choice("show", "Anzeige", "Das Werkstück nach dem Fräsen, oder alle Bahnen mit einer Farbe je Werkzeug", "Werkstück", "Fräsbahnen nach Werkzeug")
+simulate.choice("show", "Anzeige", "Werkstück bei 100 %: Orange steht noch auf dem Teil, Rot ist zu tief gefräst. Oder alle Bahnen mit einer Farbe je Werkzeug", "Werkstück", "Fräsbahnen nach Werkzeug")
 simulate.choice("place", "Lage", "Am Teil verdeckt das Werkstück das Modell", "Neben dem Teil", "Am Teil", only=("show", "Werkstück"))
 
 assign = Form().section("Werkzeug zuordnen").string("rows", "Auswahl", "Vom Plugin gesetzt").hooked("which", "Operationen", "Welche Fräsbahnen das Werkzeug bekommen")
 assign.hooked("tool", "Neues Werkzeug", "Automatisch nimmt je Operation das größte, das nichts stehen lässt")
 
-post = Form().section("Ausgabe").hooked("setup", "Setup", "Was ausgegeben wird").string("file", "Dateiname", "Ohne Endung. Leer: Name des Setups")
+post = Form().section("Ausgabe").hooked("setup", "Setup", "Was ausgegeben wird").string("file", "Dateiname", "Ohne Endung. Leer: Name des Setups, bei \"Setup 1\" mit dem Namen des Entwurfs davor")
 post.choice("split", "Dateien", "Je Werkzeug eine Datei braucht keinen Werkzeugwechsel im Programm", "Eine Datei", "Je Werkzeug eine Datei")
+post.switch("replace", "Vorhandene ersetzen", "Auch Dateien, die ein anderer Entwurf oder ein anderes Setup geschrieben hat", False)
 post.switch("sheet", "Einrichteblatt", "Schreibt zusätzlich eine HTML-Seite mit Werkzeugen, Zeiten und Nullpunkt", True)
 
 
@@ -286,7 +289,7 @@ def picture(name):
     return path if (root / "package/estlcam-cam" / path).exists() else None
 
 
-def entry(name, title, form=None, submit="OK", effect="edit", preview=True, hook=False):
+def entry(name, title, form=None, submit="OK", effect="edit", preview=True, hook=False, job=False):
     schema = form.schema(submit) if form else {"type": "object", "properties": {}}
     schema = {**schema, "title": title}
     if picture(name):
@@ -296,6 +299,8 @@ def entry(name, title, form=None, submit="OK", effect="edit", preview=True, hook
     e = {"name": name, "effect": effect, "input_schema": schema}
     if hook:
         e["dialog_hook"] = True
+    if job:
+        e["job"] = True  # up to ten minutes, with a bar and a way to cancel
     if not form:
         schema["x-solidcraft-dialog"] = False  # nothing to ask: the button runs it at once
     e["slots"] = []
@@ -350,14 +355,14 @@ forms = [("setup", "Setup", setup, True), ("face", "Planfräsen", face, True), (
          ("chamfer", "2D-Fase", chamfer, True), ("drill", "Bohren", drill, True), ("rough", "3D-Schruppen", rough, True), ("adaptive3d", "3D-Adaptiv", adaptive3d, True), ("parallel", "3D-Parallel", parallel, True),
          ("simulate", "Simulation", simulate, True)]
 entries = [entry(n, t, f, hook=h) for n, t, f, h in forms]
-entries += [entry("post", "Postprozessor (Estlcam)", post, "G-Code schreiben", preview=False, hook=True), entry("tool", "Werkzeug", tool, "Speichern", preview=False, hook=True),
+entries += [entry("post", "Postprozessor (Estlcam)", post, "G-Code schreiben", preview=False, hook=True, job=True), entry("tool", "Werkzeug", tool, "Speichern", preview=False, hook=True),
             entry("assign", "Werkzeug zuordnen", assign, "Zuordnen", preview=False, hook=True),
             entry("catalog", "Werkzeuge aus dem Katalog", catalog, "Übernehmen", preview=False, hook=True),
             entry("tool-data", "Schnittwerte je Material", tool_data, "Speichern", preview=False, hook=True)]
 actions = [("tool-new", "Neues Werkzeug"), ("catalog-open", "Aus Katalog ..."), ("tool-data-open", "Materialwerte ..."), ("assign-open", "Werkzeug zuordnen ..."),
            ("tools", "Werkzeugbibliothek"), ("tool-import", "Werkzeuge importieren"), ("tool-export", "Werkzeuge exportieren"), ("edit", "Bearbeiten"), ("copy", "Duplizieren"),
            ("delete", "Löschen"), ("up", "Nach oben"), ("down", "Nach unten"), ("toggle", "Unterdrücken"), ("recalc", "Neu berechnen")]
-entries += [entry(n, t) for n, t in actions] + [entry("refresh", "CAM-Browser auffrischen", effect="read"), entry("enter", "Arbeitsbereich öffnen", effect="read")]
+entries += [entry(n, t, job=n == "recalc") for n, t in actions] + [entry("refresh", "CAM-Browser auffrischen", effect="read"), entry("enter", "Arbeitsbereich öffnen", effect="read")]
 # The host tells a workspace's hook which workspace it is.
 for hook in entries[-2:]:
     hook["input_schema"]["properties"]["workspace"] = {"type": "string", "title": "Arbeitsbereich"}
@@ -375,10 +380,10 @@ manifest = {
         "data_format": 1,
         "entries": entries,
         "listeners": [{"entry": "refresh", "on": ["design.changed"]}],
-        "commands": ["plugin.preview", "document.inspect", "model.mesh", "model.faces", "model.edges", "inspect.holes", "timeline.add",
+        "commands": ["plugin.preview", "document.inspect", "model.mesh", "model.faces", "model.edges", "inspect.holes", "component.list", "timeline.add",
                      "appearance.assign", "view.fit", "storage.get", "storage.set"],
-        "limits": {"deadline_ms": 30000, "fuel": 100000000000, "memory_mib": 128},
-        "permissions": {"files": [{"name": "gcode", "write": True}, {"name": "werkzeuge", "read": True, "write": True}]},
+        "limits": {"deadline_ms": 30000, "fuel": 8000000000000, "memory_mib": 128},
+        "permissions": {"files": [{"name": "gcode", "write": True}, {"name": "werkzeuge", "read": True, "write": True}], "clock": True},
         "ui": ui,
     },
 }

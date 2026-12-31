@@ -10,15 +10,18 @@ Setup → Operationen → Simulation → Postprozessor.
 1. `./build.sh` baut `dist/estlcam-cam-0.1.0.zip`.
 2. In SolidCraft (ab 0.78) unter **Plugins** das Zip installieren.
 3. Bei der Freigabe zwei Ordner wählen: `gcode` (Programme und Einrichteblatt) und `werkzeuge` (`werkzeuge.csv`).
-4. Den Arbeitsbereich **Fertigen** öffnen.
+4. Dem höheren Rechenaufwand zustimmen. Große 3D-Teile brauchen ihn, ohne Zustimmung startet das Plugin nicht.
+5. Den Arbeitsbereich **Fertigen** öffnen.
 
 ## Ablauf
 
-1. **Setup**: Körper, Z-Achse, Material, Rohteilaufmaß, Nullpunkt, Sicherheitshöhe. Die Vorschau zeigt Rohteil und Nullpunkt.
+1. **Setup**: Körper, Z-Achse, Material, Rohteilaufmaß, Nullpunkt, Sicherheitshöhe, Grenzen der Spindel. Die Vorschau zeigt Rohteil und Nullpunkt.
+   Werte der Maschine übernimmt ein neues Setup vom zuletzt gespeicherten.
 2. **Operationen** anlegen. Jede hat Werkzeug, Schnittwerte, Geometrie, Durchgänge und Verknüpfung und zeigt ihre Bahnen als
    Vorschau: Eilgang gelb, Eintauchen rot, Schnitt blau.
 3. **CAM-Browser**: bearbeiten, duplizieren, löschen, verschieben, unterdrücken, Werkzeug zuordnen, neu berechnen.
 4. **Simulation**: Werkstück und Werkzeug bei 0 bis 100 % der Laufzeit, oder alle Bahnen mit einer Farbe je Werkzeug.
+   Am Ende ist orange, was noch auf dem Teil steht, und rot, was zu tief gefräst ist.
 5. **Postprozessor**: `.nc` und ein Einrichteblatt (HTML), auf Wunsch je Werkzeug eine Datei.
 
 | Operation | Werkzeuge | Ohne Auswahl |
@@ -66,7 +69,7 @@ so. Ändert sich eine frühere Operation, die Reihenfolge oder ein Werkzeug, wer
 - Je Werkzeug: Geometrie samt Schneidenlänge, Schaft und Ausspannlänge, Hersteller, Artikelnummer und Schnittwerte für acht
   Materialien. Das Setup wählt das Material; ein Wert in der Operation geht vor.
 - **Aus Katalog** übernimmt gängige Größen. Import und Export laufen über `werkzeuge.csv` (Semikolon, Dezimalkomma, UTF-8);
-  der Import ersetzt Werkzeuge mit gleicher Nummer. Platz ist für etwa 120 Werkzeuge.
+  der Import ersetzt Werkzeuge mit gleicher Nummer. Platz ist für etwa 100 Werkzeuge.
 - **Die Schnittwerte sind gerechnete Startwerte, keine Herstellerangaben.** Vor dem Fräsen an Maschine und Fräser anpassen.
 
 ## Fräser zuordnen
@@ -80,7 +83,9 @@ so. Ändert sich eine frühere Operation, die Reihenfolge oder ein Werkzeug, wer
 ## Was geprüft wird
 
 Vor jeder Ausgabe: kein Schnitt ins Teil, kein Schaft am Teil, Zustellung und Tiefe passen zu Schneide und Ausspannung, kein
-Eilgang durch Material. Sonst wird nichts geschrieben. Spannmittel, Maschinenbett und Spannzange kennt das Plugin nicht.
+Eilgang durch Material. Sonst wird nichts geschrieben. Eine Meldung gibt es für Bereiche, die keine Operation fertig fräst, für 3D-Parallel und
+2D-Fase in vollem Material und für Drehzahlen, die die Spindel nicht kann. Dateien eines anderen Entwurfs oder Setups überschreibt das Plugin nur mit
+**Vorhandene ersetzen**; es kennt etwa die letzten 100 Programme. Spannmittel, Maschinenbett und Spannzange kennt das Plugin nicht.
 
 ## G-Code
 
@@ -101,12 +106,14 @@ Fräser steht.
 ## Grenzen
 
 - Adaptiv hält die Last nicht überall ein: Beim Anschnitt und in engen Ecken ist sie kurz höher.
-- Ein adaptiver Fräsweg darf höchstens 900 m lang sein, weil SolidCraft ein Plugin nach 30 Sekunden beendet. Mehrere sehr lange
-  Operationen, die aufeinander aufbauen, können die Zeit ebenfalls überschreiten.
+- Ein adaptiver Fräsweg darf höchstens 900 m lang sein. SolidCraft beendet eine Berechnung nach 30 Sekunden (**Neu berechnen** und **Postprozessor**
+  nach zehn Minuten) und nach dem Rechenaufwand, der bei der Installation freigegeben wurde.
 - Restmaterial wird auf einem Raster ab 0,25 mm erkannt, bei großen Rohteilen gröber. Dünnere Reste als 0,05 mm zählen nicht.
 - Es fehlen: 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift,
   4./5. Achse.
-- Alle Körper eines Setups müssen gleich dick sein und auf einer Höhe liegen.
+- Alle Körper eines Setups müssen gleich dick sein und auf einer Höhe liegen. Körper in Komponenten fräst das Plugin dort, wo sie liegen.
+- Fasen, Rundungen und Hinterschnitte an der Unterseite brauchen ein zweites Setup; die Außenkontur geht an ihnen vorbei bis nach unten.
+- 300 runde Löcher in einer Platte gehen. Mit vielen Löchern und großen freien Flächen zugleich lehnt das Plugin ein Teil ab, dessen Netz zu grob würde.
 - Die Automatik wählt nur nach Geometrie, nicht nach Laufzeit.
 
 ## Entwickeln

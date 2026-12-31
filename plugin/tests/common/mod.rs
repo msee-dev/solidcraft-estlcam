@@ -24,6 +24,10 @@ pub struct Fake {
     /// Counts the design's states, as the host does over undo and redo.
     pub state: u64,
     pub csv: Vec<u8>,
+    /// What the user was told, and whether as a warning.
+    pub said: Vec<(bool, String)>,
+    pub progress: Vec<f64>,
+    pub clock: u64,
 }
 
 impl Host for Fake {
@@ -62,7 +66,10 @@ impl Host for Fake {
         self.user.get(key).cloned()
     }
     fn keep(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        assert!(!self.preview, "a preview saves nothing");
         self.user.insert(key.into(), value.clone());
+        // Beyond this the host takes the whole run back, whatever the plugin does with the error.
+        assert!(json!(self.user).to_string().len() <= 65_536, "too much in the user's settings");
         Ok(())
     }
     fn open_form(&mut self, entry: &str, params: Value) -> Result<(), String> {
@@ -78,6 +85,17 @@ impl Host for Fake {
     }
     fn revision(&mut self) -> String {
         format!("ab:{}", self.state)
+    }
+    fn say(&mut self, warn: bool, text: &str) {
+        assert!(!self.preview, "a preview says nothing");
+        self.said.push((warn, text.into()));
+    }
+    fn progress(&mut self, done: f64, _step: &str) {
+        assert!((0.0..=1.0).contains(&done));
+        self.progress.push(done);
+    }
+    fn now(&mut self) -> u64 {
+        self.clock
     }
     fn hide(&mut self, panel: &str) -> Result<(), String> {
         self.hidden.push(panel.into());
@@ -104,6 +122,10 @@ pub fn open(name: &str) -> Fake {
         "step" => include_str!("../answers/step.json"),
         "wedge" => include_str!("../answers/wedge.json"),
         "corners" => include_str!("../answers/corners.json"),
+        "leftover" => include_str!("../answers/leftover.json"),
+        "slots" => include_str!("../answers/slots.json"),
+        "levels" => include_str!("../answers/levels.json"),
+        "spline" => include_str!("../answers/spline.json"),
         _ => include_str!("../answers/chamfer.json"),
     };
     Fake {
@@ -119,6 +141,9 @@ pub fn open(name: &str) -> Fake {
         hidden: vec![],
         state: 1,
         csv: vec![],
+        said: vec![],
+        progress: vec![],
+        clock: 1_798_725_900,
     }
 }
 

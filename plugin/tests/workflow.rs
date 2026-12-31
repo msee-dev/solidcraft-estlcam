@@ -394,7 +394,7 @@ fn previews_draw_closed_meshes_and_save_nothing() {
     assert!(h.drawn.len() >= 6 && h.drawn.iter().all(|m| volume(m) > 0.0));
     h.drawn.clear();
     h.go("simulate", json!({"progress": 100}));
-    assert_eq!(h.drawn.len(), 2, "the workpiece and the tool");
+    assert_eq!(h.drawn.len(), 3, "the workpiece, what stands on it, and the tool");
     h.go("simulate", json!({"show": "Fräsbahnen nach Werkzeug"}));
     h.go("tool", json!({"number": 50, "kind": "Schaftfräser", "diameter": 4, "flute_length": 12, "shank": 4, "reach": 30}));
     h.go("assign", json!({"which": "all", "tool": "auto"}));
@@ -590,7 +590,7 @@ fn a_curved_part_can_be_simulated() {
     h.go("parallel", json!({"tool": "4", "step_over": 15.0}));
     h.preview = true;
     h.go("simulate", json!({}));
-    assert_eq!(h.drawn.len(), 2, "the workpiece and the tool");
+    assert_eq!(h.drawn.len(), 3, "the workpiece, what stands on it, and the tool");
     assert!(h.drawn[0]["positions"].as_array().unwrap().len() > 30_000, "still a fine picture");
 }
 
@@ -865,7 +865,7 @@ fn a_design_of_the_first_version_keeps_its_finishing() {
     assert!(form["work"] == job::BOTH && form["finish"].is_null(), "{form}");
     h.go("pocket", form);
     h.go("post", json!({"file": "new"}));
-    assert_eq!(h.files["old.nc"].lines().skip(1).collect::<Vec<_>>(), h.files["new.nc"].lines().skip(1).collect::<Vec<_>>());
+    assert_eq!(h.files["old.nc"].lines().skip(2).collect::<Vec<_>>(), h.files["new.nc"].lines().skip(2).collect::<Vec<_>>());
 }
 
 

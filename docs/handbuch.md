@@ -26,7 +26,9 @@ Das Plugin macht aus einem SolidCraft-Modell fertigen G-Code für Estlcam. Der A
    | `gcode` | Programme (`.nc`) und Einrichteblatt (`.html`) |
    | `werkzeuge` | Austauschdatei `werkzeuge.csv` für Import und Export |
 
-3. Oben links den Arbeitsbereich **Fertigen** wählen.
+3. Der Freigabe für mehr Rechenaufwand zustimmen, ohne sie startet das Plugin nicht. Große 3D-Teile brauchen ihn. SolidCraft beendet eine Berechnung trotzdem nach 30 Sekunden,
+   **Neu berechnen** und **Postprozessor** nach zehn Minuten.
+4. Oben links den Arbeitsbereich **Fertigen** wählen.
 
 Nach dem Einspielen einer neuen Version SolidCraft neu starten. Vorher lässt sich der Arbeitsbereich nicht öffnen.
 
@@ -112,6 +114,9 @@ halb so lang, stimmen die Mikroschritte nicht.
 | Mindestdrehzahl, Maximaldrehzahl | Grenzen deines Motors |
 
 Ohne steuerbare Drehzahl stellst du sie von Hand ein. Den Wert für jede Operation nennt das Einrichteblatt.
+
+Trage dieselben Grenzen im Setup des Plugins unter **Spindel** ein. Große Bohrer wollen etwa 3000 U/min, viele Fräsmotoren drehen aber nie langsamer
+als 8000. Das Plugin passt dann Drehzahl und Vorschub zusammen an, siehe Kapitel 4.
 
 ### 2.4 Endschalter und Referenzfahrt
 
@@ -217,11 +222,19 @@ und auf einer Höhe liegen. Für eine zweite Seite legst du ein zweites Setup mi
 | Sicherheitshöhe | Höhe der Eilgänge über dem Rohteil |
 | Werkzeugwechsel | Befehl und Höhe für den Wechsel, siehe Kapitel 10 |
 | Ausgänge der Steuerung | Schalten beim Fräsen zum Beispiel Absaugung oder Kühlung, siehe Kapitel 10 |
+| Spindel | Kleinste und größte Drehzahl deines Fräsmotors. 0: keine Angabe |
 | Vorschubeinheit | **mm/min** oder **mm/s**. Muss dieselbe sein wie in Estlcam, siehe 2.1 |
 | Material | Wählt die Schnittwerte der Werkzeuge |
 
 > **Vor dem ersten Programm die Vorschubeinheit abgleichen**, siehe 2.1. Steht Estlcam auf mm/s und das Setup auf mm/min, wäre der Vorschub 60-mal
 > zu hoch. Die Einheit des Programms steht in seinem Kopf und auf dem Einrichteblatt.
+
+**Werte der Maschine merkt sich das Plugin.** Ein neues Setup beginnt mit Sicherheitshöhe, Werkzeugwechsel, Ausgängen, Spindel und Vorschubeinheit aus
+dem zuletzt gespeicherten Setup, auch in einem anderen Entwurf. Bestehende Setups ändern sich nicht.
+
+**Grenzen der Spindel.** Will ein Werkzeug langsamer oder schneller drehen, als die Spindel kann, nimmt das Programm die Grenze. Vorschub und
+Eintauchvorschub ändern sich im selben Verhältnis, damit der Span gleich dick bleibt. Vorschübe, die du in der Operation selbst einträgst, bleiben. Eine dort eingetragene Drehzahl wird ebenfalls auf die Grenze gebracht. Die
+Meldung nennt alte und neue Zahlen. Prüfe sie: Die Maschine muss den höheren Vorschub schaffen, und ein zu schneller Bohrer wird heiß.
 
 ## 5 Operationen
 
@@ -338,8 +351,14 @@ glatter und dauert länger; 10 bis 15 % sind ein guter Anfang.
 
 Die feinen Stufen im rechten Bild stammen vom Raster der Simulation.
 
-An steilen Wänden folgen die Bahnen dichter aufeinander, damit der Fräser nicht ins Teil schneidet. Bis an den Rand des Teils zu schlichten
-heißt, dass der Fräser dort etwas übersteht; ohne vorheriges Schruppen schneidet er dabei ins Rohteil daneben.
+Der Abstand der Bahnen ist von oben gesehen überall gleich. An steilen Flächen quer zur Bahn bleiben deshalb höhere Rillen stehen. Dort hilft ein
+kleinerer Bahnabstand oder eine andere Richtung.
+
+> **Zuerst schruppen.** 3D-Parallel fährt sofort auf die fertige Fläche, ohne Zustellung in Stufen. Steht dort noch viel Material, nennt das Plugin
+> die Tiefe. Ist sie größer als die Schneidenlänge, lehnt es die Operation ab. Das Gleiche gilt für **2D-Fase**, wenn über der Fase noch Material
+> steht, zum Beispiel das Aufmaß oben.
+
+Bis an den Rand des Teils zu schlichten heißt, dass der Fräser dort etwas übersteht. Schruppe deshalb auch den Rand frei.
 
 ### 5.10 Schruppen und Schlichten
 
@@ -501,11 +520,13 @@ Der Entwurf behält eine Kopie jedes verwendeten Werkzeugs. Änderungen in der B
 ### 8.3 Import und Export
 
 **Export CSV** schreibt `werkzeuge.csv` in den Ordner `werkzeuge` (Semikolon, Dezimalkomma, UTF-8), zum Beispiel für Excel. **Import CSV** liest
-sie zurück und ersetzt Werkzeuge mit gleicher Nummer. Platz ist für etwa 120 Werkzeuge.
+sie zurück und ersetzt Werkzeuge mit gleicher Nummer. Platz ist für etwa 100 Werkzeuge.
 
 ## 9 Simulation
 
 ![Dialog Simulation](bilder/gui-simulation.png)
+
+Hier ist die Operation „Ausschnitt“ unterdrückt: Das vergessene Loch wird orange.
 
 **Fortschritt** zeigt das Werkstück zu jedem Zeitpunkt der Bearbeitung.
 
@@ -513,7 +534,17 @@ sie zurück und ersetzt Werkzeuge mit gleicher Nummer. Platz ist für etwa 120 W
 | --- | --- |
 | ![Werkstück bei 55 Prozent](bilder/sim55.png) | ![Werkstück bei 100 Prozent](bilder/sim100.png) |
 
-Rechts sieht man, was lose wird: das runde Innenstück und die Ecken der Platte. Beides braucht eine eigene Spannung oder Haltestege.
+Bei 100 % vergleicht das Plugin das Werkstück mit dem Teil:
+
+| Farbe | Bedeutung |
+| --- | --- |
+| Orange | Hier steht noch Material auf dem Teil oder in einem Ausschnitt, den keine Operation fräst |
+| Rot | Hier ist zu tief gefräst, zum Beispiel mit negativem Versatz. Freigefräste Ecken sind gewollt und bleiben ohne Farbe |
+
+**OK** schreibt dazu in die Meldungen, welche Bereiche keine Operation fertig fräst und wie viel Material noch auf dem Teil steht. Die Vorschau zeigt
+nur die Farben. Dünne Reste, die der Fräser in Innenecken lässt, zählen nicht als vergessen.
+
+Das Bild bei 100 % zeigt auch, was lose wird: das runde Innenstück und die Ecken der Platte. Beides braucht eine eigene Spannung oder Haltestege.
 
 Unter **Anzeige** zeigt „Fräsbahnen nach Werkzeug“ alle Bahnen mit einer Farbe je Werkzeug. Unter **Lage** steht das Werkstück neben dem Teil oder an
 seiner Stelle.
@@ -526,6 +557,19 @@ seiner Stelle.
 2. **Dateien**: **Eine Datei** mit Werkzeugwechseln oder **Je Werkzeug eine Datei**. Dann beginnt bei jedem Wechsel eine neue, zum Beispiel
    `platte_1_T1.nc`, `platte_2_T3.nc`, `platte_3_T1.nc`. Immer in dieser Reihenfolge laufen lassen.
 3. **G-Code schreiben**. Die Dateien liegen im Ordner `gcode`.
+4. Die **Meldungen** lesen. Dort stehen alle Hinweise zum Programm, auch vergessene Bereiche. Die Statuszeile zeigt nur den letzten.
+
+Ohne Dateinamen heißt das Programm wie das Setup, bei „Setup 1“ mit dem Namen des Entwurfs davor.
+
+**Frühere Dateien.** Das Plugin merkt sich, welcher Entwurf und welches Setup eine Datei geschrieben hat:
+
+- Gehört der Name zu einem anderen Entwurf oder Setup, schreibt es nichts. Anderen Namen wählen oder **Vorhandene ersetzen** einschalten. Nach
+  dem Umbenennen oder Verschieben des Entwurfs fragt es ebenso nach.
+- Hatte das Programm vorher mehr Dateien, werden die übrigen mit einem leeren Programm überschrieben, das nur „VERALTET“ und `M05` enthält.
+  Löschen kann das Plugin sie nicht, das machst du selbst.
+- Es merkt sich etwa die letzten 100 Programme. Ältere kennt es nicht mehr, bei langen Dateinamen werden es weniger.
+- Speicherst du einen neuen Entwurf erst nach der Ausgabe, gelten die Dateien davor auch für Kopien des Entwurfs als seine eigenen.
+- Dateien, die andere Programme oder ältere Versionen des Plugins geschrieben haben, kennt es nicht und überschreibt sie bei gleichem Namen.
 
 Dazu entsteht ein Einrichteblatt zum Ausdrucken:
 
@@ -535,6 +579,7 @@ So beginnt das Programm des Beispiels:
 
 ```text
 (platte.nc)
+(plate, Setup 1, Ausgabe 1 vom 31.12.2026 15:04 UTC)
 (Rohteil 130.00 x 90.00 x 19.50 mm)
 (Nullpunkt XY Rohteil links vorne, Z Rohteil Oberseite)
 (Einheit mm, absolute Koordinaten)
@@ -550,6 +595,9 @@ G00 Z1
 G01 Z0 F510
 G01 X72.417 Z-1.5 F2040
 ```
+
+Die zweite Zeile nennt Entwurf, Setup, laufende Nummer der Ausgabe und Zeitpunkt (Weltzeit). Dieselbe Angabe steht auf dem Einrichteblatt. So erkennst
+du, ob beide zusammengehören.
 
 ### Was Estlcam liest
 
@@ -630,12 +678,27 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 - Zustellung nicht größer als die Schneidenlänge, Tiefe nicht größer als die Ausspannlänge
 - Kein Eilgang durch Material, über die ganze Breite des Fräsers
 
-Geht der Fräser tiefer, als seine Schneide lang ist, warnt das Plugin nur.
+Nur eine Warnung gibt es, wenn
+
+- der Fräser tiefer geht, als seine Schneide lang ist,
+- 3D-Parallel ohne Schruppen tief ins volle Material fährt oder über einer Fase noch Material steht,
+- eine Tasche, ein Loch, eine Fase, eine geneigte Fläche, die Außenkontur oder das Aufmaß oben nicht fertig gefräst wird.
+
+Warnungen stehen in den Meldungen und auf dem Einrichteblatt.
 
 ## 12 Meldungen und Abhilfe
 
 | Meldung | Ursache und Abhilfe |
 | --- | --- |
+| Nicht fertig gefräst: … | Für diesen Bereich fehlt eine Operation, oder sie lässt Aufmaß stehen. Ist das Absicht, etwa weil die andere Seite folgt, nichts tun |
+| An der Außenkontur bleibt etwas stehen … | Aufmaß an der Wand, oder Einschnitte sind enger als der Fräser. Nachschlichten oder kleineren Fräser nehmen |
+| Die Außenkontur wird nicht bis unten gefräst … | **2D-Kontur** ohne Auswahl anlegen. Haltestege zählen nicht |
+| fräst bis … tief in volles Material | Zuerst schruppen, etwa mit **3D-Adaptiv**. Sind es die Stufen vom Schruppen, dort die **Feine Zustellung** verkleinern. Bei Fasen das Aufmaß oben mit **Planfräsen** entfernen und die Tasche darüber räumen |
+| Die Bibliothek ist voll | Nicht gebrauchte Werkzeuge löschen |
+| Drehzahl … statt … | Das Werkzeug passt nicht zu den Grenzen der Spindel. Die neuen Werte prüfen, siehe Kapitel 4 |
+| T9 mit … U/min: Kann die Spindel nicht so langsam drehen … | Kleinste Drehzahl im Setup unter **Spindel** eintragen |
+| … gehört zu einem anderen Entwurf | Anderen Dateinamen eingeben oder **Vorhandene ersetzen** einschalten, siehe Kapitel 10 |
+| Von einer früheren Ausgabe übrig und jetzt leer … | Diese Dateien im Ordner `gcode` löschen |
 | T1 ist … nicht dasselbe Werkzeug | Der Fräser wurde in der Bibliothek geändert. **Neu berechnen** drücken |
 | Auf Höhe Z0 ist dann keine Fläche … | Mit einem Längensensor auf dem Maschinentisch oder einem fest montierten messen, nicht auf dem Werkstück. Oder Nullpunkt Z auf die Unterseite legen, siehe 2.6 und Kapitel 10 |
 | hier steht noch volles Material … | **Nur schlichten** ohne vorheriges Schruppen. Zuerst schruppen oder **Schruppen und schlichten** wählen |
@@ -648,6 +711,7 @@ Geht der Fräser tiefer, als seine Schneide lang ist, warnt das Plugin nur.
 | Freifräsen: … durch eine dünne Wand … | Die Wand neben der Ecke ist dünner als das, was der Fräser dort wegnimmt. Kleineren Fräser wählen oder diese Ecke auslassen (**Gewählte Ecken**) |
 | Freifräsen: … auch in die Wand darüber | Der Absatz über der Tasche ist zu schmal für diesen Fräser. Kleineren wählen oder die obere Tasche ebenfalls freifräsen |
 | Mehrere Setups heißen … | Zwei Setups hätten dieselbe Datei geschrieben. Dateinamen eingeben |
+| … hat zu viele Rundungen … | Zu viele Löcher und Rundungen in einem Körper, siehe Kapitel 13 |
 | … ist zu klein, mindestens 1 | Drehzahl oder Vorschub unter 1 ergibt kein brauchbares Programm |
 | der Fräser passt nicht hinein | Tasche oder Loch ist enger als der Fräser. Kleineren wählen |
 | der Fräser kommt nicht in alle Engstellen | Ecken bleiben stehen. Mit kleinerem Fräser und **Nur Restmaterial** nacharbeiten |
@@ -658,10 +722,17 @@ Geht der Fräser tiefer, als seine Schneide lang ist, warnt das Plugin nur.
 | Fase mit …° zur Spindel, der Fräser hat …° | V-Fräser mit passendem Winkel wählen |
 | gewählte Stelle(n) gehören zu keiner fräsbaren Kontur | Das Modell hat sich geändert. Operation bearbeiten und neu auswählen |
 | der Fräsweg wäre länger als 900 m | Größerer Fräser, mehr Last oder größere Zustellung, oder **Nur über dem Modell** |
-| used all 30,000 ms of guest time | Zu viele lange Operationen in einem Setup. Auf zwei Setups aufteilen |
+| used all 30,000 ms of guest time | Die Berechnung dauert für einen Dialog zu lange. Operationen, die nicht aufeinander aufbauen, auf zwei Setups aufteilen, oder Bahnabstand und Last größer wählen |
+| it asks for … fuel, and plugins may use … | Der höhere Rechenaufwand ist nicht freigegeben. Bis dahin läuft das Plugin gar nicht. Neu installieren und zustimmen |
+| used all … fuel | Die Berechnung ist zu groß. Bahnabstand oder Last größer wählen, oder das Setup aufteilen |
 
 ## 13 Grenzen
 
+- **Unterkanten**: Fasen, Rundungen und Hinterschnitte an der Unterseite fräst das Plugin von oben nicht. Außenkontur und Ausschnitte folgen dem Teil,
+  wie es von oben zu sehen ist, die Unterseite braucht ein zweites Setup. Haltestege werden dort um so viel höher, wie die Unterkante zurückspringt.
+- **Viele Löcher**: Eine Platte mit 300 runden Löchern läuft. SolidCraft gibt für einen Körper aber nur eine begrenzte Zahl von Dreiecken heraus. Kommen
+  zu vielen Löchern große Rundungen oder freie Formen, oder liegen viele gefaste Löcher quer zur Spindel, lehnt das Plugin ab, wenn die Form zu grob würde. Dann Löcher unterdrücken oder das Teil teilen.
+- **Komponenten** fräst es dort, wo sie liegen, auch verschoben, gedreht und kopiert. Alle Körper eines Setups müssen gleich dick sein.
 - Es fehlen: 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift, 4. und 5. Achse.
 - Die Automatik wählt Fräser nach Geometrie, nicht nach Laufzeit.
 - Programme mit mehr als 20 000 Bewegungen werden auf mehrere Dateien verteilt. Der Reihe nach laufen lassen.

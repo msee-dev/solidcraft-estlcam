@@ -9,6 +9,7 @@ pub mod job;
 pub mod library;
 pub mod model;
 pub mod post;
+pub mod review;
 pub mod sheet;
 pub mod sim;
 
@@ -33,4 +34,11 @@ pub fn text<'a>(p: &'a Value, key: &str, default: &'a str) -> &'a str {
 
 pub fn flag(p: &Value, key: &str, default: bool) -> bool {
     p[key].as_bool().unwrap_or(default)
+}
+
+/// The beginning of a text, no longer than so many bytes. The host ends a run that logs more than
+/// 1024 bytes at once.
+pub fn clipped(text: &str, bytes: usize) -> &str {
+    let end = text.char_indices().map(|(i, c)| i + c.len_utf8()).take_while(|n| *n <= bytes).last().unwrap_or(0);
+    &text[..end]
 }

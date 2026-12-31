@@ -4,7 +4,7 @@ use crate::cam::Move;
 use crate::job::{self, Path, Setup};
 use crate::library::{self, BALL, BULL, DRILL, END, ENGRAVER, FACE, SPOT, V};
 use crate::model::Run;
-use crate::{flag, number, post, sheet, sim, text};
+use crate::{flag, number, post, review, sheet, sim, text};
 use serde_json::{json, Value};
 
 /// Most movements in one file: the app writes at most 1 MiB, a movement takes up to 50 bytes.
@@ -30,6 +30,10 @@ const COLORS: [[f64; 3]; 8] = [
     [0.10, 0.40, 0.95], [0.95, 0.45, 0.10], [0.10, 0.70, 0.30], [0.80, 0.20, 0.80],
     [0.90, 0.15, 0.20], [0.10, 0.70, 0.75], [0.60, 0.45, 0.10], [0.45, 0.30, 0.85],
 ];
+
+/// What still stands on the part, and what is cut into it.
+const LEFT: [f64; 3] = [1.0, 0.55, 0.05];
+const GOUGED: [f64; 3] = [0.85, 0.05, 0.10];
 
 /// How many states of the design the host counts for one command of the plugin.
 const OWN_CHANGES: u64 = 1;
@@ -57,6 +61,12 @@ pub trait Host {
     fn rows(&mut self) -> String;
     /// Names the design's state.
     fn revision(&mut self) -> String;
+    /// A line for the user, in the app's messages.
+    fn say(&mut self, warn: bool, text: &str);
+    /// How much of a long run is done, from 0 to 1, and what comes now.
+    fn progress(&mut self, done: f64, step: &str);
+    /// Seconds since 1970, or 0.
+    fn now(&mut self) -> u64;
     fn hide(&mut self, panel: &str) -> Result<(), String>;
     /// Sets some of a panel's cells; the others stay.
     fn update(&mut self, panel: &str, cells: Vec<(String, Cell)>) -> Result<(), String>;
@@ -211,7 +221,7 @@ fn store(h: &mut dyn Host, doc: &Value) -> Result<(), String> {
     if let Some((run, n)) = state(&h.revision()) {
         let seen = h.load("browser").filter(|s| s["run"] == json!(run));
         let most = seen.and_then(|s| s["most"].as_u64()).unwrap_or(0).max(before.max(rows.lines().count()) as u64);
-        h.keep("browser", &json!({"run": run, "state": n, "most": most}))?;
+        keep_if_room(h, "browser", &json!({"run": run, "state": n, "most": most}))?;
     }
     // Which operations use a tool may have changed.
     let list = tools(h);
@@ -227,8 +237,9 @@ fn note(op: &mut Value, done: &Result<Path, String>) {
     match done {
         Ok(path) => {
             o.insert("minutes".into(), json!((post::minutes(&path.moves) * 100.0).round() / 100.0));
-            if !path.warnings.is_empty() {
-                o.insert("warning".into(), json!(path.warnings.join("; ")));
+            let remarks = path.remarks();
+            if !remarks.is_empty() {
+                o.insert("warning".into(), json!(remarks.join("; ")));
             }
         }
         Err(e) => {
@@ -236,6 +247,19 @@ fn note(op: &mut Value, done: &Result<Path, String>) {
         }
     }
 }
+
+/// Says each of `list` in the app's messages, and in the status line, which shows the last, that there are more.
+fn say_all(h: &mut dyn Host, list: &[String]) {
+    // The host takes no more than 64 KiB in one run.
+    const MOST: usize = 30;
+    list.iter().take(MOST).for_each(|t| h.say(true, t));
+    if list.len() > 1 {
+        h.say(true, &format!("{} Hinweise, siehe Meldungen", list.len()));
+    }
+}
+
+/// What a machine always needs, whatever is cut: a new setup starts with the values used last.
+const MACHINE: [&str; 8] = ["safe", "change", "change_z", "out1", "out2", "feed_unit", "rpm_min", "rpm_max"];
 
 fn setup_of(h: &mut dyn Host, params: &Value) -> Result<Setup, String> {
     let run: &mut Run = &mut |c: &str, a: Value| h.run(c, a);
@@ -325,7 +349,15 @@ fn do_setup(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     if let Some((i, _)) = place(&doc, &id) {
         doc["setups"][i]["note"] = json!(remarks(&s));
     }
+    if doc["made"].is_null() {
+        doc["made"] = json!(h.now());
+    }
     store(h, &doc)?;
+    let machine: serde_json::Map<String, Value> = MACHINE.iter().filter(|k| !p[**k].is_null()).map(|k| (k.to_string(), p[*k].clone())).collect();
+    if !machine.is_empty() {
+        keep_if_room(h, "machine", &Value::Object(machine))?;
+    }
+    say_all(h, &s.model.issues);
     Ok(json!({"setup": id, "issues": s.model.issues, "chamfers": s.model.chamfers.len(), "features": s.model.features.len()}))
 }
 
@@ -334,6 +366,11 @@ fn remarks(s: &Setup) -> String {
 }
 
 fn recalculate(h: &mut dyn Host, doc: &mut Value, i: usize) -> Result<Vec<(String, Result<Path, String>)>, String> {
+    recalculate_part(h, doc, i, None)
+}
+
+/// The same as a share of a long run, `part` from and to: only such an entry may tell how far it is.
+fn recalculate_part(h: &mut dyn Host, doc: &mut Value, i: usize, part: Option<(f64, f64)>) -> Result<Vec<(String, Result<Path, String>)>, String> {
     let ops = array(&doc["setups"][i]["ops"]).to_vec();
     let s = match setup_of(h, &doc["setups"][i]["p"]) {
         Ok(s) => s,
@@ -347,7 +384,11 @@ fn recalculate(h: &mut dyn Host, doc: &mut Value, i: usize) -> Result<Vec<(Strin
         }
     };
     doc["setups"][i]["note"] = json!(remarks(&s));
-    let done = job::plan_all(&s, &ops);
+    let done = job::plan_telling(&s, &ops, &mut |k, name| {
+        if let Some((from, to)) = part {
+            h.progress(from + (to - from) * k, name);
+        }
+    });
     for (id, d) in &done {
         if let Some((_, Some(j))) = place(doc, id) {
             note(&mut doc["setups"][i]["ops"][j], d);
@@ -425,9 +466,9 @@ fn do_operation(h: &mut dyn Host, kind: &str, title: &str, types: &[&str], p: &V
         let (meshes, reduced) = sim::paths(&path.moves, (path.tool.diameter * 0.1).clamp(0.2, 0.6), MAX_BARS);
         draw(h, &s, meshes)?;
         h.run("view.fit", json!({}))?;
-        return Ok(json!({"preview": true, "reduced": reduced, "warnings": path.warnings}));
+        return Ok(json!({"preview": true, "reduced": reduced, "warnings": path.remarks()}));
     }
-    let warnings = path.warnings.clone();
+    let warnings = path.remarks();
     let op_tool = path.tool.number;
     note(&mut op, &Ok(path));
     let id = if let Some((i, j)) = old {
@@ -448,6 +489,7 @@ fn do_operation(h: &mut dyn Host, kind: &str, title: &str, types: &[&str], p: &V
         recalculate(h, &mut doc, i)?;
     }
     store(h, &doc)?;
+    say_all(h, &warnings);
     Ok(json!({"operation": id, "tool": op_tool, "minutes": (minutes * 100.0).round() / 100.0, "warnings": warnings}))
 }
 
@@ -484,7 +526,7 @@ fn do_assign(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
             };
             op["p"]["tool"] = json!(wanted);
             let path = job::plan(&s, &op, &start).map_err(|e| format!("\"{name}\" mit {}: {e}. Es wurde nichts geändert", library::title(&op["tool"])))?;
-            changed.push(json!({"operation": o["id"], "tool": path.tool.number, "warnings": path.warnings}));
+            changed.push(json!({"operation": o["id"], "tool": path.tool.number, "warnings": path.remarks()}));
             note(&mut op, &Ok(path));
             doc["setups"][i]["ops"][j] = op;
         }
@@ -501,6 +543,12 @@ fn do_assign(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     Ok(json!({"changed": changed}))
 }
 
+/// The operations that could not be calculated.
+fn broken(doc: &Value) -> Vec<String> {
+    let ops = array(&doc["setups"]).iter().flat_map(|s| array(&s["ops"])).filter(|o| o["on"] != false);
+    ops.filter_map(|o| Some(format!("{}: {}", text(o, "name", ""), o["error"].as_str()?))).collect()
+}
+
 /// The row a panel's button works on; scripts may name it as `row` too.
 fn row(p: &Value) -> Result<String, String> {
     let r = text(p, "row", "").split(',').next().unwrap_or_default().to_string();
@@ -513,7 +561,8 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
         // Take over changed tools, then calculate everything.
         let library = tools(h);
         let (mut swapped, mut missing) = (Vec::new(), Vec::new());
-        for i in 0..array(&doc["setups"]).len() {
+        let count = array(&doc["setups"]).len();
+        for i in 0..count {
             let mut other = Vec::new();
             for j in 0..array(&doc["setups"][i]["ops"]).len() {
                 let old = doc["setups"][i]["ops"][j]["tool"].clone();
@@ -526,7 +575,7 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
                     missing.push(format!("{}: T{}", text(&doc["setups"][i]["ops"][j], "name", ""), old["number"]));
                 }
             }
-            recalculate(h, &mut doc, i)?;
+            recalculate_part(h, &mut doc, i, Some((i as f64 / count as f64, (i + 1) as f64 / count as f64)))?;
             for (j, w) in other {
                 let op = &mut doc["setups"][i]["ops"][j];
                 op["warning"] = json!([w.as_str(), text(op, "warning", "")].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join("; "));
@@ -534,6 +583,12 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
             }
         }
         store(h, &doc)?;
+        let mut said = swapped.clone();
+        if !missing.is_empty() {
+            said.push(format!("Nicht mehr in der Bibliothek, es gilt die Kopie im Entwurf: {}", missing.join(", ")));
+        }
+        said.extend(broken(&doc));
+        say_all(h, &said);
         return Ok(json!({"recalculated": true, "tools": swapped, "missing_tools": missing}));
     }
     row(p)?;
@@ -630,7 +685,13 @@ fn keep_tools(h: &mut dyn Host, list: &mut Value) -> Result<(), String> {
         return Ok(());
     }
     library::compact(list);
-    h.keep("tools", list).map_err(|e| format!("Die Bibliothek ließ sich nicht speichern (Platz für etwa 120 Werkzeuge): {e}"))
+    let before = h.load("tools").map_or(0, |t| t.to_string().len());
+    let long = list.to_string().len();
+    // One that an earlier version let grow longer may at least become shorter.
+    if long + OTHER_SETTINGS > SETTINGS && long >= before {
+        return Err("Die Bibliothek ist voll (Platz für etwa 100 Werkzeuge). Es wurde nichts geändert".into());
+    }
+    h.keep("tools", list)
 }
 
 fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> {
@@ -755,6 +816,12 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
     Ok(json!({"tools": array(&list).len()}))
 }
 
+/// The raw sheet in cells small enough to see what a small cutter does on a large one too.
+fn fine_stock(s: &Setup) -> sim::Stock {
+    let cells = ((s.stock[2] - s.stock[0]).max(s.stock[3] - s.stock[1]) / 0.8).clamp(400.0, 1000.0) as usize;
+    sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, cells)
+}
+
 fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     let doc = read_doc(h)?;
     let at = &doc["setups"][pick_setup(&doc, p)?];
@@ -768,8 +835,10 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     }
     let total: f64 = paths.iter().map(|q| post::minutes(&q.moves)).sum();
     // Up to a share of the running time.
-    let mut left = total * number(p, "progress", 100.0, 0.0, 100.0)? / 100.0;
-    let mut stock = sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 240);
+    let share = number(p, "progress", 100.0, 0.0, 100.0)?;
+    let mut left = total * share / 100.0;
+    let whole = !is_preview(h)? && share >= 100.0;
+    let mut stock = if whole { fine_stock(&s) } else { sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 240) };
     let (mut hits, mut tool, mut now) = (Vec::new(), None, String::new());
     for q in &paths {
         let mut n = 0;
@@ -801,6 +870,10 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     let (mut over, mut under, mut most) = (0.0, 0.0, 0.0_f64);
     // Freed corners go into the walls on purpose.
     let freed: Vec<_> = paths.iter().flat_map(|q| q.freed.iter().map(|k| (k.at, k.end, q.tool.diameter / 2.0 + stock.cell))).collect();
+    // The cells where something stands on the part, and those cut into it.
+    // Only for the picture, which is much coarser.
+    let drawn = is_preview(h)?;
+    let mut marks = [(); 2].map(|_| vec![None; if drawn { stock.heights.len() } else { 0 }]);
     for j in 0..stock.ny {
         for i in 0..stock.nx {
             let c = stock.center(i, j);
@@ -812,8 +885,27 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
             if left < lowest - 0.05 && !freed.iter().any(|k| crate::geom::point_seg(c, k.0, k.1) < k.2) {
                 under += e * e;
                 most = most.max(lowest - left);
-            } else if d > 0.1 && c[0] > s.size[0] && c[0] < s.size[2] && c[1] > s.size[1] && c[1] < s.size[3] {
+                // Where it should be: there may be nothing left of the part.
+                if drawn {
+                    marks[1][j * stock.nx + i] = Some(part(0.0, 0.0));
+                }
+            } else if d > 0.1 && part(0.0, 0.0) > s.model.bottom + 0.01 {
+                // Beside the part and in its cut-outs it is only waste.
                 over += d * stock.cell * stock.cell;
+                if drawn {
+                    marks[0][j * stock.nx + i] = Some(left);
+                }
+            }
+        }
+    }
+    if drawn && share >= 100.0 {
+        // A cut-out that nothing cuts is no waste.
+        for f in review::forgotten(&s, &paths) {
+            let b = f.contour.bbox();
+            for (k, c) in stock.cells([b[0], b[1]], [b[2], b[3]]) {
+                if stock.heights[k] > f.to + 0.1 && f.contour.contains(c) {
+                    marks[0][k] = Some(stock.heights[k]);
+                }
             }
         }
     }
@@ -838,6 +930,11 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         h.run("view.fit", json!({}))?;
     } else if is_preview(h)? {
         let mut meshes = vec![stock.picture("Werkstueck")];
+        if share >= 100.0 {
+            for (name, color, marked) in [("Steht noch", LEFT, &marks[0]), ("Zu tief", GOUGED, &marks[1])] {
+                meshes.push(stock.skin(name, color, marked));
+            }
+        }
         if let Some((t, tip)) = tool {
             meshes.push(sim::tool_mesh(t, tip, (4.0 * t.diameter).max(s.stock_top - s.model.bottom + 5.0)));
         }
@@ -848,7 +945,23 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         draw(h, &s, meshes)?;
         h.run("view.fit", json!({}))?;
     }
+    let mut found: Vec<String> = hits.clone();
+    if most > 0.0 {
+        found.push(format!("An {under:.0} mm² schneidet das Programm ins Teil, bis {most:.2} mm tief"));
+    }
+    if whole {
+        found.extend(review::unfinished(&s, &paths, &stock));
+        if over >= 1.0 {
+            h.say(false, &format!("Simulation: Auf dem Teil stehen noch {over:.0} mm³, zum Beispiel in Innenecken oder als Aufmaß. In der Vorschau sind sie orange"));
+        } else if found.is_empty() {
+            h.say(false, "Simulation: Es bleibt nichts stehen, und nichts wird zu tief gefräst");
+        }
+    }
+    if !is_preview(h)? {
+        say_all(h, &found);
+    }
     Ok(json!({
+        "found": found,
         "minutes": (total * 100.0).round() / 100.0,
         "operation": now,
         "rapid_collisions": hits,
@@ -891,12 +1004,131 @@ fn split(moves: &[Move], room: usize, safe: f64, plunge: f64) -> Vec<Vec<Move>> 
     out
 }
 
+/// Slower than what most routers can turn, in rpm.
+const SLOW: u32 = 8000;
+
+/// A time in seconds since 1970 as people write it, or nothing without a clock.
+fn date(now: u64) -> Option<String> {
+    if now == 0 {
+        return None;
+    }
+    let (days, rest) = ((now / 86400) as i64, now % 86400);
+    // Years that begin in March, so the leap day comes last.
+    let z = days + 719_468;
+    let (era, day) = (z / 146_097, z % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let of_year = day - (365 * year + year / 4 - year / 100);
+    let m = (5 * of_year + 2) / 153;
+    let (d, month) = (of_year - (153 * m + 2) / 5 + 1, if m < 10 { m + 3 } else { m - 9 });
+    let year = year + era * 400 + i64::from(month <= 2);
+    Some(format!("{d:02}.{month:02}.{year} {:02}:{:02} UTC", rest / 3600, rest / 60 % 60))
+}
+
+/// The host's limit for all of a plugin's user settings together, less a little to be safe.
+const SETTINGS: usize = 65_536 - 100;
+/// What the settings other than the tools may need of it.
+const OTHER_SETTINGS: usize = Ledger::MOST + 600;
+
+/// Keeps a user setting if there is room for it. The host would end the run and take everything
+/// back, the written program too, when all of them together become too long.
+fn keep_if_room(h: &mut dyn Host, key: &str, value: &Value) -> Result<bool, String> {
+    let others: usize = ["tools", "browser", "machine", "files"].iter().filter(|k| **k != key).filter_map(|k| Some(k.len() + 4 + h.load(k)?.to_string().len())).sum();
+    let fits = others + key.len() + 4 + value.to_string().len() <= SETTINGS;
+    if fits {
+        h.keep(key, value)?;
+    }
+    Ok(fits)
+}
+
+/// A program that was written: its name, whose it is, and its files.
+struct Written {
+    stem: String,
+    owner: String,
+    /// The design's name.
+    words: String,
+    run: u64,
+    /// What follows the name in each file's name.
+    ends: Vec<String>,
+}
+
+/// Which design and setup wrote each program last. The plugin may only write to the folder and not
+/// look, so it remembers this in the user's settings.
+struct Ledger {
+    /// The latest at the end.
+    rows: Vec<Written>,
+    /// The first is for new rows. The others count as this design and setup too.
+    owners: Vec<String>,
+    words: String,
+}
+
+/// Some systems do not tell large letters from small ones.
+fn same_file(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+impl Ledger {
+    /// Room in the settings, which the tools need most of.
+    const MOST: usize = 9000;
+
+    fn open(h: &mut dyn Host, places: [&str; 2], design: &str, setup: &str) -> Ledger {
+        let list = h.load("files").unwrap_or(Value::Null);
+        let word = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let row = |r: &Value| Written { stem: word(&r[0]), owner: word(&r[1]), words: word(&r[2]), run: r[3].as_u64().unwrap_or(0), ends: array(&r[4]).iter().map(word).collect() };
+        // A short mark instead of the design's whole path.
+        let mark = |place: &str| place.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |k, b| (k ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)) >> 16;
+        let owners = places.iter().filter(|p| !p.is_empty()).map(|p| format!("{:012x}/{setup}", mark(p))).collect();
+        Ledger { rows: array(&list).iter().map(row).collect(), owners, words: crate::clipped(design, 30).into() }
+    }
+    fn is_own(&self, r: &Written) -> bool {
+        self.owners.contains(&r.owner)
+    }
+    /// The highest number of an output of this setup.
+    fn last_run(&self) -> u64 {
+        self.rows.iter().filter(|r| self.is_own(r)).map(|r| r.run).max().unwrap_or(0)
+    }
+    /// Another design, or another setup of this one, that wrote a file of this name.
+    fn foreign(&self, file: &str) -> Option<String> {
+        let r = self.rows.iter().find(|r| !self.is_own(r) && r.ends.iter().any(|e| same_file(&format!("{}{e}", r.stem), file)))?;
+        let design = |o: &str| o.split('/').next().unwrap_or_default().to_string();
+        Some(if self.owners.iter().any(|o| design(o) == design(&r.owner)) { "einem anderen Setup dieses Entwurfs".into() } else { format!("einem anderen Entwurf (\"{}\")", r.words) })
+    }
+    /// The same for a program of this name, whatever its files are called.
+    fn foreign_program(&self, stem: &str) -> Option<String> {
+        let r = self.rows.iter().find(|r| !self.is_own(r) && same_file(&r.stem, stem))?;
+        self.foreign(&format!("{}{}", r.stem, r.ends.first()?))
+    }
+    /// Files of the programs of this name that are not written now.
+    fn left_over(&self, stem: &str, written: &[String]) -> Vec<String> {
+        let files = self.rows.iter().filter(|r| same_file(&r.stem, stem)).flat_map(|r| r.ends.iter().map(|e| format!("{}{e}", r.stem)));
+        files.filter(|f| !written.iter().any(|w| same_file(w, f))).collect()
+    }
+    /// Notes a program in place of all others of its name, and says whether there was room.
+    fn keep(mut self, h: &mut dyn Host, stem: &str, run: u64, written: &[String]) -> Result<bool, String> {
+        self.rows.retain(|r| !same_file(&r.stem, stem));
+        for r in &mut self.rows {
+            r.ends.retain(|e| !written.iter().any(|w| same_file(w, &format!("{}{e}", r.stem))));
+        }
+        let ends = written.iter().filter_map(|f| Some(f.strip_prefix(stem)?.to_string())).collect();
+        self.rows.push(Written { stem: stem.into(), owner: self.owners[0].clone(), words: self.words.clone(), run, ends });
+        self.rows.retain(|r| !r.ends.is_empty());
+        while !self.rows.is_empty() {
+            let list: Value = self.rows.iter().map(|r| json!([r.stem, r.owner, r.words, r.run, r.ends])).collect();
+            if list.to_string().len() <= Ledger::MOST && keep_if_room(h, "files", &list)? {
+                return Ok(true);
+            }
+            self.rows.remove(0);
+        }
+        Ok(false)
+    }
+}
+
 fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     let mut doc = read_doc(h)?;
     let i = pick_setup(&doc, p)?;
     let at = doc["setups"][i].clone();
     let s = setup_of(h, &at["p"])?;
-    let done = job::plan_all(&s, array(&at["ops"]));
+    // Planning takes nearly all of the time.
+    let done = job::plan_telling(&s, array(&at["ops"]), &mut |k, name| h.progress(0.8 * k, name));
     if done.is_empty() {
         return Err("Das Setup hat keine aktive Operation".into());
     }
@@ -926,7 +1158,8 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
             ));
         }
     }
-    let mut stock = sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 400);
+    h.progress(0.8, "Eilgänge und Restmaterial prüfen");
+    let mut stock = fine_stock(&s);
     let mut hints = Vec::new();
     for (k, q) in paths.iter().enumerate() {
         let changed = k > 0 && paths[k - 1].tool.number != q.tool.number;
@@ -945,16 +1178,41 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         }
         stock.cut(&q.tool, &q.moves).map_err(|e| format!("\"{}\": {e}. Es wurde kein G-Code geschrieben", q.name))?;
     }
+    hints.extend(review::unfinished(&s, &paths, &stock));
+    if s.spindle[0] == 0.0 {
+        let mut slow: Vec<String> = paths.iter().filter(|q| q.tool.rpm < SLOW).map(|q| format!("T{} mit {} U/min", q.tool.number, q.tool.rpm)).collect();
+        slow.dedup();
+        if !slow.is_empty() {
+            hints.push(format!("{}: Kann die Spindel nicht so langsam drehen, im Setup ihre kleinste Drehzahl eintragen. Drehzahl und Vorschub werden dann angepasst", slow.join(", ")));
+        }
+    }
     let wanted = text(p, "file", "");
     // Another setup's program must not be replaced unasked.
     let stem_of = |s: &Value| file_stem(text(s, "name", "Setup")).unwrap_or_default().to_lowercase();
     if wanted.trim().is_empty() && array(&doc["setups"]).iter().filter(|s| stem_of(s) == stem_of(&at)).count() > 1 {
         return Err(format!("Mehrere Setups heißen \"{}\". Bitte einen Dateinamen eingeben. Es wurde kein G-Code geschrieben", text(&at, "name", "Setup")));
     }
-    let stem = file_stem(if wanted.trim().is_empty() { text(&at, "name", "Setup") } else { wanted })?;
+    let design = h.run("document.inspect", json!({"timeline": false}))?;
+    let design_name = text(&design, "name", "").trim().to_string();
+    let own = text(&at, "name", "Setup");
+    // "Setup 1" is in every design.
+    let counted = own.strip_prefix("Setup ").is_some_and(|n| n.parse::<u32>().is_ok());
+    let default = if counted && !design_name.is_empty() { format!("{} {own}", crate::clipped(&design_name, 80).trim()) } else { own.to_string() };
+    let stem = file_stem(if wanted.trim().is_empty() { &default } else { wanted })?;
+    // A design that is not saved yet has no path. The mark in it still knows it once it has one.
+    if doc["made"].is_null() {
+        doc["made"] = json!(h.now());
+    }
+    let ledger = Ledger::open(h, [text(&design, "path", ""), &format!("made {}", doc["made"])], &design_name, text(&at, "id", ""));
+    // Undoing takes the number in the design back, but not the program.
+    let run = at["runs"].as_u64().unwrap_or(0).max(ledger.last_run()) + 1;
+    doc["setups"][i]["runs"] = json!(run);
+    let made = [design_name.clone(), own.to_string(), format!("Ausgabe {run}{}", date(h.now()).map(|d| format!(" vom {d}")).unwrap_or_default())];
+    let made = made.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
     let names = (text(&at["p"], "zero", "Rohteil links vorne"), text(&at["p"], "zero_z", "Rohteil Oberseite"));
     let notes = |k: &str| {
         vec![
+            made.clone(),
             format!("Rohteil {:.2} x {:.2} x {:.2} mm", s.stock[2] - s.stock[0], s.stock[3] - s.stock[1], s.stock_top - s.model.bottom),
             format!("Nullpunkt XY {}, Z {}", names.0, names.1),
             format!("Einheit mm, absolute Koordinaten{k}"),
@@ -983,22 +1241,44 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     }
     groups.retain(|g| !g.is_empty());
     let frame = post::Frame { zero: s.zero, safe: s.safe, change: s.change, stop: s.stop, seconds: s.seconds };
-    let mut files = Vec::new();
     let count = groups.len();
-    for (n, g) in groups.iter().enumerate() {
-        let file = if count == 1 { format!("{stem}.nc") } else { format!("{stem}_{}_T{}.nc", n + 1, g[0].0.tool.number) };
+    let files: Vec<String> = groups.iter().enumerate().map(|(n, g)| if count == 1 { format!("{stem}.nc") } else { format!("{stem}_{}_T{}.nc", n + 1, g[0].0.tool.number) }).collect();
+    let page = format!("{stem}.html");
+    let with_sheet = flag(p, "sheet", true);
+    let mut written = files.clone();
+    written.extend(with_sheet.then(|| page.clone()));
+    if !flag(p, "replace", false) {
+        let of_file = written.iter().find_map(|f| Some((f.clone(), ledger.foreign(f)?)));
+        // Its other files would be emptied.
+        if let Some((what, whose)) = of_file.or_else(|| Some((format!("Das Programm \"{stem}\""), ledger.foreign_program(&stem)?))) {
+            return Err(format!("{what} gehört zu {whose}. Einen anderen Dateinamen eingeben oder \"Vorhandene ersetzen\" einschalten. Es wurde kein G-Code geschrieben"));
+        }
+    }
+    let old = ledger.left_over(&stem, &written);
+    for (n, (g, file)) in groups.iter().zip(&files).enumerate() {
         let steps: Vec<post::Step> = g.iter().map(|(q, moves)| post::Step { name: &q.name, tool: &q.tool, moves, outputs: q.outputs }).collect();
         let part = if count == 1 { String::new() } else { format!(", Datei {} von {count}", n + 1) };
-        let program = post::write(&file, &notes(&part), &steps, &frame);
-        h.save(&file, program.as_bytes())?;
-        files.push(file);
+        let program = post::write(file, &notes(&part), &steps, &frame);
+        h.save(file, program.as_bytes())?;
     }
-    if flag(p, "sheet", true) {
-        let page = sheet::write(&stem, &s, names, &files, &paths, &hints);
-        h.save(&format!("{stem}.html"), page.as_bytes())?;
+    if with_sheet {
+        h.save(&page, sheet::write(&stem, &made, &s, names, &files, &paths, &hints).as_bytes())?;
+    }
+    // The folder may only be written to, so an old part of the program cannot be taken away.
+    for f in &old {
+        let text = if f.ends_with(".html") { sheet::outdated(&stem, &made) } else { post::outdated(f, &made) };
+        h.save(f, text.as_bytes())?;
+    }
+    if !old.is_empty() {
+        hints.push(format!("Von einer früheren Ausgabe übrig und jetzt leer: {}. Diese Dateien löschen", old.join(", ")));
+    }
+    if !ledger.keep(h, &stem, run, &written)? {
+        hints.push("Die Werkzeugbibliothek ist so voll, dass sich das Plugin die geschriebenen Dateien nicht merken kann. Einige Werkzeuge löschen".into());
     }
     store(h, &doc)?;
-    let warnings: Vec<String> = paths.iter().flat_map(|q| q.warnings.iter().map(|w| format!("{}: {w}", q.name))).chain(hints).collect();
+    let warnings: Vec<String> = paths.iter().flat_map(|q| q.remarks().into_iter().map(|w| format!("{}: {w}", q.name)).collect::<Vec<_>>()).chain(hints).collect();
+    h.say(false, &format!("Geschrieben: {}", files.join(", ")));
+    say_all(h, &warnings);
     let minutes: f64 = paths.iter().map(|q| post::minutes(&q.moves)).sum();
     Ok(json!({"files": files, "minutes": (minutes * 100.0).round() / 100.0, "warnings": warnings, "issues": s.model.issues}))
 }
@@ -1085,6 +1365,22 @@ fn lists(h: &mut dyn Host, entry: &str, values: &Value) -> Result<Value, String>
             }
         }
         return Ok(out);
+    }
+    if entry == "setup" && text(values, "op", "").is_empty() {
+        // Only what the form still takes: a reply with one wrong value is ignored whole.
+        let last = h.load("machine").unwrap_or(Value::Null);
+        let within = |k: &str, v: &Value| match (k, v) {
+            ("safe", Value::Number(n)) => n.as_f64().is_some_and(|v| (0.5..=200.0).contains(&v)),
+            ("change_z", Value::Number(n)) => n.as_f64().is_some_and(|v| (0.0..=500.0).contains(&v)),
+            ("rpm_min" | "rpm_max", Value::Number(n)) => n.as_f64().is_some_and(|v| (0.0..=100_000.0).contains(&v)),
+            ("change", v) => v == "M06" || v == "M00",
+            ("out1" | "out2", v) => v == "Aus" || v == "Beim Fräsen",
+            ("feed_unit", v) => v == "mm/min" || v == "mm/s",
+            _ => false,
+        };
+        for k in MACHINE.iter().filter(|k| within(k, &last[**k])) {
+            out[*k] = json!({"default": last[*k]});
+        }
     }
     if entry == "tool" || entry == "setup" {
         return Ok(out);

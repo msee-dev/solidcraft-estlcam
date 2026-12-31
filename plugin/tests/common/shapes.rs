@@ -58,6 +58,7 @@ pub fn block(size: [f64; 3], pockets: Vec<Feature>) -> job::Setup {
         change: safe,
         stop: false,
         seconds: false,
+        spindle: [0.0, f64::INFINITY],
         outputs: [false; 2],
         zero: [0.0, 0.0, size[2]],
         slopes: vec![],

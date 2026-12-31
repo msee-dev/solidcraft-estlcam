@@ -54,7 +54,7 @@ impl Stock {
     pub fn center(&self, i: usize, j: usize) -> P2 {
         [self.origin[0] + (i as f64 + 0.5) * self.cell, self.origin[1] + (j as f64 + 0.5) * self.cell]
     }
-    fn cells(&self, lo: P2, hi: P2) -> impl Iterator<Item = (usize, P2)> + '_ {
+    pub fn cells(&self, lo: P2, hi: P2) -> impl Iterator<Item = (usize, P2)> + '_ {
         let index = |v: f64, k: usize, max: usize| (((v - self.origin[k]) / self.cell).max(0.0) as usize).min(max);
         let (i0, i1) = (index(lo[0], 0, self.nx), index(hi[0] + self.cell, 0, self.nx));
         let (j0, j1) = (index(lo[1], 1, self.ny), index(hi[1] + self.cell, 1, self.ny));
@@ -135,20 +135,15 @@ impl Stock {
         let index = |v: f64, k: usize, max: usize| (((v - self.origin[k]) / self.cell).max(0.0) as usize).min(max);
         let (i0, i1) = (index(a[0].min(b[0]) - r, 0, self.nx), index(a[0].max(b[0]) + r + self.cell, 0, self.nx));
         let (j0, j1) = (index(a[1].min(b[1]) - r, 1, self.ny), index(a[1].max(b[1]) + r + self.cell, 1, self.ny));
-        let (d, low) = ([b[0] - a[0], b[1] - a[1]], a[2].min(b[2]));
-        let l2 = d[0] * d[0] + d[1] * d[1];
+        let low = a[2].min(b[2]);
         for j in j0..j1 {
             for i in i0..i1 {
                 let k = j * self.nx + i;
                 if self.heights[k] <= low {
                     continue;
                 }
-                let p = self.center(i, j);
-                let t = if l2 < 1e-12 { 1.0 } else { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) };
-                let away = dist(p, [a[0] + d[0] * t, a[1] + d[1] * t]);
-                if away <= r {
-                    let z = if l2 < 1e-12 { low } else { a[2] + (b[2] - a[2]) * t };
-                    self.heights[k] = self.heights[k].min(z + shape.rise(r, away));
+                if let Some(z) = shape.left(r, a, b, self.center(i, j)) {
+                    self.heights[k] = self.heights[k].min(z);
                 }
             }
         }
@@ -245,15 +240,27 @@ impl Stock {
         }
     }
 
-    pub fn mesh(&self, name: &str) -> Mesh {
-        let mut m = Mesh { name: name.into(), color: [0.80, 0.62, 0.40], ..Mesh::default() };
-        let h = |i: i64, j: i64| {
-            let inside = i >= 0 && j >= 0 && i < self.nx as i64 && j < self.ny as i64;
-            if inside { self.heights[j as usize * self.nx + i as usize] } else { self.bottom }
-        };
-        let x = |i: usize| self.origin[0] + i as f64 * self.cell;
-        let y = |j: usize| self.origin[1] + j as f64 * self.cell;
-        // Tops and undersides: the largest rectangles of one height, greedily.
+    /// A thin coloured skin at a height for each cell, for the picture; `None` has none.
+    pub fn skin(&self, name: &str, color: [f64; 3], heights: &[Option<f64>]) -> Mesh {
+        let mut stock = Stock { heights: heights.iter().map(|h| h.unwrap_or(f64::MIN)).collect(), ..*self }.rounded();
+        loop {
+            let mut m = Mesh { name: name.into(), color, ..Mesh::default() };
+            for ([a, c, b, d], z) in stock.level_areas() {
+                // Just off the surface, or the two would flicker.
+                let z = z + 0.06;
+                m.clean_quad([[a, c, z], [b, c, z], [b, d, z], [a, d, z]]);
+            }
+            if m.points.len() * 24 + m.triangles.len() * 21 + m.plain.len() * 14 < 950_000 {
+                return m;
+            }
+            stock = stock.coarser(1.25);
+        }
+    }
+
+    /// The largest rectangles of one height above the bottom, greedily: `[x, y, x, y]` and height.
+    fn level_areas(&self) -> Vec<([f64; 4], f64)> {
+        let mut out = Vec::new();
+        let at = |k: usize, i: usize| self.origin[k] + i as f64 * self.cell;
         let mut done = vec![false; self.heights.len()];
         for j in 0..self.ny {
             for i in 0..self.nx {
@@ -273,10 +280,25 @@ impl Stock {
                 for row in j..j1 {
                     done[row * self.nx + i..row * self.nx + i1].fill(true);
                 }
-                let (a, b, c, d, u) = (x(i), x(i1), y(j), y(j1), self.bottom);
-                m.clean_quad([[a, c, z], [b, c, z], [b, d, z], [a, d, z]]);
-                m.clean_quad([[a, c, u], [a, d, u], [b, d, u], [b, c, u]]);
+                out.push(([at(0, i), at(1, j), at(0, i1), at(1, j1)], z));
             }
+        }
+        out
+    }
+
+    pub fn mesh(&self, name: &str) -> Mesh {
+        let mut m = Mesh { name: name.into(), color: [0.80, 0.62, 0.40], ..Mesh::default() };
+        let h = |i: i64, j: i64| {
+            let inside = i >= 0 && j >= 0 && i < self.nx as i64 && j < self.ny as i64;
+            if inside { self.heights[j as usize * self.nx + i as usize] } else { self.bottom }
+        };
+        let x = |i: usize| self.origin[0] + i as f64 * self.cell;
+        let y = |j: usize| self.origin[1] + j as f64 * self.cell;
+        // Tops and undersides.
+        for ([a, c, b, d], z) in self.level_areas() {
+            let u = self.bottom;
+            m.clean_quad([[a, c, z], [b, c, z], [b, d, z], [a, d, z]]);
+            m.clean_quad([[a, c, u], [a, d, u], [b, d, u], [b, c, u]]);
         }
         // Walls between neighbours, joined along straight runs of the same step.
         for flip in [false, true] {

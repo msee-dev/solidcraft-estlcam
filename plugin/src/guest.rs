@@ -4,7 +4,7 @@ wit_bindgen::generate!({ path: "wit", world: "panel-dialog-plugin" });
 
 use crate::app::{self, Cell, Host};
 use craft::plugin::types::{Datum, FieldFailure, PluginError, Value as Scalar};
-use craft::plugin::{commands, design_state, files, forms, storage, ui, user_storage};
+use craft::plugin::{clock, commands, control, design_state, files, forms, log, storage, ui, user_storage};
 use serde_json::Value;
 
 struct Plugin;
@@ -52,6 +52,15 @@ impl Host for App {
     fn revision(&mut self) -> String {
         let token: Value = design_state::get_token().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         string(&token["revision"])
+    }
+    fn say(&mut self, warn: bool, text: &str) {
+        log::log(if warn { log::Level::Warn } else { log::Level::Info }, crate::clipped(text, 1000));
+    }
+    fn progress(&mut self, done: f64, step: &str) {
+        control::progress(done as f32, crate::clipped(step, 1000));
+    }
+    fn now(&mut self) -> u64 {
+        clock::now()
     }
     fn hide(&mut self, panel: &str) -> Result<(), String> {
         ui::show_panel(panel, false).map_err(words)
