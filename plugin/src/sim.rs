@@ -92,6 +92,10 @@ impl Stock {
             away <= r && self.heights[k] > (z + shape.rise(r, away)).max(self.bottom) + 0.05
         })
     }
+    /// Whether a tool's length can be taken by touching the stock at this height: 25 mm² of it are there.
+    pub fn offers(&self, z: f64) -> bool {
+        self.heights.iter().filter(|h| (**h - z).abs() < 0.02).count() as f64 * self.cell * self.cell >= 25.0
+    }
     /// The highest material under a cutter.
     pub fn highest(&self, c: P2, r: f64) -> f64 {
         let under = self.cells([c[0] - r, c[1] - r], [c[0] + r, c[1] + r]).filter(|(_, p)| dist(*p, c) <= r);

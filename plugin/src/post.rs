@@ -2,7 +2,8 @@
 //!
 //! Estlcam documents a small set (estlcam.de, "CNC Programme"): G00 to G03, one G and one M word
 //! per line, every G word written out, arcs with I and J from the start point, no cycles. Tool
-//! changes follow Estlcam 12: `M06 T1 (name)`. All coordinates are absolute, in mm.
+//! changes follow Estlcam 12: `M06 T1 (name)`, or M00 where the controller should only stop. The
+//! spindle is off at a change. All coordinates are absolute, in mm.
 
 use crate::cam::{arc_seg, Move, Tool};
 use crate::geom::P2;
@@ -62,8 +63,17 @@ pub struct Step<'a> {
     pub moves: &'a [Move],
 }
 
-/// `zero` is the workpiece zero in the model's coordinates.
-pub fn write(title: &str, notes: &[String], steps: &[Step], zero: [f64; 3], safe: f64) -> String {
+/// The heights of a program and its command for a tool change, as in the setup.
+pub struct Frame {
+    /// The workpiece zero in the model's coordinates.
+    pub zero: [f64; 3],
+    pub safe: f64,
+    pub change: f64,
+    pub stop: bool,
+}
+
+pub fn write(title: &str, notes: &[String], steps: &[Step], frame: &Frame) -> String {
+    let Frame { zero, safe, change, stop } = *frame;
     let mut text = String::new();
     let mut line = |s: String| {
         text.push_str(&s);
@@ -82,13 +92,16 @@ pub fn write(title: &str, notes: &[String], steps: &[Step], zero: [f64; 3], safe
         }
         rpm = op.tool.rpm;
         if tool != Some(op.tool.number) {
-            line(format!("G00 Z{}", n(safe - zero[2])));
-            if tool.is_some() {
-                line("M05".into());
-            }
-            line(format!("M06 T{} ({} D{})", op.tool.number, plain(&op.tool.name), n(op.tool.diameter)));
+            line(format!("G00 Z{}", n(change - zero[2])));
+            line("M05".into());
+            let (number, name, d) = (op.tool.number, plain(&op.tool.name), n(op.tool.diameter));
+            line(if stop { format!("M00 (Werkzeug wechseln: T{number} {name} D{d})") } else { format!("M06 T{number} ({name} D{d})") });
             line(format!("M03 S{}", op.tool.rpm));
-            line(format!("G00 Z{}", n(safe - zero[2])));
+            line(format!("G00 Z{}", n(change - zero[2])));
+            if let (true, Some(first)) = (change > safe, op.moves.first()) {
+                // Down only over the workpiece: a length sensor may stand where the tool was changed.
+                line(format!("G00 X{} Y{}", n(first.to()[0] - zero[0]), n(first.to()[1] - zero[1])));
+            }
             tool = Some(op.tool.number);
             at = None;
         }

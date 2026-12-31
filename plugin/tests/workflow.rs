@@ -7,6 +7,10 @@ use estlcam_cam::{geom::*, job, library, model, sim};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+fn array_of(v: &Value) -> Vec<Value> {
+    v.as_array().cloned().unwrap_or_default()
+}
+
 struct Fake {
     answers: Value,
     doc: Value,
@@ -281,6 +285,80 @@ fn the_program_uses_only_what_estlcam_reads() {
         assert_eq!(h.files[f].matches("M06").count(), 1, "{f}");
     }
     assert!(h.refuse("post", json!({"file": ".."})).contains("Dateiname"));
+}
+
+/// The changes of a program: the tool and its diameter. Follows the spindle, the height and the tool like the machine would.
+fn changes(text: &str, height: f64, safe: f64) -> Vec<String> {
+    let (mut z, mut spinning, mut tool, mut after) = (f64::NAN, None, None, false);
+    let mut list = Vec::new();
+    for line in text.lines().filter(|l| !l.starts_with('(')) {
+        let code = line.split('(').next().unwrap();
+        let get = |c: char| code.split_whitespace().find_map(|w| w.strip_prefix(c)).map(|v| v.parse::<f64>().unwrap());
+        match &line[..3] {
+            "M03" => spinning = Some(get('S').unwrap()),
+            "M05" => spinning = None,
+            "M06" | "M00" => {
+                assert!(spinning.is_none() && z == height, "{line} at {z}, spindle {spinning:?}");
+                let words = line.replace("(Werkzeug wechseln: ", "");
+                let words: Vec<&str> = words.split([' ', '(', ')']).filter(|w| !w.is_empty()).collect();
+                tool = Some(format!("{} {}", words[1], words.last().unwrap()));
+                list.push(tool.clone().unwrap());
+                after = true;
+            }
+            _ => {
+                assert!(!line.starts_with("G01") || (spinning.is_some() && tool.is_some() && !after), "{line}");
+                if after && get('X').is_some() {
+                    // The first way after a change is high up; then the tool is over the workpiece.
+                    assert!(z == height && spinning.is_some(), "{line} at {z}");
+                    after = false;
+                }
+                z = get('Z').unwrap_or(z);
+                assert!(!after || z == height, "{line} before the tool is over the workpiece");
+                assert!(!line.starts_with("G00") || get('X').is_none() || z >= safe, "{line} at {z}");
+            }
+        }
+    }
+    assert!(spinning.is_none() && z >= safe, "the end at {z}");
+    list
+}
+
+#[test]
+fn tool_changes() {
+    let mut h = open("plate");
+    h.go("setup", json!({"stock_top": 1.0}));
+    h.go("face", json!({"tool": "1"}));
+    h.go("pocket", json!({"tool": "1", "feed": 500, "rpm": 9000}));
+    h.go("drill", json!({"tool": "9"}));
+    h.go("contour", json!({"tool": "1"}));
+    let post = |h: &mut Fake, p: Value| h.go("post", p)["warnings"].to_string();
+    let hints = post(&mut h, json!({"file": "a"}));
+    assert_eq!(hints.matches("Antasten").count(), 2, "Z0 is milled away: {hints}");
+    assert!(h.files["a.html"].contains("T1, T9, T1") && h.files["a.html"].contains("Achtung"));
+    let order = changes(&h.files["a.nc"], 5.0, 5.0);
+    assert!(order.len() == 3 && order[0] == "T1 D6" && order[1].starts_with("T9 D") && order[2] == "T1 D6", "{order:?}");
+    assert!(h.files["a.nc"].contains("M03 S9000"), "a new speed needs no change");
+    // Higher than a sensor, and with a plain stop.
+    h.go("setup", json!({"op": "s1", "stock_top": 1.0, "zero_z": "Unterseite", "change": "M00", "change_z": 40}));
+    let hints = post(&mut h, json!({"file": "b"}));
+    assert!(!hints.contains("Antasten"), "{hints}");
+    let b = h.files["b.nc"].clone();
+    assert_eq!(changes(&b, 59.0, 24.0), order);
+    assert!(b.contains("M00 (Werkzeug wechseln: T9 ") && !b.contains("M06"));
+    post(&mut h, json!({"file": "c", "split": "Je Werkzeug eine Datei"}));
+    let split: Vec<String> = ["c_1_T1.nc", "c_2_T9.nc", "c_3_T1.nc"].iter().flat_map(|f| changes(&h.files[*f], 59.0, 24.0)).collect();
+    assert_eq!(split, order);
+    // Another cutter under the same number.
+    let mut t = array_of(&library::starter()).into_iter().find(|t| t["number"] == 1).unwrap();
+    t["diameter"] = json!(5);
+    t["shank"] = json!(5);
+    t["old"] = json!("1");
+    h.go("tool", t);
+    h.go("contour", json!({"op": "o5", "tool": "1"}));
+    let why = h.refuse("post", json!({"file": "d"}));
+    assert!(why.contains("T1") && why.contains("Neu berechnen") && !h.files.contains_key("d.nc"), "{why}");
+    h.go("recalc", json!({}));
+    post(&mut h, json!({"file": "d"}));
+    assert_eq!(changes(&h.files["d.nc"], 59.0, 24.0), ["T1 D5", &order[1], "T1 D5"]);
 }
 
 #[test]

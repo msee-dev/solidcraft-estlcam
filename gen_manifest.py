@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes package/estlcam-cam/plugin.json and plugin/ui.json, the same panel declarations for the
-component. Form defaults must match plugin/src/job.rs."""
+component. Form defaults must match plugin/src/job.rs. designs/icons.py draws the icons."""
 import json
 import pathlib
 import re
@@ -38,6 +38,11 @@ class Form:
 
     def choice(self, key, title, description, *options, **more):
         return self.add(key, title, description, type="string", enum=list(options), default=options[0], **more)
+
+    def pictured(self, key, title, description, options, **more):
+        """A choice whose options have an icon: {option: icon}."""
+        options = [{"const": o, "title": o, "x-solidcraft-icon": f"icons/{i}.svg"} for o, i in options.items()]
+        return self.add(key, title, description, type="string", oneOf=options, default=options[0]["const"], **more)
 
     def switch(self, key, title, description, default, **more):
         return self.add(key, title, description, type="boolean", default=default, **more)
@@ -108,6 +113,8 @@ setup.number("stock_top", "Aufmaß oben", "Über dem Modell; entfernt eine Opera
 setup.section("Werkstücknullpunkt").choice("zero", "XY", "Lage des Nullpunkts", "Rohteil links vorne", "Modell links vorne", "Modell Mitte", "Modellursprung")
 setup.choice("zero_z", "Z", "Höhe des Nullpunkts", "Rohteil Oberseite", "Modell Oberseite", "Unterseite")
 setup.section("Höhen").number("safe", "Sicherheitshöhe", "Über dem Rohteil, für Eilgänge", 5, 0.5, 200, "mm")
+setup.section("Werkzeugwechsel").choice("change", "Befehl", "M06: Estlcam wechselt und misst die Länge. M00: Das Programm hält nur an", "M06", "M00")
+setup.number("change_z", "Wechselhöhe", "Über dem Rohteil, vor und nach dem Wechsel. Höher als ein Längensensor. 0: Sicherheitshöhe", 0, 0, 500, "mm")
 
 face = direction(operation().section("Durchgänge"))
 face.number("floor_stock", "Aufmaß Boden", "Bleibt über der Modelloberseite stehen", 0, 0, 20, "mm")
@@ -172,7 +179,8 @@ parallel.section("Durchgänge").number("angle", "Bahnwinkel", "Gegen die X-Achse
 parallel.number("floor_stock", "Aufmaß", "Bleibt nach oben stehen", 0, 0, 20, "mm")
 
 MATERIALS = ["Weichholz", "Hartholz", "MDF / Multiplex", "Kunststoff (POM, PE)", "Acrylglas", "Aluminium", "Messing", "GFK / CFK"]
-KINDS = ["Schaftfräser", "Torusfräser", "Kugelfräser", "V-Fräser", "Gravierstichel", "Planfräser", "Bohrer", "Zentrierbohrer"]
+KINDS = {"Schaftfräser": "kind-end", "Torusfräser": "kind-bull", "Kugelfräser": "kind-ball", "V-Fräser": "kind-v", "Gravierstichel": "kind-engraver",
+         "Planfräser": "kind-face", "Bohrer": "kind-drill", "Zentrierbohrer": "kind-spot"}
 setup.section("Material").choice("material", "Material", "Wählt die Schnittwerte der Werkzeuge", "Werte des Werkzeugs", *MATERIALS)
 
 
@@ -185,7 +193,7 @@ def data(f):
 
 POINTED = ["V-Fräser", "Gravierstichel", "Zentrierbohrer"]
 tool = Form().section("Werkzeug").string("old", "Kennung", "Vom Plugin gesetzt").number("number", "Nummer", "Im Werkzeugwechsel M06 T", 1, 1, 999, whole=True)
-tool.string("name", "Name", "Leer: der Typ").choice("kind", "Typ", "Form der Schneide", *KINDS)
+tool.string("name", "Name", "Leer: der Typ").pictured("kind", "Typ", "Form der Schneide", KINDS)
 tool.section("Geometrie").number("diameter", "Durchmesser", "Größter Schneidendurchmesser", 6, 0.1, 100, "mm")
 tool.number("corner", "Eckenradius", "Radius an der Stirn", 0.5, 0, 50, "mm", only=("kind", "Torusfräser"))
 tool.number("angle", "Spitzenwinkel", "Ganzer Winkel in Grad", 90, 5, 175, only=("kind", POINTED))
@@ -199,7 +207,7 @@ tool.section("Angaben", False).string("maker", "Hersteller", "Freier Text").stri
 
 tool_data = Form().section("Werkzeug").hooked("tool", "Werkzeug", "Aus der Bibliothek").choice("material", "Material", "Wofür die Werte gelten", *MATERIALS)
 data(tool_data.section("Schnittwerte"))
-catalog = Form().section("Normkatalog").choice("kind", "Typ", "Form der Schneide", *KINDS)
+catalog = Form().section("Normkatalog").pictured("kind", "Typ", "Form der Schneide", KINDS)
 catalog.hooked("size", "Größe", "Schnittwerte sind vorsichtig gerechnete Startwerte, keine Herstellerangaben")
 
 simulate = Form().section("Simulation").hooked("setup", "Setup", "Was simuliert wird")
@@ -215,9 +223,22 @@ post.choice("split", "Dateien", "Je Werkzeug eine Datei braucht keinen Werkzeugw
 post.switch("sheet", "Einrichteblatt", "Schreibt zusätzlich eine HTML-Seite mit Werkzeugen, Zeiten und Nullpunkt", True)
 
 
+# Actions that show another entry's icon, and those with one of the host's own.
+SAME = {"catalog-open": "catalog", "tool-data-open": "tool-data", "assign-open": "assign"}
+HOST = {"edit": "edit", "copy": "copy", "delete": "delete", "toggle": "suppress", "recalc": "refresh", "catalog-open": "library", "tool-import": "import", "tool-export": "export"}
+
+
+def picture(name):
+    """The entry's own icon in the package, or None."""
+    path = f"icons/{SAME.get(name, name)}.svg"
+    return path if (root / "package/estlcam-cam" / path).exists() else None
+
+
 def entry(name, title, form=None, submit="OK", effect="edit", preview=True, hook=False):
     schema = form.schema(submit) if form else {"type": "object", "properties": {}}
     schema = {**schema, "title": title}
+    if picture(name):
+        schema["x-solidcraft-icon"] = picture(name)
     if form and not preview:
         schema["x-solidcraft-preview"] = False
     e = {"name": name, "effect": effect, "input_schema": schema}
@@ -230,7 +251,7 @@ def entry(name, title, form=None, submit="OK", effect="edit", preview=True, hook
 
 
 def button(label, name):
-    return {"label": label, "icon": None, "entry": name}
+    return {"label": label, "icon": HOST.get(name) or picture(name), "entry": name}
 
 
 def panel(name, title, zones, buttons, bind, columns, edit, select="single"):
@@ -245,9 +266,9 @@ browser = panel(
     "browser", "CAM-Browser", ["left", "right", "bottom"],
     # Short rows: a side column is 250 points wide at first and does not wrap them.
     [[button("Bearbeiten", "edit"), button("Duplizieren", "copy")],
-     [button("Löschen", "delete"), button("Hoch", "up"), button("Runter", "down")],
-     [button("Unterdrücken", "toggle"), button("Werkzeug", "assign-open")],
-     [button("Neu berechnen", "recalc")]],
+     [button("Löschen", "delete"), button("Unterdrücken", "toggle")],
+     [button("Hoch", "up"), button("Runter", "down")],
+     [button("Werkzeug", "assign-open"), button("Neu berechnen", "recalc")]],
     "/ops", [("name", "Operation"), ("info", "Werkzeug, Zeit, Status")], "edit", "multi")
 library = panel(
     "tools", "Werkzeugbibliothek", ["bottom", "right", "left"],

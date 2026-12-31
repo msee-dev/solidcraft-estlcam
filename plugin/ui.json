@@ -28,12 +28,12 @@
        "toolbar": [
         {
          "label": "Bearbeiten",
-         "icon": null,
+         "icon": "edit",
          "entry": "edit"
         },
         {
          "label": "Duplizieren",
-         "icon": null,
+         "icon": "copy",
          "entry": "copy"
         }
        ]
@@ -44,17 +44,28 @@
        "toolbar": [
         {
          "label": "Löschen",
-         "icon": null,
+         "icon": "delete",
          "entry": "delete"
         },
         {
+         "label": "Unterdrücken",
+         "icon": "suppress",
+         "entry": "toggle"
+        }
+       ]
+      }
+     },
+     {
+      "widget": {
+       "toolbar": [
+        {
          "label": "Hoch",
-         "icon": null,
+         "icon": "icons/up.svg",
          "entry": "up"
         },
         {
          "label": "Runter",
-         "icon": null,
+         "icon": "icons/down.svg",
          "entry": "down"
         }
        ]
@@ -64,24 +75,13 @@
       "widget": {
        "toolbar": [
         {
-         "label": "Unterdrücken",
-         "icon": null,
-         "entry": "toggle"
+         "label": "Werkzeug",
+         "icon": "icons/assign.svg",
+         "entry": "assign-open"
         },
         {
-         "label": "Werkzeug",
-         "icon": null,
-         "entry": "assign-open"
-        }
-       ]
-      }
-     },
-     {
-      "widget": {
-       "toolbar": [
-        {
          "label": "Neu berechnen",
-         "icon": null,
+         "icon": "refresh",
          "entry": "recalc"
         }
        ]
@@ -138,42 +138,42 @@
        "toolbar": [
         {
          "label": "Neu",
-         "icon": null,
+         "icon": "icons/tool-new.svg",
          "entry": "tool-new"
         },
         {
          "label": "Aus Katalog",
-         "icon": null,
+         "icon": "library",
          "entry": "catalog-open"
         },
         {
          "label": "Bearbeiten",
-         "icon": null,
+         "icon": "edit",
          "entry": "edit"
         },
         {
          "label": "Materialwerte",
-         "icon": null,
+         "icon": "icons/tool-data.svg",
          "entry": "tool-data-open"
         },
         {
          "label": "Duplizieren",
-         "icon": null,
+         "icon": "copy",
          "entry": "copy"
         },
         {
          "label": "Löschen",
-         "icon": null,
+         "icon": "delete",
          "entry": "delete"
         },
         {
          "label": "Import CSV",
-         "icon": null,
+         "icon": "import",
          "entry": "tool-import"
         },
         {
          "label": "Export CSV",
-         "icon": null,
+         "icon": "export",
          "entry": "tool-export"
         }
        ]

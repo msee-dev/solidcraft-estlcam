@@ -119,6 +119,26 @@
        "description": "Über dem Rohteil, für Eilgänge",
        "x-solidcraft-section": "Höhen"
       },
+      "change": {
+       "type": "string",
+       "enum": [
+        "M06",
+        "M00"
+       ],
+       "default": "M06",
+       "title": "Befehl",
+       "description": "M06: Estlcam wechselt und misst die Länge. M00: Das Programm hält nur an",
+       "x-solidcraft-section": "Werkzeugwechsel"
+      },
+      "change_z": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 500,
+       "unit": "mm",
+       "title": "Wechselhöhe",
+       "description": "Über dem Rohteil, vor und nach dem Wechsel. Höher als ein Längensensor. 0: Sicherheitshöhe"
+      },
       "material": {
        "type": "string",
        "enum": [
@@ -138,7 +158,8 @@
        "x-solidcraft-section": "Material"
       }
      },
-     "title": "Setup"
+     "title": "Setup",
+     "x-solidcraft-icon": "icons/setup.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -251,7 +272,8 @@
        "x-solidcraft-section-open": false
       }
      },
-     "title": "Planfräsen"
+     "title": "Planfräsen",
+     "x-solidcraft-icon": "icons/face.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -429,7 +451,8 @@
        "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
       }
      },
-     "title": "2D-Tasche"
+     "title": "2D-Tasche",
+     "x-solidcraft-icon": "icons/pocket.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -582,7 +605,8 @@
        "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
       }
      },
-     "title": "2D-Adaptiv"
+     "title": "2D-Adaptiv",
+     "x-solidcraft-icon": "icons/adaptive2d.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -770,7 +794,8 @@
        "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
       }
      },
-     "title": "2D-Kontur"
+     "title": "2D-Kontur",
+     "x-solidcraft-icon": "icons/contour.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -869,7 +894,8 @@
        "description": "Wie weit die Spitze unter der Fase läuft"
       }
      },
-     "title": "2D-Fase"
+     "title": "2D-Fase",
+     "x-solidcraft-icon": "icons/chamfer.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -998,7 +1024,8 @@
        }
       }
      },
-     "title": "Bohren"
+     "title": "Bohren",
+     "x-solidcraft-icon": "icons/drill.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -1146,7 +1173,8 @@
        "x-solidcraft-section-open": false
       }
      },
-     "title": "3D-Schruppen"
+     "title": "3D-Schruppen",
+     "x-solidcraft-icon": "icons/rough.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -1297,7 +1325,8 @@
        "x-solidcraft-section-open": false
       }
      },
-     "title": "3D-Adaptiv"
+     "title": "3D-Adaptiv",
+     "x-solidcraft-icon": "icons/adaptive3d.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -1406,7 +1435,8 @@
        "description": "Bleibt nach oben stehen"
       }
      },
-     "title": "3D-Parallel"
+     "title": "3D-Parallel",
+     "x-solidcraft-icon": "icons/parallel.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -1460,7 +1490,8 @@
        }
       }
      },
-     "title": "Simulation"
+     "title": "Simulation",
+     "x-solidcraft-icon": "icons/simulate.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -1505,6 +1536,7 @@
       }
      },
      "title": "Postprozessor (Estlcam)",
+     "x-solidcraft-icon": "icons/post.svg",
      "x-solidcraft-preview": false
     },
     "dialog_hook": true,
@@ -1542,15 +1574,47 @@
       },
       "kind": {
        "type": "string",
-       "enum": [
-        "Schaftfräser",
-        "Torusfräser",
-        "Kugelfräser",
-        "V-Fräser",
-        "Gravierstichel",
-        "Planfräser",
-        "Bohrer",
-        "Zentrierbohrer"
+       "oneOf": [
+        {
+         "const": "Schaftfräser",
+         "title": "Schaftfräser",
+         "x-solidcraft-icon": "icons/kind-end.svg"
+        },
+        {
+         "const": "Torusfräser",
+         "title": "Torusfräser",
+         "x-solidcraft-icon": "icons/kind-bull.svg"
+        },
+        {
+         "const": "Kugelfräser",
+         "title": "Kugelfräser",
+         "x-solidcraft-icon": "icons/kind-ball.svg"
+        },
+        {
+         "const": "V-Fräser",
+         "title": "V-Fräser",
+         "x-solidcraft-icon": "icons/kind-v.svg"
+        },
+        {
+         "const": "Gravierstichel",
+         "title": "Gravierstichel",
+         "x-solidcraft-icon": "icons/kind-engraver.svg"
+        },
+        {
+         "const": "Planfräser",
+         "title": "Planfräser",
+         "x-solidcraft-icon": "icons/kind-face.svg"
+        },
+        {
+         "const": "Bohrer",
+         "title": "Bohrer",
+         "x-solidcraft-icon": "icons/kind-drill.svg"
+        },
+        {
+         "const": "Zentrierbohrer",
+         "title": "Zentrierbohrer",
+         "x-solidcraft-icon": "icons/kind-spot.svg"
+        }
        ],
        "default": "Schaftfräser",
        "title": "Typ",
@@ -1711,6 +1775,7 @@
       }
      },
      "title": "Werkzeug",
+     "x-solidcraft-icon": "icons/tool.svg",
      "x-solidcraft-preview": false
     },
     "dialog_hook": true,
@@ -1746,6 +1811,7 @@
       }
      },
      "title": "Werkzeug zuordnen",
+     "x-solidcraft-icon": "icons/assign.svg",
      "x-solidcraft-preview": false
     },
     "dialog_hook": true,
@@ -1762,15 +1828,47 @@
      "properties": {
       "kind": {
        "type": "string",
-       "enum": [
-        "Schaftfräser",
-        "Torusfräser",
-        "Kugelfräser",
-        "V-Fräser",
-        "Gravierstichel",
-        "Planfräser",
-        "Bohrer",
-        "Zentrierbohrer"
+       "oneOf": [
+        {
+         "const": "Schaftfräser",
+         "title": "Schaftfräser",
+         "x-solidcraft-icon": "icons/kind-end.svg"
+        },
+        {
+         "const": "Torusfräser",
+         "title": "Torusfräser",
+         "x-solidcraft-icon": "icons/kind-bull.svg"
+        },
+        {
+         "const": "Kugelfräser",
+         "title": "Kugelfräser",
+         "x-solidcraft-icon": "icons/kind-ball.svg"
+        },
+        {
+         "const": "V-Fräser",
+         "title": "V-Fräser",
+         "x-solidcraft-icon": "icons/kind-v.svg"
+        },
+        {
+         "const": "Gravierstichel",
+         "title": "Gravierstichel",
+         "x-solidcraft-icon": "icons/kind-engraver.svg"
+        },
+        {
+         "const": "Planfräser",
+         "title": "Planfräser",
+         "x-solidcraft-icon": "icons/kind-face.svg"
+        },
+        {
+         "const": "Bohrer",
+         "title": "Bohrer",
+         "x-solidcraft-icon": "icons/kind-drill.svg"
+        },
+        {
+         "const": "Zentrierbohrer",
+         "title": "Zentrierbohrer",
+         "x-solidcraft-icon": "icons/kind-spot.svg"
+        }
        ],
        "default": "Schaftfräser",
        "title": "Typ",
@@ -1785,6 +1883,7 @@
       }
      },
      "title": "Werkzeuge aus dem Katalog",
+     "x-solidcraft-icon": "icons/catalog.svg",
      "x-solidcraft-preview": false
     },
     "dialog_hook": true,
@@ -1866,6 +1965,7 @@
       }
      },
      "title": "Schnittwerte je Material",
+     "x-solidcraft-icon": "icons/tool-data.svg",
      "x-solidcraft-preview": false
     },
     "dialog_hook": true,
@@ -1878,6 +1978,7 @@
      "type": "object",
      "properties": {},
      "title": "Neues Werkzeug",
+     "x-solidcraft-icon": "icons/tool-new.svg",
      "x-solidcraft-dialog": false
     },
     "slots": []
@@ -1889,6 +1990,7 @@
      "type": "object",
      "properties": {},
      "title": "Aus Katalog ...",
+     "x-solidcraft-icon": "icons/catalog.svg",
      "x-solidcraft-dialog": false
     },
     "slots": []
@@ -1900,6 +2002,7 @@
      "type": "object",
      "properties": {},
      "title": "Materialwerte ...",
+     "x-solidcraft-icon": "icons/tool-data.svg",
      "x-solidcraft-dialog": false
     },
     "slots": []
@@ -1911,6 +2014,7 @@
      "type": "object",
      "properties": {},
      "title": "Werkzeug zuordnen ...",
+     "x-solidcraft-icon": "icons/assign.svg",
      "x-solidcraft-dialog": false
     },
     "slots": []
@@ -1922,6 +2026,7 @@
      "type": "object",
      "properties": {},
      "title": "Werkzeugbibliothek",
+     "x-solidcraft-icon": "icons/tools.svg",
      "x-solidcraft-dialog": false
     },
     "slots": []
@@ -1988,6 +2093,7 @@
      "type": "object",
      "properties": {},
      "title": "Nach oben",
+     "x-solidcraft-icon": "icons/up.svg",
      "x-solidcraft-dialog": false
     },
     "slots": []
@@ -1999,6 +2105,7 @@
      "type": "object",
      "properties": {},
      "title": "Nach unten",
+     "x-solidcraft-icon": "icons/down.svg",
      "x-solidcraft-dialog": false
     },
     "slots": []
@@ -2103,12 +2210,12 @@
          "toolbar": [
           {
            "label": "Bearbeiten",
-           "icon": null,
+           "icon": "edit",
            "entry": "edit"
           },
           {
            "label": "Duplizieren",
-           "icon": null,
+           "icon": "copy",
            "entry": "copy"
           }
          ]
@@ -2119,17 +2226,28 @@
          "toolbar": [
           {
            "label": "Löschen",
-           "icon": null,
+           "icon": "delete",
            "entry": "delete"
           },
           {
+           "label": "Unterdrücken",
+           "icon": "suppress",
+           "entry": "toggle"
+          }
+         ]
+        }
+       },
+       {
+        "widget": {
+         "toolbar": [
+          {
            "label": "Hoch",
-           "icon": null,
+           "icon": "icons/up.svg",
            "entry": "up"
           },
           {
            "label": "Runter",
-           "icon": null,
+           "icon": "icons/down.svg",
            "entry": "down"
           }
          ]
@@ -2139,24 +2257,13 @@
         "widget": {
          "toolbar": [
           {
-           "label": "Unterdrücken",
-           "icon": null,
-           "entry": "toggle"
+           "label": "Werkzeug",
+           "icon": "icons/assign.svg",
+           "entry": "assign-open"
           },
           {
-           "label": "Werkzeug",
-           "icon": null,
-           "entry": "assign-open"
-          }
-         ]
-        }
-       },
-       {
-        "widget": {
-         "toolbar": [
-          {
            "label": "Neu berechnen",
-           "icon": null,
+           "icon": "refresh",
            "entry": "recalc"
           }
          ]
@@ -2213,42 +2320,42 @@
          "toolbar": [
           {
            "label": "Neu",
-           "icon": null,
+           "icon": "icons/tool-new.svg",
            "entry": "tool-new"
           },
           {
            "label": "Aus Katalog",
-           "icon": null,
+           "icon": "library",
            "entry": "catalog-open"
           },
           {
            "label": "Bearbeiten",
-           "icon": null,
+           "icon": "edit",
            "entry": "edit"
           },
           {
            "label": "Materialwerte",
-           "icon": null,
+           "icon": "icons/tool-data.svg",
            "entry": "tool-data-open"
           },
           {
            "label": "Duplizieren",
-           "icon": null,
+           "icon": "copy",
            "entry": "copy"
           },
           {
            "label": "Löschen",
-           "icon": null,
+           "icon": "delete",
            "entry": "delete"
           },
           {
            "label": "Import CSV",
-           "icon": null,
+           "icon": "import",
            "entry": "tool-import"
           },
           {
            "label": "Export CSV",
-           "icon": null,
+           "icon": "export",
            "entry": "tool-export"
           }
          ]

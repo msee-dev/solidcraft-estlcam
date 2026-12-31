@@ -75,6 +75,7 @@ Das Setup legt fest, was gefräst wird, wie es auf der Maschine liegt und wo der
 | Aufmaß oben | Material über dem Teil. Dafür braucht es eine Operation **Planfräsen** |
 | XY, Z | Lage des Nullpunkts, voreingestellt Rohteil links vorne, Oberseite |
 | Sicherheitshöhe | Höhe der Eilgänge über dem Rohteil |
+| Werkzeugwechsel | Befehl und Höhe für den Wechsel, siehe Kapitel 9 |
 | Material | Wählt die Schnittwerte der Werkzeuge |
 
 Alle Körper eines Setups müssen gleich dick sein und auf einer Höhe liegen. Für eine zweite Seite legst du ein zweites Setup mit anderer
@@ -302,6 +303,7 @@ So beginnt das Programm des Beispiels:
 (Nullpunkt XY Rohteil links vorne, Z Rohteil Oberseite)
 (Einheit mm, absolute Koordinaten)
 G00 Z5
+M05
 M06 T1 (Schaftfraeser 6 mm D6)
 M03 S21200
 G00 Z5
@@ -318,7 +320,35 @@ G01 X86.205 F2040
 1. Rohteil in der Größe aus dem Einrichteblatt spannen, Nullpunkt wie dort angegeben setzen.
 2. Programm in Estlcam laden und in der Vorschau prüfen: Größe, Lage des Nullpunkts, Tiefe.
 3. Mit angehobener Z-Achse einmal in der Luft fahren.
-4. Werkzeuge in der Reihenfolge des Einrichteblatts bereitlegen und nach jedem Wechsel die Länge neu setzen.
+4. Werkzeuge in der Reihenfolge des Einrichteblatts bereitlegen.
+
+### Werkzeugwechsel
+
+Ein Wechsel steht im Programm, sobald eine Operation einen anderen Fräser braucht als die vorige:
+
+```text
+G00 Z5                              Wechselhöhe
+M05                                 Spindel aus
+M06 T3 (Schaftfraeser 8 mm D8)      Wechsel
+M03 S15900                          Spindel mit neuer Drehzahl
+G00 Z5                              Wechselhöhe
+```
+
+Danach fährt der Fräser über das Werkstück und erst dort tiefer. Im **Setup** stellst du unter **Werkzeugwechsel** ein:
+
+| Feld | Bedeutung |
+| --- | --- |
+| Befehl | **M06**: Estlcam führt den Wechsel aus und fährt einen eingerichteten Längensensor an. **M00**: Das Programm hält nur an, wechseln und messen musst du selbst |
+| Wechselhöhe | Höhe über dem Rohteil vor und nach dem Wechsel. Mit Längensensor höher einstellen als der Sensor, aber innerhalb des Z-Wegs. 0: Sicherheitshöhe |
+
+**Nach jedem Wechsel muss die Länge des neuen Fräsers stimmen.** X und Y bleiben, wie sie sind.
+
+- **Mit festem Längensensor** gleicht Estlcam die Länge nach dem Messen aus.
+- **Ohne Sensor** Z an derselben Fläche neu antasten wie am Anfang. Ist sie schon weggefräst, etwa nach dem Planfräsen, warnt das Plugin. Dann im
+  Setup den Nullpunkt Z auf **Unterseite** legen und am Maschinentisch oder an der Opferplatte antasten.
+
+Teste den ersten Wechsel in der Luft: Hält die Maschine an, steht die Spindel, und stimmt Z danach? Manche fremde Steuerung übergeht M06. Dann
+**M00** wählen oder je Werkzeug eine Datei ausgeben.
 
 Spannmittel, Maschinenbett und Spannzange kennt das Plugin nicht. Dass der Fräser dort nirgends anstößt, musst du selbst prüfen.
 
@@ -334,6 +364,8 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 
 | Meldung | Ursache und Abhilfe |
 | --- | --- |
+| T1 ist … nicht dasselbe Werkzeug | Der Fräser wurde in der Bibliothek geändert. **Neu berechnen** drücken |
+| Auf Höhe Z0 ist dann keine Fläche … | Mit dem Längensensor messen oder Nullpunkt Z auf die Unterseite legen, siehe Kapitel 9 |
 | der Fräser passt nicht hinein | Tasche oder Loch ist enger als der Fräser. Kleineren wählen |
 | der Fräser kommt nicht in alle Engstellen | Ecken bleiben stehen. Mit kleinerem Fräser und **Nur Restmaterial** nacharbeiten |
 | Es ist kein Material mehr da … | Frühere Operationen haben schon alles abgetragen. Operation löschen oder Reihenfolge ändern |

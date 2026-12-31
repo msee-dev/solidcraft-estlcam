@@ -12,7 +12,7 @@ fn time(minutes: f64) -> String {
     format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
-pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths: &[Path]) -> String {
+pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths: &[Path], hints: &[String]) -> String {
     let mut h = String::from("<!DOCTYPE html>\n<html lang=\"de\"><head><meta charset=\"utf-8\"><title>");
     h += &safe(name);
     h += "</title><style>body{font:14px sans-serif;margin:2em;max-width:60em}table{border-collapse:collapse;width:100%;margin:0 0 1.5em}th,td{border:1px solid #999;padding:.35em .6em;text-align:left}th{background:#eee}td.n{text-align:right}</style></head><body>\n<h1>Einrichteblatt ";
@@ -27,6 +27,10 @@ pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths:
     row("Sicherheitshöhe über Z0", format!("{:.2} mm", s.safe - s.zero[2]));
     let deepest = paths.iter().flat_map(|p| &p.moves).map(|m| m.to()[2]).fold(f64::MAX, f64::min);
     row("Tiefster Punkt unter der Teilunterseite", format!("{:.2} mm", (s.model.bottom - deepest).max(0.0)));
+    let mut order: Vec<String> = paths.iter().map(|p| format!("T{}", p.tool.number)).collect();
+    order.dedup();
+    row("Werkzeuge der Reihe nach", order.join(", "));
+    row("Wechselhöhe über Z0", format!("{:.2} mm, Befehl {}", s.change - s.zero[2], if s.stop { "M00" } else { "M06" }));
     row("Programme", files.join(", "));
     row("Laufzeit etwa", time(paths.iter().map(|p| post::minutes(&p.moves)).sum()));
     h += "</table>\n<h2>Werkzeuge</h2>\n<table><tr><th>Nr.</th><th>Werkzeug</th><th>Durchmesser</th><th>Größte Tiefe</th></tr>\n";
@@ -46,6 +50,10 @@ pub fn write(name: &str, s: &Setup, zero: (&str, &str), files: &[String], paths:
             safe(&p.name), p.tool.number, p.tool.rpm, time(post::minutes(&p.moves)), safe(&p.warnings.join("; "))
         );
     }
-    h += &format!("</table>\n<p>Zeiten ohne Beschleunigung und Werkzeugwechsel, Eilgang mit {:.0} mm/min gerechnet.</p>\n</body></html>\n", post::RAPID);
+    h += "</table>\n";
+    for t in hints {
+        h += &format!("<p><b>Achtung:</b> {}</p>\n", safe(t));
+    }
+    h += &format!("<p>Zeiten ohne Beschleunigung und Werkzeugwechsel, Eilgang mit {:.0} mm/min gerechnet.</p>\n</body></html>\n", post::RAPID);
     h
 }

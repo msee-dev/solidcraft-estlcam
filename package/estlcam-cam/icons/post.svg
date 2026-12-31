@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Postprozessor</title>
+  <path d="M6.4 5L29.4 5L41.4 17L41.4 59L6.4 59Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M29.4 5L29.4 17L41.4 17Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M14.4 25L32.4 25" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M14.4 35L21.4 35" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M14.4 45L21.4 45" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.4 35L42.4 35L42.4 28L56.4 40L42.4 52L42.4 45L28.4 45Z" fill="#ffffff" stroke="#ffffff" stroke-width="4.949999999999999" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.4 35L42.4 35L42.4 28L56.4 40L42.4 52L42.4 45L28.4 45Z" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

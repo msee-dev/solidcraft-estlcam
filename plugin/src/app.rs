@@ -821,8 +821,25 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     for (id, d) in done {
         paths.push(d.map_err(|e| format!("Operation {id}: {e}. Es wurde kein G-Code geschrieben"))?);
     }
+    // Each operation has its own copy of its tool. One number for two tools would leave out a change.
+    for (k, q) in paths.iter().enumerate() {
+        if let Some(o) = paths[..k].iter().find(|o| o.tool.number == q.tool.number && !o.tool.same_as(&q.tool)) {
+            return Err(format!(
+                "T{} ist in \"{}\" und \"{}\" nicht dasselbe Werkzeug, weil es in der Bibliothek geändert wurde. Im CAM-Browser \"Neu berechnen\" drücken. Es wurde kein G-Code geschrieben",
+                q.tool.number, o.name, q.name
+            ));
+        }
+    }
     let mut stock = sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 400);
-    for q in &paths {
+    let mut hints = Vec::new();
+    for (k, q) in paths.iter().enumerate() {
+        let changed = k > 0 && paths[k - 1].tool.number != q.tool.number;
+        if changed && s.zero[2] > s.model.bottom && !stock.offers(s.zero[2]) {
+            hints.push(format!(
+                "Wechsel auf T{} vor \"{}\": Auf Höhe Z0 ist dann keine Fläche zum Antasten. Länge mit dem Längensensor messen oder im Setup den Nullpunkt Z auf die Unterseite legen",
+                q.tool.number, q.name
+            ));
+        }
         stock.cut(&q.tool, &q.moves).map_err(|e| format!("\"{}\": {e}. Es wurde kein G-Code geschrieben", q.name))?;
     }
     let wanted = text(p, "file", "");
@@ -857,22 +874,23 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         }
     }
     groups.retain(|g| !g.is_empty());
+    let frame = post::Frame { zero: s.zero, safe: s.safe, change: s.change, stop: s.stop };
     let mut files = Vec::new();
     let count = groups.len();
     for (n, g) in groups.iter().enumerate() {
         let file = if count == 1 { format!("{stem}.nc") } else { format!("{stem}_{}_T{}.nc", n + 1, g[0].0.tool.number) };
         let steps: Vec<post::Step> = g.iter().map(|(q, moves)| post::Step { name: &q.name, tool: &q.tool, moves }).collect();
         let part = if count == 1 { String::new() } else { format!(", Datei {} von {count}", n + 1) };
-        let program = post::write(&file, &notes(&part), &steps, s.zero, s.safe);
+        let program = post::write(&file, &notes(&part), &steps, &frame);
         h.save(&file, program.as_bytes())?;
         files.push(file);
     }
     if flag(p, "sheet", true) {
-        let page = sheet::write(&stem, &s, names, &files, &paths);
+        let page = sheet::write(&stem, &s, names, &files, &paths, &hints);
         h.save(&format!("{stem}.html"), page.as_bytes())?;
     }
     store(h, &doc)?;
-    let warnings: Vec<String> = paths.iter().flat_map(|q| q.warnings.iter().map(|w| format!("{}: {w}", q.name))).collect();
+    let warnings: Vec<String> = paths.iter().flat_map(|q| q.warnings.iter().map(|w| format!("{}: {w}", q.name))).chain(hints).collect();
     let minutes: f64 = paths.iter().map(|q| post::minutes(&q.moves)).sum();
     Ok(json!({"files": files, "minutes": (minutes * 100.0).round() / 100.0, "warnings": warnings, "issues": s.model.issues}))
 }

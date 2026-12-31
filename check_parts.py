@@ -79,6 +79,7 @@ jobs = [
     ("plate roughed and finished", "plate", {}, [("rough", {**MILL, "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {**MILL, "tool": "1"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
     ("plate adaptive", "plate", {}, [("adaptive2d", {"tool": "1"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
     ("plate rest", "plate", {}, [("adaptive3d", {"tool": "3", "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {"tool": "1", "rest": True}), ("contour", {**CUTOUT, "rest": True, "picks": BIG_WALL}), ("contour", {**CUTOUT, "rest": True})], (120, 80, 18), plate, SLUG, 6),
+    ("plate two cutters", "plate", {"stock_top": 1.5, "change": "M00", "change_z": 30}, [("face", {"tool": "3"}), ("pocket", MILL), ("drill", {"tool": "9"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
     ("upright +X", "upright", {"side": "+X"}, [("pocket", SMALL), ("contour", {**SMALL, "tabs": 0})], (60, 40, 10), upright, [], 3),
     ("two parts", "two", {}, [("pocket", MILL), ("contour", CUTOUT)], (100, 30, 12), two, [], 6),
 ]

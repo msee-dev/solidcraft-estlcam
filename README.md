@@ -73,8 +73,15 @@ Eilgang durch Material. Sonst wird nichts geschrieben. Spannmittel, Maschinenbet
 
 ## G-Code
 
-Nur G00 bis G03, M03, M05 und M06; ein Befehl je Zeile, absolute Koordinaten in mm, Bögen mit I/J bis 180°. Ein Programm mit mehr als
+Nur G00 bis G03, M03, M05 und M06 (oder M00); ein Befehl je Zeile, absolute Koordinaten in mm, Bögen mit I/J bis 180°. Ein Programm mit mehr als
 20 000 Bewegungen wird auf mehrere Dateien verteilt, weil SolidCraft höchstens 1 MiB je Datei schreibt.
+
+## Werkzeugwechsel
+
+Ablauf im Programm: auf Wechselhöhe, `M05`, `M06 T3 (Name D8)`, `M03` mit neuer Drehzahl, auf Wechselhöhe über das Werkstück, erst dort
+tiefer. Befehl (**M06** oder **M00**) und **Wechselhöhe** stehen im Setup. Mit Längensensor die Wechselhöhe höher einstellen als den Sensor.
+Das Plugin warnt, wenn die Fläche für Z0 beim Wechsel schon weggefräst ist, und schreibt nichts, wenn eine Nummer für zwei verschiedene
+Fräser steht.
 
 ## Grenzen
 
@@ -89,6 +96,8 @@ Nur G00 bis G03, M03, M05 und M06; ein Befehl je Zeile, absolute Koordinaten in 
 - Die Automatik wählt nur nach Geometrie, nicht nach Laufzeit.
 
 ## Entwickeln
+
+`designs/icons.py` zeichnet die Symbole nach den Regeln in SolidCrafts `crates/look/icons/STYLE_GUIDE.md`.
 
 `./build.sh` braucht Rust mit `wasm32-unknown-unknown`, `wasm-tools` und Python 3. Danach mit SolidCrafts CLI:
 

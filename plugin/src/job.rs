@@ -19,6 +19,10 @@ pub struct Setup {
     pub stock: [f64; 4],
     pub stock_top: f64,
     pub safe: f64,
+    /// Where the tool is before and after a change; not below `safe`.
+    pub change: f64,
+    /// Whether a change is M00, a plain stop, and not M06.
+    pub stop: bool,
     pub zero: [f64; 3],
     /// Triangles that are neither flat nor upright, seen from above.
     slopes: Vec<[P2; 3]>,
@@ -57,6 +61,8 @@ pub fn read_setup(run: &mut Run, p: &Value) -> Result<Setup, String> {
     let stock = [size[0] - side, size[1] - side, size[2] + side, size[3] + side];
     let stock_top = model.top + number(p, "stock_top", 0.0, 0.0, 200.0)?;
     let safe = stock_top + number(p, "safe", 5.0, 0.5, 200.0)?;
+    let change = safe.max(stock_top + number(p, "change_z", 0.0, 0.0, 500.0)?);
+    let stop = text(p, "change", "M06") == "M00";
     let xy = match text(p, "zero", "Rohteil links vorne") {
         "Modell links vorne" => [size[0], size[1]],
         "Modell Mitte" => [(size[0] + size[2]) / 2.0, (size[1] + size[3]) / 2.0],
@@ -69,7 +75,7 @@ pub fn read_setup(run: &mut Run, p: &Value) -> Result<Setup, String> {
         _ => stock_top,
     };
     let part = Part::new(model.triangles.iter().copied());
-    Ok(Setup { part, frame, size, stock, stock_top, safe, zero: [xy[0], xy[1], z], slopes, lowest_slope, material: text(p, "material", "").into(), model })
+    Ok(Setup { part, frame, size, stock, stock_top, safe, change, stop, zero: [xy[0], xy[1], z], slopes, lowest_slope, material: text(p, "material", "").into(), model })
 }
 
 fn rect(b: [f64; 4]) -> Loop {

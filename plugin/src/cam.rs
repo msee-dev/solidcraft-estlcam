@@ -29,6 +29,14 @@ pub struct Tool {
     pub reach: f64,
 }
 
+impl Tool {
+    /// Whether it is the same piece of metal, however fast it turns and whatever it is called.
+    pub fn same_as(&self, o: &Tool) -> bool {
+        let sizes = |t: &Tool| [t.diameter, t.flute_length, t.shank, t.reach];
+        self.kind == o.kind && self.form == o.form && sizes(self) == sizes(o)
+    }
+}
+
 /// How an operation cuts. Lengths in mm, feeds in mm/min.
 #[derive(Clone, Debug)]
 pub struct Cut {

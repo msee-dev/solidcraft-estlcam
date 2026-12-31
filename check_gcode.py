@@ -7,24 +7,33 @@ Units: mm, zero as in the program.
 import math
 import re
 
-ALLOWED = {"G00", "G01", "G02", "G03", "M03", "M05", "M06"}
+ALLOWED = {"M00", "G00", "G01", "G02", "G03", "M03", "M05", "M06"}
 
 
 def moves(text):
     """Yields (tool diameter, rapid, points) for each movement, arcs as short chords."""
-    at, diameter = [0.0, 0.0, 1e3], None
+    at, diameter, spinning, aloft = [0.0, 0.0, 1e3], None, False, 0.0
     for number, line in enumerate(text.splitlines(), 1):
         code = re.sub(r"\(.*?\)", "", line).split()
         if not code:
             continue
         assert code[0] in ALLOWED, f"line {number}: {line}"
         assert sum(w[0] in "GM" for w in code) == 1, f"line {number}: {line}"
-        if code[0] == "M06":
+        if code[0] in ("M03", "M05"):
+            spinning = code[0] == "M03"
+        if code[0] in ("M00", "M06"):
+            assert not spinning, f"line {number}: the spindle turns: {line}"
+            assert at[2] > 0, f"line {number}: a change at Z{at[2]}: {line}"
+            aloft = at[2]  # until the tool is over the workpiece again
             diameter = float(re.search(r" D([\d.]+)\)", line).group(1))
         if code[0][0] == "M":
             continue
         word = {w[0]: float(w[1:]) for w in code[1:]}
         to = [word.get(axis, old) for axis, old in zip("XYZ", at)]
+        assert code[0] == "G00" or spinning, f"line {number}: the spindle stands: {line}"
+        assert to[2] >= aloft, f"line {number}: down where the tool was changed: {line}"
+        if "X" in word:
+            aloft = -math.inf
         points = [tuple(at), tuple(to)]
         if code[0] in ("G02", "G03"):
             assert "R" not in word and "Z" not in word, f"line {number}: {line}"
