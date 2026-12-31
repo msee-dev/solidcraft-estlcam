@@ -91,15 +91,33 @@ impl Part {
     pub fn height(&self, c: P2, r: f64, shape: Shape, floor: f64) -> f64 {
         let index = |v: f64, k: usize| ((v - self.origin[k]) / self.cell).floor() as i64;
         let mut z = floor;
+        // How far a cell is from the axis, one way.
+        let away = |i: i64, k: usize| {
+            let lo = self.origin[k] + i as f64 * self.cell;
+            (lo - c[k]).max(c[k] - lo - self.cell).max(0.0)
+        };
+        let mut look = |x: i64, y: i64| {
+            let d = away(x, 0).hypot(away(y, 1));
+            if d > r {
+                return;
+            }
+            // Nothing in the cell can lift the tip above its own top, less what the cutter rises on the way.
+            let rise = shape.rise(r, d);
+            for &i in &self.cells[y as usize * self.nx + x as usize] {
+                let t = &self.tris[i as usize];
+                if t.top - rise <= z {
+                    break;
+                }
+                z = z.max(touch(t, c, r, shape));
+            }
+        };
+        // The middle first: what it finds rules out most of the rest.
+        let (mx, my) = (index(c[0], 0).clamp(0, self.nx as i64 - 1), index(c[1], 1).clamp(0, self.ny as i64 - 1));
+        look(mx, my);
         for y in index(c[1] - r, 1).max(0)..=index(c[1] + r, 1).min(self.ny as i64 - 1) {
             for x in index(c[0] - r, 0).max(0)..=index(c[0] + r, 0).min(self.nx as i64 - 1) {
-                for &i in &self.cells[y as usize * self.nx + x as usize] {
-                    let t = &self.tris[i as usize];
-                    // Nothing on the triangle can lift the tip above its own top.
-                    if t.top <= z {
-                        break;
-                    }
-                    z = z.max(touch(t, c, r, shape));
+                if (x, y) != (mx, my) {
+                    look(x, y);
                 }
             }
         }

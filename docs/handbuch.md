@@ -370,6 +370,7 @@ So beginnt das Programm des Beispiels:
 (Rohteil 130.00 x 90.00 x 19.50 mm)
 (Nullpunkt XY Rohteil links vorne, Z Rohteil Oberseite)
 (Einheit mm, absolute Koordinaten)
+(Einheiten: mm und mm/min, so muss es auch in Estlcam eingestellt sein)
 G00 Z5
 M05
 M06 T1 (Schaftfraeser 6 mm D6)
