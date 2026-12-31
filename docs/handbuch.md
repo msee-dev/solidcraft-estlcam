@@ -1,0 +1,339 @@
+---
+title: "Estlcam CAM für SolidCraft"
+subtitle: "Handbuch zu Version 0.1.0"
+lang: de
+---
+
+![Arbeitsbereich Fertigen mit CAM-Browser](bilder/gui-start.png)
+
+Das Plugin macht aus einem SolidCraft-Modell fertigen G-Code für Estlcam. Der Ablauf entspricht dem CAM in Fusion 360:
+
+**Setup → Operationen → Simulation → Postprozessor**
+
+> **Vor dem ersten Einsatz:** Das Plugin ist noch nicht in Estlcam selbst und nicht an einer Maschine erprobt. Die Schnittwerte sind
+> gerechnete Startwerte, keine Herstellerangaben. Prüfe jedes Programm in der Estlcam-Vorschau und fahre es zuerst in der Luft.
+
+## 1 Installieren
+
+1. SolidCraft ab Version 0.78 öffnen und unter **Plugins** die Datei `estlcam-cam-0.1.0.zip` installieren.
+2. Bei der Freigabe zwei Ordner wählen:
+
+   | Ordner | Wofür |
+   | --- | --- |
+   | `gcode` | Programme (`.nc`) und Einrichteblatt (`.html`) |
+   | `werkzeuge` | Austauschdatei `werkzeuge.csv` für Import und Export |
+
+3. Oben den Arbeitsbereich **Fertigen** wählen.
+
+![Menüband im Arbeitsbereich Fertigen](bilder/gui-band.png)
+
+| Gruppe | Befehle |
+| --- | --- |
+| Setup | Setup |
+| 2D | Planfräsen, 2D-Adaptiv, 2D-Tasche, 2D-Kontur, 2D-Fase |
+| Bohren | Bohren |
+| 3D | 3D-Adaptiv, 3D-Schruppen, 3D-Parallel |
+| Aktionen | Simulation, Postprozessor |
+| Verwalten | Werkzeug zuordnen, Werkzeugbibliothek, Katalog, neues Werkzeug |
+
+## 2 Schnellstart: eine Platte fräsen
+
+Das Beispiel ist eine Platte von 120 × 80 × 18 mm mit Tasche, Insel, Stufe, Löchern und großem Ausschnitt. Die Datei liegt im Repo
+unter `package/estlcam-cam/tests/plate.sc`.
+
+| Schritt | Befehl | Einstellung |
+| --- | --- | --- |
+| 1 | Setup | Aufmaß oben 1,5 mm |
+| 2 | Planfräsen | Schaftfräser 6 mm |
+| 3 | 2D-Adaptiv | Schaftfräser 8 mm, nichts auswählen |
+| 4 | 2D-Tasche | Schaftfräser 6 mm, **Nur Restmaterial** ein |
+| 5 | 2D-Kontur | Wand des großen Ausschnitts anklicken |
+| 6 | 2D-Kontur | nichts auswählen: Außenkontur mit vier Haltestegen |
+| 7 | Simulation | Fortschritt 100 % |
+| 8 | Postprozessor | Dateiname `platte` |
+
+![Alle Bahnen des Beispiels, eine Farbe je Werkzeug: blau 6 mm, orange 8 mm](bilder/bahnen.png)
+
+Jeder Dialog zeigt sein Ergebnis sofort als Vorschau. Erst **OK** übernimmt es.
+
+## 3 Setup
+
+Das Setup legt fest, was gefräst wird, wie es auf der Maschine liegt und wo der Nullpunkt ist.
+
+![Dialog Setup](bilder/gui-setup.png)
+
+![Vorschau: durchsichtiges Rohteil und Nullpunkt (X rot, Y grün, Z blau)](bilder/setup.png)
+
+| Feld | Bedeutung |
+| --- | --- |
+| Modell | Zu fräsende Körper aus einer Platte. Leer: alle sichtbaren |
+| Z-Achse | Modellrichtung, die zur Spindel zeigt |
+| Aufmaß seitlich | Material rings um das Teil, voreingestellt 5 mm |
+| Aufmaß oben | Material über dem Teil. Dafür braucht es eine Operation **Planfräsen** |
+| XY, Z | Lage des Nullpunkts, voreingestellt Rohteil links vorne, Oberseite |
+| Sicherheitshöhe | Höhe der Eilgänge über dem Rohteil |
+| Material | Wählt die Schnittwerte der Werkzeuge |
+
+Alle Körper eines Setups müssen gleich dick sein und auf einer Höhe liegen. Für eine zweite Seite legst du ein zweites Setup mit anderer
+Z-Achse an.
+
+## 4 Operationen
+
+### 4.1 Was alle gemeinsam haben
+
+![Dialog einer Operation](bilder/gui-operation.png)
+
+- **Werkzeug**: ein Fräser aus der Bibliothek oder **Automatisch**. Die Automatik nimmt den größten, der nichts stehen lässt und nirgends
+  anstößt.
+- **Schnittwerte**: 0 bedeutet „Wert des Werkzeugs für das Material im Setup“. Eine eigene Zahl geht vor.
+- **Geometrie**: Flächen oder Kanten im Modell anklicken. Ohne Auswahl nimmt die Operation alles, was zu ihr passt.
+- **Fräsrichtung**: Gleichlauf oder Gegenlauf, für eine rechtsdrehende Spindel.
+- **Aufmaß**: bleibt für eine spätere Operation stehen.
+- **Rampenwinkel**: Der Fräser taucht schräg ein, nie senkrecht ins Volle, soweit der Platz reicht.
+
+Farben der Vorschau: **blau** schneidet, **rot** taucht ein, **gelb** ist Eilgang.
+
+| Operation | Fräser | Ohne Auswahl |
+| --- | --- | --- |
+| Planfräsen | Planfräser, Schaftfräser, Torusfräser | das Aufmaß oben |
+| 2D-Adaptiv, 2D-Tasche | Schaftfräser, Torusfräser | alle Taschen und kleinen Durchbrüche |
+| 2D-Kontur | Schaftfräser, Torusfräser | die Außenkontur |
+| 2D-Fase | V-Fräser, Gravierstichel, Zentrierbohrer | alle Fasen und Senkungen |
+| Bohren | Bohrer; zum Zentrieren Zentrierbohrer, V-Fräser | Löcher mit dem Durchmesser des Bohrers |
+| 3D-Adaptiv, 3D-Schruppen | Schaftfräser, Torusfräser | das ganze Rohteil |
+| 3D-Parallel | Kugelfräser, Torusfräser | geneigte Flächen |
+
+### 4.2 Planfräsen
+
+Nimmt das **Aufmaß oben** ab und schafft eine ebene Bezugsfläche. Steht im Setup kein Aufmaß oben, gibt es nichts zu tun, und der Dialog sagt
+das.
+
+![Planfräsen](bilder/planen.png)
+
+### 4.3 2D-Tasche
+
+Räumt Taschen, Stufen und kleine Durchbrüche in versetzten Bahnen. Inseln bleiben stehen. Seiten, die zum Rand offen sind, überfährt der
+Fräser.
+
+![2D-Tasche](bilder/tasche.png)
+
+Mit **Schlichtgang** werden die Wände erst mit Aufmaß geschruppt und dann in einem Zug fertig gefräst.
+
+### 4.4 2D-Adaptiv
+
+Schält das Material in schmalen, dafür tiefen Schnitten. Der Fräser läuft nie lange im Vollen; das schont ihn und die Maschine.
+
+![2D-Adaptiv: Einfahrt über eine Helix, danach schmale Bahnen](bilder/adaptiv2d.png)
+
+| Feld | Bedeutung |
+| --- | --- |
+| Optimale Last | Schnittbreite in Prozent des Durchmessers, voreingestellt 15 % |
+| Zustellung | 0: das Dreifache des Werkzeugwerts, höchstens die Schneidenlänge |
+
+- Beim Anschnitt und in engen Ecken ist die Last kurz höher. Dort sinkt der Vorschub.
+- Am Ende jeder Tiefe fährt der Fräser die Wand auf Maß.
+- Zittert oder klingt es angestrengt, zuerst die Zustellung verkleinern, dann die Last.
+
+### 4.5 2D-Kontur
+
+Fährt an Wänden entlang: außen herum oder in Ausschnitten. Für einen großen Ausschnitt seine Wand anklicken.
+
+![2D-Kontur mit Haltestegen](bilder/kontur.png)
+
+**Haltestege** halten das Teil in der Platte. Anzahl, Breite und Höhe sind einstellbar, 0 schaltet sie aus. Ohne Stege liegt das Teil nach dem
+letzten Durchgang lose, ebenso das Innere eines Ausschnitts. Dann muss beides anders gehalten werden.
+
+### 4.6 2D-Fase
+
+Fräst modellierte Fasen und Senkungen. Der Winkel des Fräsers muss zur Fase passen: für 45° ein V-Fräser mit 90°.
+
+![2D-Fase](bilder/fase.png)
+
+### 4.7 Bohren und Zentrieren
+
+Nimmt alle Löcher mit dem Durchmesser des Bohrers. **Spanbruchtiefe** ist die Tiefe, nach der der Bohrer zum Entspanen auffährt. Die Art
+**Zentrieren** bohrt nur an.
+
+![Bohren, Modell durchsichtig dargestellt](bilder/bohren.png)
+
+### 4.8 3D-Schruppen und 3D-Adaptiv
+
+Beide räumen rings um und über dem Modell bis zur tiefsten Tasche oder Schräge und lassen ein Aufmaß stehen. Den Rest darunter nimmt die
+2D-Kontur.
+
+| 3D-Schruppen | 3D-Adaptiv |
+| --- | --- |
+| ![3D-Schruppen](bilder/schruppen.png) | ![3D-Adaptiv](bilder/adaptiv3d.png) |
+| Gleichmäßige Ebenen, wenige Bahnen, an Ecken oft voller Eingriff | Tiefe Schnitte mit begrenzter Last, danach Stufen an Schrägen von unten nach oben |
+
+**Feine Zustellung** bestimmt bei 3D-Adaptiv die Höhe der Stufen. Kleinere Stufen lassen weniger für das Schlichten übrig.
+
+### 4.9 3D-Parallel
+
+Schlichtet geneigte und gewölbte Flächen mit dem Kugel- oder Torusfräser in parallelen Bahnen. Ein kleiner **Bahnabstand** macht die Fläche
+glatter und dauert länger; 10 bis 15 % sind ein guter Anfang.
+
+![3D-Parallel](bilder/parallel.png)
+
+| Nach 3D-Adaptiv | Nach 3D-Parallel |
+| --- | --- |
+| ![Simulation nach dem Schruppen](bilder/sim3d-1.png) | ![Simulation nach dem Schlichten](bilder/sim3d-2.png) |
+
+Die feinen Stufen im rechten Bild stammen vom Raster der Simulation.
+
+## 5 Restmaterial
+
+Ein großer Fräser räumt schnell, kommt aber nicht überall hin. **Nur Restmaterial** lässt einen kleineren nur noch dort fahren, wo etwas
+stehen geblieben ist.
+
+1. Mit dem großen Fräser räumen, zum Beispiel **2D-Adaptiv** mit 8 mm.
+2. **2D-Tasche** mit dem kleinen Fräser anlegen und **Nur Restmaterial** einschalten.
+
+![Der 6-mm-Fräser fährt nur noch die zwei Löcher, in die der 8-mm-Fräser nicht passte](bilder/rest.png)
+
+Den Schalter gibt es bei 2D-Tasche, 2D-Kontur, 3D-Schruppen und 3D-Parallel. Die Adaptiv-Operationen rechnen immer so. Änderst du eine frühere
+Operation, ihre Reihenfolge oder ihr Werkzeug, werden die späteren neu berechnet.
+
+Reste unter 0,05 mm zählen nicht. Das Raster ist 0,25 mm fein, bei großen Rohteilen gröber.
+
+## 6 CAM-Browser
+
+![CAM-Browser](bilder/gui-browser.png)
+
+| Knopf | Wirkung |
+| --- | --- |
+| Bearbeiten | Öffnet den Dialog mit den gespeicherten Werten |
+| Duplizieren | Kopiert eine Operation oder ein ganzes Setup |
+| Löschen | Entfernt die gewählten Zeilen |
+| Werkzeug zuordnen | Gibt den gewählten Operationen einen anderen Fräser |
+| Hoch, Runter | Ändert die Reihenfolge und damit die Reihenfolge im Programm |
+| Unterdrücken | Nimmt Operationen aus Simulation und Programm, ohne sie zu löschen |
+| Neu berechnen | Übernimmt Änderungen am Modell und an der Werkzeugbibliothek |
+
+Für mehrere Zeilen Strg oder Umschalt halten. Die Spalte **Status** zeigt Warnungen und Fehler.
+
+Nach einer Änderung am Modell **Neu berechnen** drücken.
+
+## 7 Werkzeuge
+
+### 7.1 Bibliothek
+
+![Werkzeugbibliothek](bilder/gui-werkzeuge.png)
+
+Es gibt acht Typen: Schaftfräser, Torusfräser, Kugelfräser, V-Fräser, Gravierstichel, Planfräser, Bohrer und Zentrierbohrer. Zu Beginn sind elf
+gängige Werkzeuge angelegt.
+
+- **Neu** und **Bearbeiten** öffnen das Werkzeugformular.
+- **Aus Katalog** übernimmt gängige Größen, einzeln oder alle eines Typs.
+- **Materialwerte** speichert eigene Schnittwerte für acht Materialien.
+- **Verwendet in** zeigt, welche Operationen ein Werkzeug benutzen.
+
+![Werkzeugformular](bilder/gui-werkzeug.png)
+
+Diese vier Maße entscheiden, ob ein Fräser passt. Miss sie nach:
+
+| Maß | Prüfung |
+| --- | --- |
+| Durchmesser | Passt er in die Kontur? |
+| Schneidenlänge | Ist sie länger als Zustellung und Schnitttiefe? |
+| Schaftdurchmesser | Streift der Schaft das Teil? |
+| Ausspannlänge | Reicht das Werkzeug tief genug? |
+
+### 7.2 Fräser zuordnen
+
+![Dialog Werkzeug zuordnen](bilder/gui-zuordnen.png)
+
+Damit bekommen mehrere Operationen auf einmal einen anderen Fräser: die gewählten Zeilen, alle, eine einzelne, oder überall dort, wo ein
+bestimmtes Werkzeug verwendet wird. Passt der neue bei einer nicht, bleibt alles, wie es war, und die Meldung nennt den Grund.
+
+Der Entwurf behält eine Kopie jedes verwendeten Werkzeugs. Änderungen in der Bibliothek kommen erst mit **Neu berechnen** an.
+
+### 7.3 Import und Export
+
+**Export CSV** schreibt `werkzeuge.csv` in den Ordner `werkzeuge` (Semikolon, Dezimalkomma, UTF-8), zum Beispiel für Excel. **Import CSV** liest
+sie zurück und ersetzt Werkzeuge mit gleicher Nummer. Platz ist für etwa 120 Werkzeuge.
+
+## 8 Simulation
+
+![Dialog Simulation](bilder/gui-simulation.png)
+
+**Fortschritt** zeigt das Werkstück zu jedem Zeitpunkt der Bearbeitung.
+
+| 55 % | 100 % |
+| --- | --- |
+| ![Werkstück bei 55 Prozent](bilder/sim55.png) | ![Werkstück bei 100 Prozent](bilder/sim100.png) |
+
+Rechts sieht man, was lose wird: das runde Innenstück und die Ecken der Platte. Beides braucht eine eigene Spannung oder Haltestege.
+
+Unter **Anzeige** zeigt „Fräsbahnen nach Werkzeug“ alle Bahnen mit einer Farbe je Werkzeug. Unter **Lage** steht das Werkstück neben dem Teil oder an
+seiner Stelle.
+
+## 9 Programm ausgeben
+
+![Dialog Postprozessor](bilder/gui-post.png)
+
+1. **Postprozessor** öffnen, Setup und Dateinamen wählen.
+2. **Dateien**: ein Programm mit Werkzeugwechseln, oder je Werkzeug eine Datei, wenn du ohne Wechsel im Programm arbeitest.
+3. **G-Code schreiben**. Die Dateien liegen im Ordner `gcode`.
+
+Dazu entsteht ein Einrichteblatt zum Ausdrucken:
+
+![Einrichteblatt](bilder/einrichteblatt.png)
+
+So beginnt das Programm des Beispiels:
+
+```text
+(platte.nc)
+(Rohteil 130.00 x 90.00 x 19.50 mm)
+(Nullpunkt XY Rohteil links vorne, Z Rohteil Oberseite)
+(Einheit mm, absolute Koordinaten)
+G00 Z5
+M06 T1 (Schaftfraeser 6 mm D6)
+M03 S21200
+G00 Z5
+(Planfraesen)
+G00 X43.795 Y43.795 Z5
+G00 Z1
+G01 Z0 F510
+G01 X72.417 Z-1.5 F2040
+G01 X86.205 F2040
+```
+
+### An der Maschine
+
+1. Rohteil in der Größe aus dem Einrichteblatt spannen, Nullpunkt wie dort angegeben setzen.
+2. Programm in Estlcam laden und in der Vorschau prüfen: Größe, Lage des Nullpunkts, Tiefe.
+3. Mit angehobener Z-Achse einmal in der Luft fahren.
+4. Werkzeuge in der Reihenfolge des Einrichteblatts bereitlegen und nach jedem Wechsel die Länge neu setzen.
+
+Spannmittel, Maschinenbett und Spannzange kennt das Plugin nicht. Dass der Fräser dort nirgends anstößt, musst du selbst prüfen.
+
+## 10 Was das Plugin prüft
+
+Vor jeder Ausgabe, sonst wird nichts geschrieben:
+
+- Kein Schnitt ins fertige Teil, kein Schaft am Teil
+- Zustellung und Tiefe passen zu Schneide und Ausspannlänge
+- Kein Eilgang durch Material
+
+## 11 Meldungen und Abhilfe
+
+| Meldung | Ursache und Abhilfe |
+| --- | --- |
+| der Fräser passt nicht hinein | Tasche oder Loch ist enger als der Fräser. Kleineren wählen |
+| der Fräser kommt nicht in alle Engstellen | Ecken bleiben stehen. Mit kleinerem Fräser und **Nur Restmaterial** nacharbeiten |
+| Es ist kein Material mehr da … | Frühere Operationen haben schon alles abgetragen. Operation löschen oder Reihenfolge ändern |
+| Kollisionsprüfung: … streift der Schaft | Der Schaft ist dicker als die Schneide. Fräser mit längerer Schneide wählen |
+| Die Zustellung ist größer als die Schneidenlänge | Zustellung verkleinern oder Werkzeugmaß berichtigen |
+| … aber das Werkzeug ist nur … ausgespannt | Weiter ausspannen und **Ausspannlänge** anpassen, oder längeren Fräser wählen |
+| Fase mit …° zur Spindel, der Fräser hat …° | V-Fräser mit passendem Winkel wählen |
+| gewählte Stelle(n) gehören zu keiner fräsbaren Kontur | Das Modell hat sich geändert. Operation bearbeiten und neu auswählen |
+| der Fräsweg wäre länger als 900 m | Größerer Fräser, mehr Last oder größere Zustellung, oder **Nur über dem Modell** |
+| used all 30,000 ms of guest time | Zu viele lange Operationen in einem Setup. Auf zwei Setups aufteilen |
+
+## 12 Grenzen
+
+- Nicht in Estlcam selbst und nicht an einer Maschine erprobt.
+- Es fehlen: 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift, 4. und 5. Achse.
+- Die Automatik wählt Fräser nach Geometrie, nicht nach Laufzeit.
+- Programme mit mehr als 20 000 Bewegungen werden auf mehrere Dateien verteilt. Der Reihe nach laufen lassen.
