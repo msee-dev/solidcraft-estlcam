@@ -1,11 +1,14 @@
 //! Freed inner corners, and the controller's outputs.
 
 mod common;
+#[path = "common/shapes.rs"]
+mod shapes;
 
 use common::*;
 use estlcam_cam::cam::Move;
 use estlcam_cam::{geom::*, job, sim::Stock};
 use serde_json::{json, Value};
+use shapes::{block, bulged, pocket, rect, window};
 
 /// The sharp inner corners of the test part: where, the floor, and the angle.
 const POCKETS: [(P2, f64, f64); 10] = [
@@ -218,6 +221,105 @@ fn finishing_after_roughing_does_not_take_corners_for_solid_material() {
     let solid = |before: &[Value]| run(&s, before, &op(job::FINISH)).0.warnings.iter().any(|w| w.contains("volles Material"));
     assert!(!solid(&[op(job::ROUGH)]));
     assert!(solid(&[]));
+}
+
+/// A pick on a floor.
+fn floor(x: f64, y: f64, z: f64) -> Value {
+    json!([{"type": "face", "point": [x, y, z]}])
+}
+
+#[test]
+fn corners_at_curved_walls_are_freed_by_their_own_angle() {
+    // Segments of a circle, their straight side `h` radii above the middle.
+    for (radius, h, d) in [(5.0, 0.6, 6.0), (10.0, 0.0, 6.0), (10.0, 0.0, 9.0), (20.0, 0.0, 8.0), (15.0, -0.4, 4.0), (15.0, -0.4, 6.0), (30.0, -0.4, 12.0)] {
+        let half = (1.0_f64 - h * h).sqrt() * radius;
+        let bulge = ((std::f64::consts::PI - f64::acos(h)) / 4.0).tan();
+        let contour = bulged(&[([40.0 + half, 40.0 + h * radius], 0.0), ([40.0 - half, 40.0 + h * radius], bulge), ([40.0, 40.0 - radius], bulge)]);
+        let s = block([80.0, 80.0, 12.0], vec![pocket(contour, 12.0, 6.0)]);
+        for kind in ["pocket", "adaptive2d", "contour"] {
+            let op = with(kind, d, json!({"picks": floor(40.0, 40.0 + h * radius - 0.5, 6.0)}));
+            let what = format!("{kind} R{radius} {h} D{d}");
+            let path = job::plan(&s, &op, &job::Start::default()).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!((path.freed.len(), &path.warnings), (2, &vec![]), "{what}");
+            for x in [40.0 - half, 40.0 + half] {
+                let left = standing(&s, &Cuts(vec![job::plan(&s, &op, &job::Start::default()).unwrap()]), [x, 40.0 + h * radius], 6.0);
+                assert!(left < 0.03, "{what}: {left} mm² stand");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wall_too_thin_for_two_freed_corners_is_named() {
+    for (d, web, whole) in [(3.0, 0.8, false), (6.0, 1.5, false), (6.0, 2.0, true), (12.0, 3.0, false), (12.0, 4.0, true)] {
+        let s = block([70.0, 50.0, 12.0], vec![pocket(rect(8.0, 8.0, 22.0, 25.0), 12.0, 2.0), pocket(rect(30.0 + web, 8.0, 25.0, 25.0), 12.0, 2.0)]);
+        let one = |x: f64| with("pocket", d, json!({"picks": floor(x, 20.0, 2.0)}));
+        let both = with("pocket", d, json!({"picks": [floor(20.0, 20.0, 2.0)[0], floor(45.0, 20.0, 2.0)[0]]}));
+        // In one operation, and in two.
+        for (before, op) in [(vec![], both), (vec![one(20.0)], one(45.0))] {
+            let (path, cuts) = run(&s, &before, &op);
+            let mut stock = window(&s, [29.5, 8.5], [30.5 + web, 32.5]);
+            cuts.0.iter().for_each(|p| stock.cut(&p.tool, &p.moves).unwrap());
+            let highest = |row: &[f64]| row.iter().copied().fold(f64::MIN, f64::max);
+            assert_eq!(stock.heights.chunks(stock.nx).all(|row| highest(row) > 11.9), whole, "D{d}, {web} mm");
+            assert_eq!(path.warnings.iter().any(|w| w.contains("dünne Wand")), !whole, "D{d}, {web} mm: {:?}", path.warnings);
+        }
+    }
+    // The part's own edge.
+    for (wall, whole) in [(0.8, false), (1.2, true)] {
+        let s = block([70.0, 50.0, 12.0], vec![pocket(rect(8.0, 8.0, 62.0 - wall, 25.0), 12.0, 2.0)]);
+        let (path, _) = run(&s, &[], &with("pocket", 6.0, json!({"picks": floor(20.0, 20.0, 2.0)})));
+        assert_eq!(path.warnings.is_empty(), whole, "{wall} mm: {:?}", path.warnings);
+    }
+}
+
+#[test]
+fn corners_behind_a_narrow_ledge_are_freed_in_steps() {
+    for (d, ledge, grooves) in [(6.0, 0.5, true), (6.0, 1.0, false), (8.0, 1.0, true), (12.0, 1.5, true)] {
+        let lower = rect(10.0 + ledge, 10.0 + ledge, 40.0 - 2.0 * ledge, 40.0 - 2.0 * ledge);
+        let s = block([70.0, 60.0, 18.0], vec![pocket(rect(10.0, 10.0, 40.0, 40.0), 18.0, 14.0), pocket(lower, 14.0, 4.0)]);
+        let above = |relief: &str| with("pocket", d, json!({"relief": relief, "picks": floor(10.0 + ledge / 2.0, 30.0, 14.0)}));
+        let op = with("pocket", d, json!({"picks": floor(30.0, 30.0, 4.0)}));
+        let (path, _) = run(&s, &[above("Keine")], &op);
+        let mut stock = Stock::new(s.stock, 0.0, s.stock_top, 0.0, 600);
+        let before = job::plan_all(&s, &[above("Keine")]).remove(0).1.unwrap();
+        stock.cut(&before.tool, &before.moves).unwrap();
+        let mut at = path.moves[0].to();
+        for m in &path.moves {
+            let to = m.to();
+            for k in path.freed.iter().filter(|k| dist([to[0], to[1]], k.end) < 1e-3) {
+                let high = stock.highest(k.end, d / 2.0 - 0.2);
+                assert!(high - to[2] < 2.05, "D{d}, {ledge} mm: {:.2} mm at once", high - to[2]);
+            }
+            stock.cut(&path.tool, &[Move::Line(at, 1.0), *m]).unwrap();
+            at = to;
+        }
+        let named = |p: &job::Path| p.warnings.iter().any(|w| w.contains("Wand darüber"));
+        assert_eq!(named(&path), grooves, "D{d}, {ledge} mm: {:?}", path.warnings);
+        // Where the corners above were freed, the wall there is cut already.
+        assert!(!named(&run(&s, &[above("Alle Innenecken")], &op).0), "D{d}, {ledge} mm");
+    }
+}
+
+#[test]
+fn rest_machining_frees_corners_on_a_large_sheet_too() {
+    for (length, d) in [(1000.0, 2.0), (2000.0, 3.0)] {
+        for k in 0..4 {
+            let (x, y) = (10.0 + 0.37 * f64::from(k), 10.0 + 0.53 * f64::from(k));
+            let s = block([length, 300.0, 12.0], vec![pocket(rect(x, y, 40.0, 30.0), 12.0, 6.0)]);
+            let op = |more: Value| {
+                let mut p = json!({"picks": floor(25.0, 25.0, 6.0)});
+                more.as_object().unwrap().iter().for_each(|(k, v)| p[k] = v.clone());
+                with("pocket", d, p)
+            };
+            let (path, cuts) = run(&s, &[op(json!({"relief": "Keine"}))], &op(json!({"rest": true})));
+            assert_eq!(path.freed.len(), 4);
+            for corner in [[x, y], [x + 40.0, y], [x + 40.0, y + 30.0], [x, y + 30.0]] {
+                let left = standing(&s, &cuts, corner, 6.0);
+                assert!(left < 0.03, "{length} mm, D{d}, {k}: {left} mm² stand at {corner:?}");
+            }
+        }
+    }
 }
 
 #[test]

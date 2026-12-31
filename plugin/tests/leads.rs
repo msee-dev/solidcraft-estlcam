@@ -52,6 +52,23 @@ fn feeds(path: &job::Path, axis: usize, wall: f64, z: f64) -> (f64, f64) {
 }
 
 #[test]
+fn finishing_in_steps_comes_and_goes_where_nothing_stands() {
+    // Tabs make it go down in steps, and move the start of the lower ones to where it is still whole.
+    let s = open("corners").setup(json!({"stock_side": 5.0}));
+    for start in [json!([]), at([19.414, 70.586], 0.0), at([20.0, 80.0], 0.0), at([100.0, 60.0], 0.0)] {
+        for direction in ["Gegenlauf", "Gleichlauf"] {
+            for (lead, angle) in [(1.0, 90.0), (4.0, 45.0), (4.0, 90.0), (8.0, 45.0)] {
+                for (tabs, down) in [(8, 5.0), (4, 0.0), (8, 0.0), (0, 5.0)] {
+                    let p = json!({"starts": start, "direction": direction, "lead": lead, "tabs": tabs, "finish_down": down, "finish_passes": 3, "offset": 0.2, "finish_stock": 0.5, "lead_out": "Bogen", "lead_out_angle": angle, "through": 1.0, "step_down": 3.0, "tab_width": 6.0, "tab_height": 2.0, "work": job::BOTH});
+                    // It stops at a rapid move through material.
+                    run(&s, &sized("contour", "Schaftfräser", 8.0, p));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_tab_is_made_wherever_its_side_was_picked() {
     // The upper edge of a chamfer lies 2 mm inside the contour.
     let s = open("chamfer").setup(json!({"stock_side": 8.0}));

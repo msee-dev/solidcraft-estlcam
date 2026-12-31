@@ -270,7 +270,8 @@ hinein. Beim Freifräsen fährt der Fräser an der Ecke schräg weiter, bis er i
 
 - Der Fräser schneidet dabei absichtlich etwas in beide Wände. Je kleiner er ist, desto weniger: an einer 90°-Ecke 0,9 mm mit 6 mm Durchmesser,
   0,4 mm mit 3 mm. Bei spitzen Ecken ist es mehr.
-- Dünne Wände neben einer Ecke vorher in der **Simulation** ansehen.
+- Trifft er dabei durch eine dünne Wand oder in die Wand einer Tasche darüber, warnt das Plugin und nennt die Stelle. Die **Automatik** nimmt dann
+  einen kleineren Fräser. Ein Rest ab 0,1 mm Wandstärke gilt als stehen geblieben, dünne Wände also trotzdem in der **Simulation** ansehen.
 - Verrundete Ecken werden nur freigefräst, wenn ihr Radius kleiner ist als der des Fräsers.
 - Tiefe Ecken fräst er in Stufen der normalen Zustellung, auch wenn die Wand in einem Zug geschlichtet wird.
 - Ein Haltesteg in der Ecke bleibt stehen. Mit **Nur schruppen** bleiben die Ecken für das Schlichten.
@@ -501,6 +502,8 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 | gewählte(r) Haltesteg(e) liegen dort … | Der Fräser passt an dieser Stelle nicht hinein. Steg woanders anklicken |
 | gewählte Ecke(n) werden nicht freigefräst … | Der Punkt liegt an keiner Innenecke der gefrästen Wand, der Fräser ist zu groß für die Ecke, oder ihre Rundung ist so groß, dass er ohnehin hineinpasst |
 | Innenecke(n) werden nicht freigefräst: Der Fräser ist dafür zu groß | Der Fräser kommt nicht bis an die Ecke. Kleineren wählen, **Automatisch** macht das von selbst |
+| Freifräsen: … durch eine dünne Wand … | Die Wand neben der Ecke ist dünner als das, was der Fräser dort wegnimmt. Kleineren Fräser wählen oder diese Ecke auslassen (**Gewählte Ecken**) |
+| Freifräsen: … auch in die Wand darüber | Der Absatz über der Tasche ist zu schmal für diesen Fräser. Kleineren wählen oder die obere Tasche ebenfalls freifräsen |
 | Mehrere Setups heißen … | Zwei Setups hätten dieselbe Datei geschrieben. Dateinamen eingeben |
 | … ist zu klein, mindestens 1 | Drehzahl oder Vorschub unter 1 ergibt kein brauchbares Programm |
 | der Fräser passt nicht hinein | Tasche oder Loch ist enger als der Fräser. Kleineren wählen |

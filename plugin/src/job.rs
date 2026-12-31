@@ -302,6 +302,8 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Res
 pub struct Start {
     pub faced: Option<f64>,
     pub stock: Option<Stock>,
+    /// The corners freed so far, and the radius of the cutter that did.
+    pub freed: Vec<(cam::Corner, f64)>,
 }
 
 /// Whether an operation depends on what the ones before have cut.
@@ -325,6 +327,12 @@ pub fn start(s: &Setup, before: &[Value], op: &Value) -> Start {
         run(s, before, true, &mut start);
     } else {
         before.iter().filter(|o| o["on"] != false && o["error"].is_null()).for_each(|o| start.face(s, o));
+        // A wall between two corners may be too thin for both.
+        let frees = |o: &Value| relief(s, &o["p"]).is_ok_and(|r| !matches!(r, cam::Relief::None));
+        if frees(op) {
+            let before: Vec<Value> = before.iter().filter(|o| frees(o)).cloned().collect();
+            run(s, &before, false, &mut start);
+        }
     }
     start
 }
@@ -586,13 +594,25 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
         warnings.push(format!("{} Innenecke(n) werden nicht freigefräst: Der Fräser ist dafür zu groß", out.missed.len()));
     }
     let (left, freed) = (out.left, std::mem::take(&mut out.freed));
+    let (mut through, mut above) = (Vec::new(), Vec::new());
+    for h in cam::harm(&freed, tool.diameter / 2.0, &start.freed, &s.part, bottom) {
+        match h {
+            cam::Harm::Through(p) => through.push(p),
+            cam::Harm::Above(p) => above.push(p),
+        }
+    }
+    for (places, what) in [(through, "schneidet der Fräser neben der Ecke durch eine dünne Wand oder über ihr Ende hinaus"), (above, "schneidet der Fräser auch in die Wand darüber")] {
+        if let Some(p) = places.first() {
+            warnings.push(format!("Freifräsen: An {} Stelle(n), zuerst bei X{:.1} Y{:.1} (Modell), {what}. Ein kleinerer Fräser nimmt weniger weg", places.len(), p[0], p[1]));
+        }
+    }
     let mut moves = std::mem::take(&mut out.moves);
     let cut_before = !moves.is_empty();
     if cut.finishes && !cut.roughs && slotted(&moves, &freed, &stock, tool) {
         warnings.push("hier steht noch volles Material: Zuerst schruppen, sonst schneidet der Fräser in voller Breite".into());
     }
     if flag(p, "rest", false) && !kind.starts_with("adaptive") {
-        moves = crate::adaptive::rest(&moves, &mut stock, tool, s.safe, cut.plunge);
+        moves = crate::adaptive::rest(&moves, &freed, &mut stock, tool, s.safe, cut.plunge);
     }
     if moves.is_empty() && (cut_before || kind.starts_with("adaptive") && warnings.is_empty()) {
         return Err("Es ist kein Material mehr da, das dieser Fräser erreicht. Die Operationen davor haben es schon abgetragen".into());
@@ -682,8 +702,9 @@ fn run(s: &Setup, ops: &[Value], follow: bool, start: &mut Start) -> Vec<(String
     let mut out = Vec::new();
     for (i, op) in active.into_iter().enumerate() {
         let done = plan(s, op, start);
-        if done.is_ok() {
+        if let Ok(path) = &done {
             start.face(s, op);
+            start.freed.extend(path.freed.iter().map(|k| (*k, path.tool.diameter / 2.0)));
         }
         if let (Ok(path), Some(stock), true) = (&done, &mut start.stock, i < last) {
             // Rapid moves into material are reported before the program is written.

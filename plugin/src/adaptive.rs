@@ -752,8 +752,9 @@ impl Ground<'_> {
     }
 }
 
-/// Leaves out of `moves` what cuts nothing any more, and cuts the rest from `stock`.
-pub fn rest(moves: &[crate::cam::Move], stock: &mut Stock, tool: &crate::cam::Tool, safe: f64, plunge: f64) -> Vec<crate::cam::Move> {
+/// Leaves out of `moves` what cuts nothing any more, and cuts the rest from `stock`. Ways into
+/// `freed` corners that are too short for the raster stay.
+pub fn rest(moves: &[crate::cam::Move], freed: &[crate::cam::Corner], stock: &mut Stock, tool: &crate::cam::Tool, safe: f64, plunge: f64) -> Vec<crate::cam::Move> {
     use crate::cam::{arc_seg, Move};
     /// Kept before and after material, and the longest way through air between two cuts.
     const MARGIN: f64 = 1.5;
@@ -825,6 +826,7 @@ pub fn rest(moves: &[crate::cam::Move], stock: &mut Stock, tool: &crate::cam::To
             Move::Arc(_, c, cw, _) => arc_seg(at, to, *c, *cw),
             _ => Seg { a: [at[0], at[1]], b: [to[0], to[1]], bulge: 0.0 },
         };
+        let unseen = freed.iter().any(|k| dist(k.at, k.end) < 1.5 * stock.cell && k.holds(&seg));
         let n = (seg.len() / 1.0_f64.min(r)).ceil().max(1.0) as usize;
         let p = |k: usize| {
             let t = k as f64 / n as f64;
@@ -835,7 +837,7 @@ pub fn rest(moves: &[crate::cam::Move], stock: &mut Stock, tool: &crate::cam::To
             let (a, b) = (p(k), p(k + 1));
             // Under the part there is nothing to know of, so no rapid move goes there.
             let above = stock.highest([a[0], a[1]], r).max(under);
-            let cuts = stock.takes(a, b, r - 0.05, tool.form);
+            let cuts = unseen || stock.takes(a, b, r - 0.05, tool.form);
             stock.sweep(a, b, r, tool.form);
             let length = dist([a[0], a[1]], [b[0], b[1]]).max((a[2] - b[2]).abs());
             run.push(Piece { a, b, of, length, cuts, above });
