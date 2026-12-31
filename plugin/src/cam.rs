@@ -11,7 +11,7 @@ use std::f64::consts::TAU;
 
 /// How much closer than its radius the cutter may run to a wall, so a slot as wide as the cutter
 /// still has a path.
-const FIT: f64 = 0.005;
+pub const FIT: f64 = 0.005;
 /// How far above the material a rapid move down stops.
 pub const CLEAR: f64 = 1.0;
 
@@ -178,12 +178,12 @@ impl<'a> Out<'a> {
             self.push(Move::Rapid([self.at[0], self.at[1], self.c.safe]));
         }
     }
-    /// Gives what was cut since move `first` the feed for finishing.
-    fn refeed(&mut self, first: usize) {
+    /// Gives what was cut since move `first` this feed for finishing.
+    fn refeed(&mut self, first: usize, feed: f64) {
         for m in &mut self.moves[first..] {
             if let Move::Line(_, f) | Move::Arc(_, _, _, f) = m {
                 if *f == self.c.feed {
-                    *f = self.c.finish_feed;
+                    *f = feed;
                 }
             }
         }
@@ -444,14 +444,32 @@ impl Region {
         // No place is further from the walls than half the shorter side.
         let b = self.borders.iter().map(Loop::bbox).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
         let deepest = (b[2] - b[0]).min(b[3] - b[1]) / 2.0;
+        // New corners come up where rings from different borders meet, or a round one closes.
+        let allowed = |ring: &[Loop]| {
+            let turns = ring.iter().flat_map(|l| (0..l.0.len()).map(|i| std::f64::consts::PI - turn(l, i)));
+            1.8 * r * (turns.filter(|a| *a < 2.6).fold(std::f64::consts::PI, f64::min) / 2.0).sin()
+        };
         let mut rings: Vec<Vec<Loop>> = Vec::new();
-        for k in 0..20_000 {
-            let by = r + keep + step * k as f64;
-            let next = if by > deepest { Vec::new() } else { ring(by) };
+        let mut by = r + keep;
+        for _ in 0..20_000 {
+            let mut next = if by > deepest { Vec::new() } else { ring(by) };
+            // No further from the last ring than the cutter gets into them; within its own reach there
+            // is nothing left between two rings, whatever their shape.
+            let before = by - step;
+            let mut wide = step;
+            while !rings.is_empty() && wide > reach && !next.is_empty() {
+                let most = allowed(&next).max(reach);
+                if most > wide - 1e-3 {
+                    break;
+                }
+                wide = most;
+                by = before + wide;
+                next = ring(by);
+            }
             if let Some(last) = rings.last().filter(|_| step > reach) {
                 // Where nothing follows inside a ring, its middle may be out of the cutter's reach.
                 let ends: Vec<Loop> = last.iter().filter(|l| l.area() > 0.0 && !next.iter().any(|n| l.contains(n.0[0].a))).cloned().collect();
-                let mut more = by - step + reach;
+                let mut more = before + reach;
                 while !ends.is_empty() && more < deepest {
                     let inner: Vec<Loop> = ring(more).into_iter().filter(|n| ends.iter().any(|l| l.contains(n.0[0].a))).collect();
                     if inner.is_empty() {
@@ -465,6 +483,7 @@ impl Region {
                 break;
             }
             rings.push(next);
+            by += step;
         }
         let limit = r + keep - 0.02;
         let direct = |a: P2, b: P2| {
@@ -515,33 +534,59 @@ impl Region {
         (inside(&self.borders, c) && wall > keep).then_some((c, wall - keep))
     }
 
-    /// Once along every wall at `z`, with arcs onto and off it.
-    fn finish(&self, out: &mut Out, stock: &mut Stock, keep: f64, from: f64, z: f64, notes: &mut Vec<String>) {
+    /// Once along every wall at `z`, with arcs onto and off it, where the way is longer than `least`.
+    #[allow(clippy::too_many_arguments)]
+    fn finish(&self, out: &mut Out, stock: &mut Stock, keep: f64, least: f64, from: f64, z: f64, notes: &mut Vec<String>) {
         let r = out.c.tool.diameter / 2.0 - FIT + keep;
-        for l in loops(&offsets(&self.shape, r)) {
+        for l in loops(&offsets(&self.shape, r)).into_iter().filter(|l| l.length() > least) {
             let l = if out.c.climb { l } else { l.reversed() };
             let free = |p: P2| self.walls.nearest(p, r - 0.02).is_none() && inside(&self.borders, p);
-            finish(out, stock, &Wall { l, left: out.c.climb, free: &free, tabs: &[], bottom: z, start: None }, from, z, notes);
+            finish(out, stock, &Wall { l, left: out.c.climb, free: &free, tabs: &[], outside: false, bottom: z, start: None }, from, z, notes);
         }
     }
 }
 
 /// Goes along a wall at `z` to finish it; in steps where roughing did not get to, and the cutter
-/// would be buried.
+/// would be buried. What stands in a sharp corner is cut in passing, and tabs are gone over.
 fn finish(out: &mut Out, stock: &mut Stock, w: &Wall, from: f64, z: f64, notes: &mut Vec<String>) {
     let c = out.c;
     let r = c.tool.diameter / 2.0;
     let way = w.l.length();
     let n = (way / 0.5_f64.max(way / 4000.0)).ceil().max(1.0) as usize;
-    let solid = (0..n).map(|k| w.l.along(way * k as f64 / n as f64).0).filter(|p| stock.engaged(*p, r, z) > BURIED);
-    let highest = solid.map(|p| stock.highest(p, (r - 1.5 * stock.cell).max(stock.cell))).fold(f64::MIN, f64::max);
+    let step = way / n as f64;
+    let tabs = tabs_on(&w.l, w, c);
+    let on_tab = |s: f64| z < tabs.top && tabs.spans.iter().any(|t| s > t.0 - stock.cell && s < t.1 + stock.cell);
+    let buried: Vec<bool> = (0..n).map(|k| !on_tab(k as f64 * step) && stock.engaged(w.l.along(k as f64 * step).0, r, z) > BURIED).collect();
+    let mut end = 0.0;
+    let corners: Vec<f64> = (0..w.l.0.len()).filter_map(|i| {
+        end += w.l.0[i].len();
+        // Towards the wall, which is opposite to the arcs.
+        (turn(&w.l, i) * if w.left { 1.0 } else { -1.0 } > 0.3).then_some(end)
+    }).collect();
+    let round = |a: f64, b: f64| { let d = (a - b).abs() % way; d.min(way - d) };
+    let mut highest = f64::MIN;
+    for (first, long) in stretches(&buried) {
+        let long_enough = long as f64 * step > r;
+        for s in (first..first + long).map(|k| (k % n) as f64 * step) {
+            if long_enough || !corners.iter().any(|c| round(s, *c) < r) {
+                highest = highest.max(stock.highest(w.l.along(s).0, (r - 1.5 * stock.cell).max(stock.cell)));
+            }
+        }
+    }
     let depths = if highest > z + 0.02 { passes(highest.min(from), z, c.step_down) } else { vec![z] };
     let first = out.moves.len();
     around(out, stock, w, from, &depths, true, notes);
-    if depths.len() == 1 {
-        out.refeed(first);
-    }
+    // In whole material no faster than otherwise.
+    out.refeed(first, if depths.len() == 1 { c.finish_feed } else { c.finish_feed.min(c.feed) });
     let _ = stock.cut(&c.tool, &out.moves[first..]);
+}
+
+/// Where the runs of `true` around a ring begin, and how long they are.
+fn stretches(ring: &[bool]) -> Vec<(usize, usize)> {
+    let n = ring.len();
+    let starts = (0..n).filter(|&k| ring[k] && !ring[(k + n - 1) % n]);
+    let found: Vec<(usize, usize)> = starts.map(|k| (k, (0..n).take_while(|j| ring[(k + j) % n]).count())).collect();
+    if found.is_empty() && ring.contains(&true) { vec![(0, n)] } else { found }
 }
 
 /// Whether one of the paths is long enough to ramp along it.
@@ -615,6 +660,8 @@ struct Wall<'a> {
     left: bool,
     free: &'a dyn Fn(P2) -> bool,
     tabs: &'a [P2],
+    /// Whether the path goes around the part.
+    outside: bool,
     /// The part's lower side, where tabs stand.
     bottom: f64,
     start: Option<P2>,
@@ -628,22 +675,13 @@ fn around(out: &mut Out, stock: &Stock, w: &Wall, from: f64, depths: &[f64], fin
     let longest = w.l.0.iter().max_by(|a, b| a.len().total_cmp(&b.len())).map(|s| s.at(0.5)).unwrap_or_default();
     let (_, i, t) = w.l.nearest(w.start.unwrap_or(longest));
     let mut l = w.l.started_in(i, t);
-    let mut tabs = tabs_on(&l, w.tabs, c, w.bottom);
-    if (c.on, c.off, c.overlap) == (Way::Auto, Way::Auto, 0.0) {
-        if finishing && tabs.spans.is_empty() {
-            let mut at = from;
-            for z in depths {
-                wall_pass(out, stock, &l, w.left, w.free, at, *z);
-                at = *z;
-            }
-        } else {
-            let track = Track::new(&l, tabs);
-            out.enter(l.0[0].a, from, from);
-            let (mut s, mut at) = (0.0, from);
-            for z in depths {
-                s = track.pass(out, s, at, *z);
-                at = *z;
-            }
+    let mut tabs = tabs_on(&l, w, c);
+    let plain = (c.on, c.off, c.overlap) == (Way::Auto, Way::Auto, 0.0);
+    if plain && finishing && tabs.spans.is_empty() {
+        let mut at = from;
+        for z in depths {
+            wall_pass(out, stock, &l, w.left, w.free, at, *z);
+            at = *z;
         }
         out.retract();
         return;
@@ -662,16 +700,20 @@ fn around(out: &mut Out, stock: &Stock, w: &Wall, from: f64, depths: &[f64], fin
         };
         [at(0.0, c.on, true), at(c.overlap, c.off, false)]
     };
+    // At full depth, finishing has to come and go where roughing has been; the skin aside.
+    let (lowest, wide) = (depths.iter().copied().fold(from, f64::min), c.tool.diameter / 2.0 - c.finish_stock - 0.75 * stock.cell - 0.05);
+    let deep = finishing && depths.len() == 1 && from - lowest > c.step_down + 0.05;
     let fits = |s: &Seg| {
         let n = (s.len() / 0.3).ceil().max(8.0) as usize;
-        (0..=n).all(|k| (w.free)(s.at(k as f64 / n as f64)))
+        (0..=n).map(|k| s.at(k as f64 / n as f64)).all(|p| (w.free)(p) && !(deep && stock.touches(p, p, wide.max(stock.cell), lowest)))
     };
-    // A tab next to the start would be cut by the ways on and off: begin where none is.
+    // A tab at the start would be cut by the way down, on or off: begin where none is.
     let reach = |l: &Loop| {
         let [on, off] = ways(l, 1.0);
         let (t0, t1) = (l.along(0.0).1, l.along(c.overlap).1);
         let far = |s: Option<Seg>, t: P2| s.map_or(0.0, |s| ((s.b[0] - s.a[0]) * t[0] + (s.b[1] - s.a[1]) * t[1]).max(0.0));
-        (far(on, t0), c.overlap + far(off, t1))
+        // A tab over the start is in two parts, and between them is no place either.
+        (far(on, t0).max(0.01), (c.overlap + far(off, t1)).max(0.01))
     };
     let length = l.length();
     let mut room = true;
@@ -687,19 +729,25 @@ fn around(out: &mut Out, stock: &Stock, w: &Wall, from: f64, depths: &[f64], fin
                 }
                 let (_, i, t) = l.nearest(l.along(s).0);
                 l = l.started_in(i, t);
-                tabs = tabs_on(&l, w.tabs, c, w.bottom);
+                tabs = tabs_on(&l, w, c);
             }
             Some(_) => {}
             None => room = false,
         }
     }
+    // Too short for a ramp down on it.
+    let short = |which: usize, s: &Seg| which == 0 && c.ramp.is_finite() && s.len() <= 0.3;
     let pick = |which: usize, way: Way, name: &str, notes: &mut Vec<String>| -> Option<Seg> {
-        ways(&l, 1.0)[which]?;
+        if plain {
+            return None;
+        }
+        let whole = ways(&l, 1.0)[which]?;
         let sizes: &[f64] = if matches!(way, Way::Point(_)) { &[1.0] } else { &[1.0, 0.5, 0.25] };
-        let found = sizes.iter().filter(|_| room).find_map(|k| ways(&l, *k)[which].filter(|s| fits(s)).map(|s| (*k, s)));
+        let found = sizes.iter().filter(|_| room).find_map(|k| ways(&l, *k)[which].filter(|s| fits(s) && !short(which, s)).map(|s| (*k, s)));
         if way != Way::Auto {
             match found {
                 Some((k, _)) if k < 1.0 => notes.push(format!("für die {name} ist wenig Platz, sie ist auf {:.0} % verkürzt", k * 100.0)),
+                None if short(which, &whole) => notes.push(format!("die {name} ist zu kurz für eine Rampe und entfällt")),
                 None => notes.push(format!("für die {name} ist kein Platz, sie entfällt")),
                 _ => {}
             }
@@ -708,20 +756,35 @@ fn around(out: &mut Out, stock: &Stock, w: &Wall, from: f64, depths: &[f64], fin
     };
     let on = pick(0, c.on, "Anfahrt", notes);
     let off = pick(1, c.off, "Abfahrt", notes);
+    // Where tabs are all around, not deeper than they are high.
+    let top = tabs.top;
+    let above = |z: f64| if room { z } else { z.max(top) };
     let track = Track::new(&l, tabs);
     let end = length + c.overlap;
     let Some(on) = on else {
-        out.enter(l.0[0].a, from, from);
+        if let Some(off) = off {
+            // Off the wall at every depth: only there is no more in the way than one step.
+            let mut at = from;
+            for &z in depths {
+                out.enter(l.0[0].a, above(at), above(at));
+                let s = track.pass(out, 0.0, at, z);
+                if s > 1e-6 || c.overlap > 0.0 {
+                    track.run(out, s, if s <= c.overlap { c.overlap } else { end }, z, z, c.feed);
+                }
+                out.seg(&off, z, c.feed);
+                out.retract();
+                at = z;
+            }
+            return;
+        }
+        out.enter(l.0[0].a, above(from), above(from));
         let (mut s, mut at) = (0.0, from);
         for z in depths {
             s = track.pass(out, s, at, *z);
             at = *z;
         }
-        if s > 1e-6 || c.overlap > 0.0 {
+        if c.overlap > 0.0 {
             track.run(out, s, if s <= c.overlap { c.overlap } else { end }, at, at, c.feed);
-        }
-        if let Some(off) = off {
-            out.seg(&off, at, c.feed);
         }
         out.retract();
         return;
@@ -798,7 +861,8 @@ pub fn pocket(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom: 
         let mut at = from;
         for z in c.levels(from, to) {
             for k in (0..c.finish_passes).rev() {
-                region.finish(out, stock, c.wall_stock + c.finish_stock * k as f64, at, z, &mut warnings);
+                // Before the last, no pass that is only a point: the next one has room for a ramp.
+                region.finish(out, stock, c.wall_stock + c.finish_stock * k as f64, if k > 0 { r } else { 0.0 }, at, z, &mut warnings);
             }
             at = z;
         }
@@ -844,7 +908,7 @@ fn walls(out: &mut Out, stock: &mut Stock, region: &Region, keep: f64, from: f64
             }
         } else {
             let free = |p: P2| region.walls.nearest(p, r - FIT + keep - 0.02).is_none() && inside(&region.borders, p);
-            around(out, stock, &Wall { l, left: out.c.climb, free: &free, tabs: &[], bottom: z, start: None }, from, &[z], true, notes);
+            around(out, stock, &Wall { l, left: out.c.climb, free: &free, tabs: &[], outside: false, bottom: z, start: None }, from, &[z], true, notes);
         }
         out.retract();
     }
@@ -895,6 +959,8 @@ pub struct Body<'a> {
     part: &'a Part,
     /// Whether some of it stands over a hollow, such as a dowel hole in an edge.
     hollow: bool,
+    /// Its lower side.
+    bottom: f64,
 }
 
 impl<'a> Body<'a> {
@@ -903,10 +969,12 @@ impl<'a> Body<'a> {
             let area = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
             area < -1e-6 && t.iter().any(|p| p[2] > bottom + 0.01)
         };
-        Body { triangles, part, hollow: triangles.iter().any(down) }
+        Body { triangles, part, hollow: triangles.iter().any(down), bottom }
     }
-    /// Its outlines at a height, straight across the mouth of what lies under material.
+    /// Its outlines at a height, straight across the mouth of what lies under material. Below the
+    /// part they are those of its lower side.
     fn section(&self, z: f64) -> Result<Vec<Loop>, String> {
+        let z = z.max(self.bottom);
         let all = crate::model::section(self.triangles, z)?;
         if !self.hollow {
             return Ok(all);
@@ -1005,24 +1073,32 @@ fn tab_places(edge: &Loop, c: &Cut) -> Vec<P2> {
     (0..count).map(place).collect()
 }
 
-/// The tabs around `places` on a loop near them.
-fn tabs_on(l: &Loop, places: &[P2], c: &Cut, bottom: f64) -> Tabs {
+/// The tabs of a wall on `l`, which is its path from any start.
+fn tabs_on(l: &Loop, w: &Wall, c: &Cut) -> Tabs {
     let (length, half) = (l.length(), (c.tab_width + c.tool.diameter) / 2.0);
     let mut spans = Vec::new();
-    for p in places {
-        let (mut best, mut sum) = ((f64::MAX, 0.0), 0.0);
+    for p in w.tabs {
+        let (mut away, mut sum) = (Vec::new(), 0.0);
         for s in &l.0 {
             let n = (s.len() / 0.2).ceil().max(1.0) as usize;
             for k in 0..n {
                 let t = k as f64 / n as f64;
-                let d = dist(s.at(t), *p);
-                if d < best.0 {
-                    best = (d, sum + t * s.len());
-                }
+                away.push((dist(s.at(t), *p), sum + t * s.len()));
             }
             sum += s.len();
         }
-        let (a, b) = (best.1 - half, best.1 + half);
+        let least = away.iter().map(|a| a.0).fold(f64::MAX, f64::min);
+        // Around a corner a whole arc is equally near: its middle.
+        let near: Vec<bool> = away.iter().map(|a| a.0 < least + 1e-3).collect();
+        let Some((first, long)) = stretches(&near).into_iter().max_by_key(|s| s.1) else { continue };
+        let (start, last) = (away[first].1, away[(first + long - 1) % away.len()].1);
+        let middle = start + (last - start).rem_euclid(length) / 2.0;
+        // In a bend the ends are nearer to each other than along the path.
+        let across = |h: f64| dist(l.along(middle - h).0, l.along(middle + h).0);
+        let most = (2.0 * half).min(length / 4.0).max(half);
+        let mut tries = (0..=40).map(|k| half + (most - half) * k as f64 / 40.0);
+        let half = tries.find(|h| across(*h) >= 2.0 * half - 1e-3).unwrap_or(if w.outside { most } else { half });
+        let (a, b) = (middle.rem_euclid(length) - half, middle.rem_euclid(length) + half);
         spans.push((a.max(0.0), b.min(length)));
         // Over the loop's start.
         if a < 0.0 {
@@ -1032,7 +1108,7 @@ fn tabs_on(l: &Loop, places: &[P2], c: &Cut, bottom: f64) -> Tabs {
             spans.push((0.0, b - length));
         }
     }
-    Tabs { spans, top: bottom + c.tab_height }
+    Tabs { spans, top: w.bottom + c.tab_height }
 }
 
 /// Follows a contour, outside an outline and inside anything else.
@@ -1084,11 +1160,16 @@ pub fn contour(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom:
     let (rough, extra) = if roomy(&rough, r) { (rough, extra) } else { (last.clone(), 0.0) };
     let mine = |all: &[P2]| -> Vec<P2> { all.iter().filter(|p| f.contour.nearest(**p).0 < ON_CONTOUR).copied().collect() };
     let start = mine(&c.starts).first().copied();
-    let spots = mine(&c.tab_spots);
+    // On the part's lower edge, however far beside it they were picked.
+    let spots: Vec<P2> = mine(&c.tab_spots).into_iter().map(|p| { let (_, i, t) = f.contour.nearest(p); f.contour.0[i].at(t) }).collect();
     let picked = !spots.is_empty();
     let places = if !through { vec![] } else if picked { spots } else { tab_places(&f.contour, c) };
     if picked && !through {
         warnings.push("Haltestege gibt es nur an Konturen, die durch das Teil gehen".into());
+    }
+    let lost = places.iter().filter(|p| last.iter().all(|l| l.nearest(**p).0 >= 1.5 * (r + c.wall_stock) + 0.5)).count();
+    if picked && lost > 0 {
+        warnings.push(format!("{lost} gewählte(r) Haltesteg(e) liegen dort, wo der Fräser nicht hinkommt, und fehlen"));
     }
     let along = |out: &mut Out, stock: &mut Stock, paths: &[Loop], keep: f64, from: f64, depths: &[f64], finishing: bool, warnings: &mut Vec<String>| {
         for (k, l) in paths.iter().enumerate() {
@@ -1104,7 +1185,7 @@ pub fn contour(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom:
             // Outside, arcs and part are on opposite sides of the path.
             let left = if outside { l.area() < 0.0 } else { l.area() > 0.0 };
             let free = |p: P2| part.height(p, r + keep - 0.03, c.tool.form, f64::MIN) <= to + 1e-3;
-            let wall = Wall { l: l.clone(), left, free: &free, tabs: &tabs, bottom, start };
+            let wall = Wall { l: l.clone(), left, free: &free, tabs: &tabs, outside, bottom, start };
             if finishing {
                 finish(out, stock, &wall, from, depths[0], warnings);
             } else {
@@ -1122,7 +1203,9 @@ pub fn contour(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom:
         for z in c.levels(from, to) {
             for k in (0..c.finish_passes).rev() {
                 let keep = c.wall_stock + c.finish_stock * k as f64;
-                along(out, stock, &paths(keep), keep, at, &[z], true, &mut warnings);
+                let mut ways = paths(keep);
+                ways.retain(|l| k == 0 || l.length() > r);
+                along(out, stock, &ways, keep, at, &[z], true, &mut warnings);
             }
             at = z;
         }
@@ -1425,7 +1508,11 @@ pub fn check(name: &str, tool: &Tool, moves: &[Move], part: &Part, top: f64, tol
                 Form::Cone { angle, .. } => side * (1.0 + 1.0 / (angle.to_radians() / 2.0).tan()),
             };
             let shrink = if matches!(tool.form, Form::Flat | Form::Bull(_)) { side + inward } else { 0.0 };
-            let floor = part.height(p, (r - shrink).max(0.01), tool.form, f64::MIN);
+            // A flat cutter sits at least as high as any other and is quicker to work out.
+            let mut floor = part.height(p, (r - shrink).max(0.01), Form::Flat, f64::MIN);
+            if floor > z + slack && tool.form != Form::Flat {
+                floor = part.height(p, (r - shrink).max(0.01), tool.form, f64::MIN);
+            }
             if floor > z + slack {
                 return Err(format!("Kollisionsprüfung: \"{name}\" würde bei X{:.2} Y{:.2} Z{z:.2} (Modell) {:.2} mm tief ins Teil schneiden", p[0], p[1], floor - z));
             }

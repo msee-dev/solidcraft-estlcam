@@ -219,6 +219,10 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Res
     if wall_stock < -0.8 * t.diameter / 2.0 {
         return Err(format!("Der Versatz ins Teil darf höchstens {:.2} mm betragen, 80 % des Fräserradius", 0.4 * t.diameter));
     }
+    let finish_stock = if work == TO_SIZE { 0.0 } else { number(p, "finish_stock", 0.3, 0.01, 5.0)? };
+    if finish_stock > t.diameter / 2.0 {
+        return Err(format!("Das Schlichtaufmaß darf höchstens {:.2} mm betragen, den Fräserradius, sonst bleibt neben der Bahn etwas stehen", t.diameter / 2.0));
+    }
     let flat = |key: &str| Ok::<_, String>(points(s, p, key).iter().map(|q| [q[0], q[1]]).collect::<Vec<P2>>());
     let own_down = library::value(tool, &s.material, "step_down").unwrap_or(1.0);
     let mut step_down = own("step_down", 200.0, 1.0)?;
@@ -238,7 +242,7 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Res
         floor_stock: number(p, "floor_stock", 0.0, 0.0, 20.0)?,
         roughs: work != FINISH,
         finishes: work == BOTH || work == FINISH,
-        finish_stock: if work == TO_SIZE { 0.0 } else { number(p, "finish_stock", 0.3, 0.01, 5.0)? },
+        finish_stock,
         finish_passes: number(p, "finish_passes", 1.0, 1.0, 10.0)? as usize,
         finish_feed: Some(number(p, "finish_feed", 0.0, 0.0, 50000.0)?).filter(|v| *v > 0.0).map_or_else(|| own("feed", 50000.0, 1000.0), |v| Ok(v.max(1.0)))?,
         finish_down: Some(number(p, "finish_down", 0.0, 0.0, 200.0)?).filter(|v| *v > 0.0).unwrap_or(f64::INFINITY),
@@ -329,9 +333,14 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             return low;
         }
         let r = tool.diameter / 2.0;
-        let side = if f.kind == Kind::Island { -r } else { r };
-        let along = f.contour.to_pline().parallel_offset(side);
-        let points = along.iter().flat_map(|p| Loop::from_pline(p).points(0.5)).collect::<Vec<P2>>();
+        // The path along the wall; a hole as wide as the cutter has one of no size.
+        let keep = r - cam::FIT + cut.wall_stock;
+        let along = f.contour.to_pline().parallel_offset(if f.kind == Kind::Island { -keep } else { keep });
+        let mut points = along.iter().flat_map(|p| Loop::from_pline(p).points(0.5)).collect::<Vec<P2>>();
+        if points.is_empty() {
+            let b = f.contour.bbox();
+            points.push([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]);
+        }
         let every = (0..points.len()).flat_map(|i| {
             let (a, b) = (points[i], points[(i + 1) % points.len()]);
             let n = (dist(a, b) / 2.0).ceil().max(1.0) as usize;

@@ -158,7 +158,7 @@ Fährt an Wänden entlang: außen herum, in Ausschnitten oder um eine Insel. Daz
 | --- | --- |
 | Anzahl | So viele je Kontur, gleichmäßig verteilt. 0: keine |
 | Stellen | Punkte, Kanten oder Wände anklicken, wo ein Steg stehen soll. An dieser Kontur gilt dann nicht mehr die Anzahl |
-| Breite, Höhe | Maße des Stegs; die Höhe zählt ab der Unterseite des Teils |
+| Breite, Höhe | Maße des Stegs; die Höhe zählt ab der Unterseite des Teils. An Ecken gilt die Breite an der schmalsten Stelle |
 
 Hinter jedem Steg geht der Fräser auf einer Rampe wieder hinunter. Ohne Stege liegt das Teil nach dem
 letzten Durchgang lose, ebenso das Innere eines Ausschnitts. Dann muss beides anders gehalten werden.
@@ -217,12 +217,13 @@ heißt, dass der Fräser dort etwas übersteht; ohne vorheriges Schruppen schnei
 
 | Feld | Bedeutung |
 | --- | --- |
-| Schlichtaufmaß | Was ein Schlichtgang an der Wand abnimmt, voreingestellt 0,3 mm |
+| Schlichtaufmaß | Was ein Schlichtgang an der Wand abnimmt, voreingestellt 0,3 mm, höchstens der Fräserradius |
 | Schlichtgänge | Zahl der Bahnen zur Wand hin. Geschruppt wird entsprechend weiter weg |
 | Schlichtzustellung | Tiefe je Schlichtgang. 0: die volle Tiefe in einem Zug |
 | Schlichtvorschub | Eigener Vorschub zum Schlichten. 0: wie beim Schruppen |
 
-Wo der Schruppgang nicht hinkam, etwa in einem engen Kanal, schlichtet der Fräser in Stufen der normalen Zustellung.
+Wo der Schruppgang nicht hinkam, etwa in einem engen Kanal, schlichtet der Fräser in Stufen der normalen Zustellung,
+dort nie schneller als mit dem normalen Vorschub.
 
 ### 4.11 Manueller Versatz
 
@@ -246,6 +247,8 @@ Fräserradius erlaubt; die Kollisionsprüfung rechnet den Versatz ein.
 
 - **Startpunkt** (nur 2D-Kontur): Punkt, Kante oder Wand anklicken, wo die Bahn beginnt. Leer: Mitte der längsten Seite.
 - **Überlappung**: So weit läuft die Bahn über ihren Anfang hinaus. Das glättet die Stelle, an der sie beginnt.
+- Liegt der Startpunkt an einem Haltesteg, beginnt die Bahn daneben.
+- Eine Anfahrt bis 0,3 mm Länge ist zu kurz für eine Rampe. Sie entfällt, und der Fräser taucht entlang der Wand ein.
 - Reicht der Platz nicht oder steht dort noch Material, wird der Bogen kleiner. Ein Schlichtgang taucht nur dort ein, wo schon geschruppt ist.
 
 ## 5 Restmaterial
@@ -452,6 +455,8 @@ Vor jeder Ausgabe, sonst wird nichts geschrieben:
 | hier steht noch volles Material … | **Nur schlichten** ohne vorheriges Schruppen. Zuerst schruppen oder **Schruppen und schlichten** wählen |
 | gewählte Stelle(n) liegen an keiner Kontur … | Steg oder Startpunkt liegt nicht an der gefrästen Wand. Näher an der Kontur anklicken |
 | Der Versatz ins Teil darf höchstens … | Kleineren Versatz oder größeren Fräser wählen |
+| Das Schlichtaufmaß darf höchstens … | Kleineres Schlichtaufmaß, dafür mehr Schlichtgänge |
+| gewählte(r) Haltesteg(e) liegen dort … | Der Fräser passt an dieser Stelle nicht hinein. Steg woanders anklicken |
 | Mehrere Setups heißen … | Zwei Setups hätten dieselbe Datei geschrieben. Dateinamen eingeben |
 | … ist zu klein, mindestens 1 | Drehzahl oder Vorschub unter 1 ergibt kein brauchbares Programm |
 | der Fräser passt nicht hinein | Tasche oder Loch ist enger als der Fräser. Kleineren wählen |

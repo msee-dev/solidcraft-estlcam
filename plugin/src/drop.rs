@@ -108,7 +108,7 @@ impl Part {
                 if t.top - rise <= z {
                     break;
                 }
-                z = z.max(touch(t, c, r, shape));
+                z = z.max(touch(t, c, r, shape, z));
             }
         };
         // The middle first: what it finds rules out most of the rest.
@@ -125,7 +125,8 @@ impl Part {
     }
 }
 
-fn touch(t: &Tri, c: P2, r: f64, shape: Shape) -> f64 {
+/// `known` is a height already found: what cannot be higher is not worked out.
+fn touch(t: &Tri, c: P2, r: f64, shape: Shape, known: f64) -> f64 {
     let mut z = f64::MIN;
     for k in 0..3 {
         let (a, b) = (t.p[k], t.p[(k + 1) % 3]);
@@ -133,7 +134,7 @@ fn touch(t: &Tri, c: P2, r: f64, shape: Shape) -> f64 {
         if d <= r {
             z = z.max(a[2] - shape.rise(r, d));
         }
-        z = z.max(edge(a, b, c, r, shape));
+        z = z.max(edge(a, b, c, r, shape, known));
     }
     if let Some(n) = t.n {
         // The point where the tool's surface has the triangle's slope.
@@ -165,7 +166,7 @@ fn touch(t: &Tri, c: P2, r: f64, shape: Shape) -> f64 {
 
 /// The tip's height when the tool touches the edge between its ends. The height over the edge is
 /// concave for every shape here, so it has one maximum.
-fn edge(a: [f64; 3], b: [f64; 3], c: P2, r: f64, shape: Shape) -> f64 {
+fn edge(a: [f64; 3], b: [f64; 3], c: P2, r: f64, shape: Shape, known: f64) -> f64 {
     let d = [b[0] - a[0], b[1] - a[1]];
     let l2 = d[0] * d[0] + d[1] * d[1];
     if l2 < 1e-18 {
@@ -187,6 +188,14 @@ fn edge(a: [f64; 3], b: [f64; 3], c: P2, r: f64, shape: Shape) -> f64 {
         let e = (((t - near) * l).powi(2) + off * off).sqrt().min(r);
         a[2] + slope * t - shape.rise(r, e)
     };
+    // The lowest place of the cutter over the highest of the edge: it gets no higher.
+    let nearest = near.clamp(lo, hi);
+    if (a[2] + slope * if slope > 0.0 { hi } else { lo }) - a[2] - slope * nearest + at(nearest) <= known {
+        return f64::MIN;
+    }
+    if slope == 0.0 {
+        return at(nearest);
+    }
     // Steepness along the edge, per unit of length.
     let s = slope / l;
     let best = match shape {
@@ -199,7 +208,7 @@ fn edge(a: [f64; 3], b: [f64; 3], c: P2, r: f64, shape: Shape) -> f64 {
         Shape::Cone { .. } | Shape::Bull(_) => {
             // Narrow down on the maximum.
             let (mut p, mut q) = (lo, hi);
-            for _ in 0..60 {
+            for _ in 0..30 {
                 let (m, n) = (p + (q - p) * 0.382, p + (q - p) * 0.618);
                 if at(m) < at(n) { p = m } else { q = n }
             }

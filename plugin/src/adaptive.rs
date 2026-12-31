@@ -556,7 +556,12 @@ fn follow(out: &mut Out, stock: &mut Stock, ground: &mut Ground, pass: &Pass, fr
             if l < 0.2 || !stock.touches(start, start, r - 0.1, z) {
                 break;
             }
-            start = add(start, slope, -0.5 * ground.g.h / l);
+            let back = add(start, slope, -0.5 * ground.g.h / l);
+            // Right at a wall the field may lead out of the area.
+            if ground.g.sample(ground.depth, back).0 < ground.g.sample(ground.depth, start).0.min(0.0) - 1e-6 {
+                break;
+            }
+            start = back;
         }
         let mut length = 0.0;
         let mut on = 0;
