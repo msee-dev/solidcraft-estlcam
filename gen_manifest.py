@@ -65,9 +65,22 @@ def operation(over=True, down=True):
     f.number("feed", "Vorschub", "mm/min. 0: Wert des Werkzeugs", 0, 0, 50000)
     f.number("plunge", "Eintauchvorschub", "mm/min nach unten. 0: Wert des Werkzeugs", 0, 0, 50000)
     if down:
-        f.number("step_down", "Zustellung", "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs", 0, 0, 200, "mm")
+        f.number("step_down", "Zustellung", "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache", 0, 0, 200, "mm")
     if over:
         f.number("step_over", "Bahnabstand", "Prozent des Durchmessers. 0: Wert des Werkzeugs", 0, 0, 90)
+    return f
+
+
+REST = "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
+
+
+def rest(f):
+    return f.switch("rest", "Nur Restmaterial", REST, False)
+
+
+def adaptive(f):
+    direction(f.section("Durchgänge"))
+    f.number("load", "Optimale Last", "Größte Schnittbreite in Prozent des Durchmessers", 15, 2, 45)
     return f
 
 
@@ -101,6 +114,14 @@ face.number("floor_stock", "Aufmaß Boden", "Bleibt über der Modelloberseite st
 linking(face, lead=False)
 
 pocket = operation().section("Geometrie").pick("picks", "Taschen", "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche", "face", "edge")
+adaptive2d = operation(over=False).section("Geometrie").pick("picks", "Taschen", "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche", "face", "edge")
+adaptive(adaptive2d)
+adaptive2d.number("wall_stock", "Aufmaß Wand", "Bleibt an den Wänden stehen", 0, 0, 20, "mm")
+adaptive2d.number("floor_stock", "Aufmaß Boden", "Bleibt am Boden stehen", 0, 0, 20, "mm")
+adaptive2d.number("through", "Durchfrästiefe", "Bei Durchbrüchen unter das Teil", 0.2, 0, 10, "mm")
+linking(adaptive2d)
+
+rest(pocket)
 direction(pocket.section("Durchgänge"))
 pocket.number("wall_stock", "Aufmaß Wand", "Bleibt an den Wänden stehen", 0, 0, 20, "mm")
 pocket.number("floor_stock", "Aufmaß Boden", "Bleibt am Boden stehen", 0, 0, 20, "mm")
@@ -109,6 +130,7 @@ pocket.number("through", "Durchfrästiefe", "Bei Durchbrüchen unter das Teil", 
 linking(pocket)
 
 contour = operation(over=False).section("Geometrie").pick("picks", "Konturen", "Wände oder untere Kanten. Leer: Außenkontur", "face", "edge")
+rest(contour)
 direction(contour.section("Durchgänge"))
 contour.number("wall_stock", "Aufmaß Wand", "Bleibt an der Wand stehen", 0, 0, 20, "mm")
 finishing(contour)
@@ -130,12 +152,22 @@ chamfer.number("tip", "Spitzenüberstand", "Wie weit die Spitze unter der Fase l
 
 rough = operation().section("Geometrie").choice("area", "Bereich", "Rohteil räumt auch rings um das Teil", "Ganzes Rohteil", "Nur über dem Modell")
 rough.number("bottom", "Unterkante verschieben", "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer", 0, -500, 500, "mm")
+rest(rough)
 direction(rough.section("Durchgänge"))
 rough.number("wall_stock", "Aufmaß Wand", "Bleibt seitlich stehen", 0.5, 0, 20, "mm")
 rough.number("floor_stock", "Aufmaß Boden", "Bleibt nach oben stehen", 0.3, 0, 20, "mm")
 linking(rough, lead=False)
 
+adaptive3d = operation(over=False).section("Geometrie").choice("area", "Bereich", "Rohteil räumt auch rings um das Teil", "Ganzes Rohteil", "Nur über dem Modell")
+adaptive3d.number("bottom", "Unterkante verschieben", "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer", 0, -500, 500, "mm")
+adaptive(adaptive3d)
+adaptive3d.number("fine_down", "Feine Zustellung", "Stufen an Schrägen, von unten nach oben. 0: Zustellung des Werkzeugs", 0, 0, 200, "mm")
+adaptive3d.number("wall_stock", "Aufmaß Wand", "Bleibt seitlich stehen", 0.5, 0, 20, "mm")
+adaptive3d.number("floor_stock", "Aufmaß Boden", "Bleibt nach oben stehen", 0.3, 0, 20, "mm")
+linking(adaptive3d, lead=False)
+
 parallel = operation(down=False).section("Geometrie").choice("area", "Bereich", "Wo geschlichtet wird", "Geneigte Flächen", "Ganzes Modell")
+rest(parallel)
 parallel.section("Durchgänge").number("angle", "Bahnwinkel", "Gegen die X-Achse, in Grad", 0, -180, 180)
 parallel.number("floor_stock", "Aufmaß", "Bleibt nach oben stehen", 0, 0, 20, "mm")
 
@@ -214,10 +246,10 @@ browser = panel(
     "/ops", [("name", "Operation"), ("tool", "Werkzeug"), ("time", "Zeit"), ("state", "Status")], "edit", "multi")
 library = panel(
     "tools", "Werkzeugbibliothek", ["bottom", "right", "left"],
-    [[button("Neu", "tool-new"), button("Aus Katalog", "catalog-open"), button("Bearbeiten", "tool-edit"), button("Materialwerte", "tool-data-open"),
-      button("Duplizieren", "tool-copy"), button("Löschen", "tool-delete"), button("Import CSV", "tool-import"), button("Export CSV", "tool-export")]],
+    [[button("Neu", "tool-new"), button("Aus Katalog", "catalog-open"), button("Bearbeiten", "edit"), button("Materialwerte", "tool-data-open"),
+      button("Duplizieren", "copy"), button("Löschen", "delete"), button("Import CSV", "tool-import"), button("Export CSV", "tool-export")]],
     "/tools", [("number", "Nr."), ("name", "Name"), ("kind", "Typ"), ("diameter", "Ø mm"), ("flutes", "Z"), ("flute_length", "Schneide"), ("rpm", "U/min"), ("feed", "Vorschub"),
-               ("plunge", "Eintauchen"), ("step_down", "Zustellung"), ("used", "Verwendet in")], "tool-edit")
+               ("plunge", "Eintauchen"), ("step_down", "Zustellung"), ("used", "Verwendet in")], "edit")
 library["initially_visible"] = False
 ui = {
     "ui_version": 1,
@@ -226,16 +258,16 @@ ui = {
         "id": "cam", "name": "Fertigen", "icon": "ws_design", "applies_to": ["part", "assembly"],
         "ribbon": [{"name": "Fräsen", "groups": [
             {"name": "Setup", "entries": ["setup"]},
-            {"name": "2D", "entries": ["face", "pocket", "contour", "chamfer"]},
+            {"name": "2D", "entries": ["face", "adaptive2d", "pocket", "contour", "chamfer"]},
             {"name": "Bohren", "entries": ["drill"]},
-            {"name": "3D", "entries": ["rough", "parallel"]},
+            {"name": "3D", "entries": ["adaptive3d", "rough", "parallel"]},
             {"name": "Aktionen", "entries": ["simulate", "post"]},
             {"name": "Verwalten", "entries": ["assign", "tools", "catalog", "tool"]}]}],
         "panels": [["left", ["browser"]]], "builtin_panels": ["browser"], "on_enter": "enter", "on_exit": None}],
 }
 
-forms = [("setup", "Setup", setup, True), ("face", "Planfräsen", face, True), ("pocket", "2D-Tasche", pocket, True), ("contour", "2D-Kontur", contour, True),
-         ("chamfer", "2D-Fase", chamfer, True), ("drill", "Bohren", drill, True), ("rough", "3D-Schruppen", rough, True), ("parallel", "3D-Parallel", parallel, True),
+forms = [("setup", "Setup", setup, True), ("face", "Planfräsen", face, True), ("pocket", "2D-Tasche", pocket, True), ("adaptive2d", "2D-Adaptiv", adaptive2d, True), ("contour", "2D-Kontur", contour, True),
+         ("chamfer", "2D-Fase", chamfer, True), ("drill", "Bohren", drill, True), ("rough", "3D-Schruppen", rough, True), ("adaptive3d", "3D-Adaptiv", adaptive3d, True), ("parallel", "3D-Parallel", parallel, True),
          ("simulate", "Simulation", simulate, True)]
 entries = [entry(n, t, f, hook=h) for n, t, f, h in forms]
 entries += [entry("post", "Postprozessor (Estlcam)", post, "G-Code schreiben", preview=False, hook=True), entry("tool", "Neues Werkzeug", tool, "Speichern", preview=False, hook=True),
@@ -243,8 +275,7 @@ entries += [entry("post", "Postprozessor (Estlcam)", post, "G-Code schreiben", p
             entry("catalog", "Werkzeuge aus dem Katalog", catalog, "Übernehmen", preview=False, hook=True),
             entry("tool-data", "Schnittwerte je Material", tool_data, "Speichern", preview=False, hook=True)]
 actions = [("tool-new", "Neues Werkzeug ..."), ("catalog-open", "Aus Katalog ..."), ("tool-data-open", "Materialwerte ..."), ("assign-open", "Werkzeug zuordnen ..."),
-           ("tools", "Werkzeugbibliothek"), ("tool-edit", "Werkzeug bearbeiten"), ("tool-delete", "Werkzeug löschen"), ("tool-copy", "Werkzeug duplizieren"),
-           ("tool-import", "Werkzeuge importieren"), ("tool-export", "Werkzeuge exportieren"), ("edit", "Bearbeiten"), ("copy", "Duplizieren"),
+           ("tools", "Werkzeugbibliothek"), ("tool-import", "Werkzeuge importieren"), ("tool-export", "Werkzeuge exportieren"), ("edit", "Bearbeiten"), ("copy", "Duplizieren"),
            ("delete", "Löschen"), ("up", "Nach oben"), ("down", "Nach unten"), ("toggle", "Unterdrücken"), ("recalc", "Neu berechnen")]
 entries += [entry(n, t) for n, t in actions] + [entry("enter", "Arbeitsbereich öffnen", effect="read")]
 

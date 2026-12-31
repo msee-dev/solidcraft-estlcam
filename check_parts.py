@@ -77,6 +77,8 @@ jobs = [
     ("plate drilled", "plate", {}, [("drill", {"tool": "9"}), ("pocket", {**MILL, "picks": WALL}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
     ("plate centre", "plate", {"zero": "Modell Mitte", "zero_z": "Unterseite"}, [("pocket", MILL), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
     ("plate roughed and finished", "plate", {}, [("rough", {**MILL, "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {**MILL, "tool": "1"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate adaptive", "plate", {}, [("adaptive2d", {"tool": "1"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate rest", "plate", {}, [("adaptive3d", {"tool": "3", "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {"tool": "1", "rest": True}), ("contour", {**CUTOUT, "rest": True, "picks": BIG_WALL}), ("contour", {**CUTOUT, "rest": True})], (120, 80, 18), plate, SLUG, 6),
     ("upright +X", "upright", {"side": "+X"}, [("pocket", SMALL), ("contour", {**SMALL, "tabs": 0})], (60, 40, 10), upright, [], 3),
     ("two parts", "two", {}, [("pocket", MILL), ("contour", CUTOUT)], (100, 30, 12), two, [], 6),
 ]
@@ -112,7 +114,10 @@ def measure(job):
         wcs = {"zero": "Modell links vorne", "zero_z": "Modell Oberseite", **setup}
         for entry, params in [("tool", LONG), ("setup", wcs), *operations, ("post", {"file": "t"})]:
             args = {"path": str(folder / "plugins/estlcam-cam"), "entry": entry, "approval": seen["approval"], "params": params}
-            done = run("plugin.run", args, "--in", work, "--save", work)["result"]
+            answer = run("plugin.run", args, "--in", work, "--save", work)
+            done, usage = answer["result"], answer["usage"]
+            if usage["running_ms"] > 10_000 or usage["fuel_consumed"] > 5e10:
+                print(f"{name}, {entry}: {usage['running_ms']} ms, {usage['fuel_consumed'] / 1e9:.0f}G fuel")
             if done.get("warnings"):
                 print(f"{name}, {entry}: {done['warnings']}")
         # A long program comes in several files.

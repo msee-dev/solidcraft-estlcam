@@ -22,12 +22,30 @@ Setup → Operationen → Simulation → Postprozessor.
 | Operation | Werkzeuge | Ohne Auswahl |
 | --- | --- | --- |
 | Planfräsen | Planfräser, Schaftfräser, Torusfräser | Aufmaß oben |
+| 2D-Adaptiv | Schaftfräser, Torusfräser | alle Taschen und kleinen Durchbrüche |
 | 2D-Tasche | Schaftfräser, Torusfräser | alle Taschen und kleinen Durchbrüche |
 | 2D-Kontur | Schaftfräser, Torusfräser | Außenkontur, mit Haltestegen |
 | 2D-Fase | V-Fräser, Gravierstichel, Zentrierbohrer | alle Fasen und Senkungen |
 | Bohren, Zentrieren | Bohrer; Zentrierbohrer, V-Fräser | Löcher mit dem Durchmesser des Bohrers |
+| 3D-Adaptiv | Schaftfräser, Torusfräser | ganzes Rohteil |
 | 3D-Schruppen | Schaftfräser, Torusfräser | ganzes Rohteil |
 | 3D-Parallel | Kugelfräser, Torusfräser | geneigte Flächen |
+
+## Adaptives Räumen
+
+2D-Adaptiv und 3D-Adaptiv schälen das Material in schmalen, tiefen Schnitten.
+
+- **Optimale Last**: Schnittbreite in Prozent des Durchmessers, voreingestellt 15 %.
+- **Zustellung** 0 nimmt das Dreifache des Werkzeugwerts, höchstens die Schneidenlänge.
+- Hinein geht es über schon freies Material, sonst über eine Helix. Wo die Last in engen Ecken doch steigt, sinkt der Vorschub.
+- 2D-Adaptiv fährt am Ende jeder Tiefe die Wand auf Maß. 3D-Adaptiv lässt das Aufmaß stehen und fräst Schrägen in Stufen
+  (**Feine Zustellung**) von unten nach oben.
+
+## Restmaterial
+
+**Nur Restmaterial** gibt es bei 2D-Tasche, 2D-Kontur, 3D-Schruppen und 3D-Parallel. Das Plugin simuliert, was die früheren
+Operationen des Setups stehen lassen, und behält nur Bahnen, die davon noch etwas abtragen. Die Adaptiv-Operationen rechnen immer
+so. Ändert sich eine frühere Operation, die Reihenfolge oder ein Werkzeug, werden die späteren neu berechnet.
 
 ## Werkzeugbibliothek
 
@@ -59,7 +77,11 @@ Nur G00 bis G03, M03, M05 und M06; ein Befehl je Zeile, absolute Koordinaten in 
 ## Grenzen
 
 - Nicht in Estlcam selbst und nicht an einer Maschine erprobt. Das erste Programm in der Luft fahren.
-- Es fehlen: adaptives Räumen, Restmaterialbearbeitung, 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift,
+- Adaptiv hält die Last nicht überall ein: Beim Anschnitt und in engen Ecken ist sie kurz höher.
+- Ein adaptiver Fräsweg darf höchstens 900 m lang sein, weil SolidCraft ein Plugin nach 30 Sekunden beendet. Mehrere sehr lange
+  Operationen, die aufeinander aufbauen, können die Zeit ebenfalls überschreiten.
+- Restmaterial wird auf einem Raster ab 0,25 mm erkannt, bei großen Rohteilen gröber. Dünnere Reste als 0,05 mm zählen nicht.
+- Es fehlen: 3D-Kontur (Z-Ebenen), Gewindefräsen, Gravieren von Linien und Schrift,
   4./5. Achse.
 - Alle Körper eines Setups müssen gleich dick sein und auf einer Höhe liegen.
 - Die Automatik wählt nur nach Geometrie, nicht nach Laufzeit.
@@ -75,4 +97,5 @@ python3 check_parts.py <solidcraft-cli>      # braucht numpy
 ```
 
 `check_parts.py` installiert das Zip, fräst Testteile in SolidCraft und vergleicht das Ergebnis des G-Codes mit einem unabhängigen
-Simulator. Formulare und Panels stehen in `gen_manifest.py`, die Rechnung in `plugin/src/cam.rs`, der Dialekt in `plugin/src/post.rs`.
+Simulator. Formulare und Panels stehen in `gen_manifest.py`, die Rechnung in `plugin/src/cam.rs` und
+`plugin/src/adaptive.rs`, der Dialekt in `plugin/src/post.rs`.

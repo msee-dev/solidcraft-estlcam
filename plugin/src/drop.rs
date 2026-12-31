@@ -166,7 +166,7 @@ fn edge(a: [f64; 3], b: [f64; 3], c: P2, r: f64, shape: Shape) -> f64 {
     let slope = b[2] - a[2];
     let l = l2.sqrt();
     let at = |t: f64| {
-        let e = ((t - near) * l).hypot(off).min(r);
+        let e = (((t - near) * l).powi(2) + off * off).sqrt().min(r);
         a[2] + slope * t - shape.rise(r, e)
     };
     // Steepness along the edge, per unit of length.

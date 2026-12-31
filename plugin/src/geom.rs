@@ -12,7 +12,9 @@ pub fn add(a: P2, b: P2, k: f64) -> P2 {
     [a[0] + b[0] * k, a[1] + b[1] * k]
 }
 pub fn dist(a: P2, b: P2) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    // Not `hypot`: WebAssembly has an instruction for this one only.
+    let (x, y) = (a[0] - b[0], a[1] - b[1]);
+    (x * x + y * y).sqrt()
 }
 
 /// One segment: a line (bulge 0) or an arc of at most 180 degrees (bulge = tan(sweep / 4),

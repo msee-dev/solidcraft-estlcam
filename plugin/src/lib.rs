@@ -1,5 +1,6 @@
 //! CAM for Estlcam inside SolidCraft: setups, operations, simulation and G-code.
 
+pub mod adaptive;
 pub mod app;
 pub mod cam;
 pub mod drop;

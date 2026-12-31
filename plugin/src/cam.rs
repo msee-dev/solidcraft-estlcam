@@ -3,6 +3,7 @@
 use crate::drop::{Part, Shape as Form};
 use crate::geom::*;
 use crate::model::{Chamfer, Feature, Kind};
+use crate::sim::Stock;
 use cavalier_contours::polyline::{PlineSource, PlineSourceMut, PlineVertex, Polyline};
 use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
 use std::collections::HashMap;
@@ -11,7 +12,7 @@ use std::collections::HashMap;
 /// still has a path.
 const FIT: f64 = 0.005;
 /// How far above the material a rapid move down stops.
-const CLEAR: f64 = 1.0;
+pub const CLEAR: f64 = 1.0;
 
 #[derive(Clone, Debug)]
 pub struct Tool {
@@ -37,6 +38,9 @@ pub struct Cut {
     pub step_down: f64,
     pub step_over: f64,
     pub climb: bool,
+    /// Adaptive clearing: the widest cut, and the step down where a cut is wide anyway.
+    pub load: f64,
+    pub slot_down: f64,
     /// Left on walls and on floors.
     pub wall_stock: f64,
     pub floor_stock: f64,
@@ -94,14 +98,14 @@ impl<'a> Out<'a> {
     pub fn new(c: &'a Cut, at: P2) -> Out<'a> {
         Out { c, at: [at[0], at[1], c.safe], moves: Vec::new() }
     }
-    fn push(&mut self, m: Move) {
+    pub fn push(&mut self, m: Move) {
         self.at = m.to();
         self.moves.push(m);
     }
     fn here(&self) -> P2 {
         [self.at[0], self.at[1]]
     }
-    fn line(&mut self, p: P2, z: f64, feed: f64) {
+    pub fn line(&mut self, p: P2, z: f64, feed: f64) {
         if dist(p, self.here()) > 1e-6 || (z - self.at[2]).abs() > 1e-6 {
             self.push(Move::Line([p[0], p[1], z], feed));
         }
@@ -113,13 +117,13 @@ impl<'a> Out<'a> {
             self.line(s.b, z, feed);
         }
     }
-    fn retract(&mut self) {
+    pub fn retract(&mut self) {
         if self.at[2] < self.c.safe - 1e-9 {
             self.push(Move::Rapid([self.at[0], self.at[1], self.c.safe]));
         }
     }
     /// Over `p` at the safe height, then down to `z`; from just above `from` at the feed.
-    fn enter(&mut self, p: P2, from: f64, z: f64) {
+    pub fn enter(&mut self, p: P2, from: f64, z: f64) {
         self.retract();
         self.push(Move::Rapid([p[0], p[1], self.c.safe]));
         let near = (from + CLEAR).min(self.c.safe);
@@ -446,6 +450,113 @@ pub fn pocket(out: &mut Out, f: &Feature, from: f64, bottom: f64) -> Result<Vec<
     Ok(warnings)
 }
 
+/// What adaptive clearing leaves for the pass along the wall.
+const SKIN: f64 = 0.2;
+
+/// Once along every wall. Where the cutter is buried, in several passes.
+fn walls(out: &mut Out, stock: &mut Stock, region: &Region, keep: f64, from: f64, z: f64) {
+    let r = out.c.tool.diameter / 2.0;
+    for l in loops(&offsets(&region.shape, r - FIT + keep)) {
+        let p = l.points(0.05);
+        let next = |i: usize| p[(i + 1) % p.len()];
+        if !(0..p.len()).any(|i| stock.touches(p[i], next(i), r - 0.05, z)) {
+            continue;
+        }
+        let mut buried = false;
+        for i in 0..p.len() {
+            let n = (dist(p[i], next(i)) / 1.0_f64.min(r)).ceil().max(1.0) as usize;
+            for k in 0..n {
+                let q = |k: usize| add(p[i], sub(next(i), p[i]), k as f64 / n as f64);
+                buried |= stock.engaged(q(k + 1), r, z) > 2.3;
+                stock.slot(q(k), q(k + 1), r, z);
+            }
+        }
+        let l = if out.c.climb { l } else { l.reversed() };
+        if buried {
+            let l = l.started_near(out.here());
+            let track = Track::new(&l, Tabs::default());
+            out.enter(l.0[0].a, from, from);
+            let (mut s, mut z0) = (0.0, from);
+            for z in passes(from, z, out.c.slot_down) {
+                s = track.pass(out, s, z0, z);
+                z0 = z;
+            }
+        } else {
+            let free = |p: P2| region.walls.nearest(p, r - FIT + keep - 0.02).is_none() && inside(&region.borders, p);
+            wall_pass(out, &l, out.c.climb, &free, from, z);
+        }
+        out.retract();
+    }
+}
+
+/// Clears a pocket or a cut-out adaptively: with a narrow cut, but deep. `stock` is what stands.
+pub fn adaptive_pocket(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom: f64, open_by: f64) -> Result<Vec<String>, String> {
+    let c = out.c;
+    let to = if f.kind == Kind::Cutout { bottom - c.through } else { f.to + c.floor_stock };
+    if to >= from - 1e-6 {
+        return Ok(vec![]);
+    }
+    let r = c.tool.diameter / 2.0 - FIT;
+    let least = c.tool.diameter / 2.0 + 0.5;
+    let contour = run_out(&f.contour, &f.open, open_by.max(least)).or_else(|| run_out(&f.contour, &f.open, least)).ok_or("eine zum Rand offene Tasche ist zu verwinkelt")?;
+    let mut borders = vec![contour];
+    borders.extend(f.islands.iter().map(Loop::reversed));
+    let corners: f64 = borders.iter().map(|b| corner_rest(b, r)).sum();
+    let region = Region::new(borders, c.tool.diameter / 2.0 + c.wall_stock + SKIN);
+    let first = offsets(&region.shape, r + c.wall_stock);
+    if loops(&first).is_empty() {
+        return Err("der Fräser passt nicht hinein".into());
+    }
+    let mut warnings = Vec::new();
+    if c.wall_stock == 0.0 {
+        let whole = area(&region.shape);
+        let rest = whole - area(&offsets(&first, -r)) - corners;
+        if rest > (whole * 0.002).max(0.5) {
+            warnings.push(format!("der Fräser kommt nicht in alle Engstellen, etwa {rest:.0} mm² bleiben stehen"));
+        }
+    }
+    let mut at = from;
+    for z in passes(from, to, c.step_down) {
+        crate::adaptive::clear(out, stock, &region.borders, c.wall_stock + SKIN, at, z, c.load)?;
+        walls(out, stock, &region, c.wall_stock, at, z);
+        at = z;
+    }
+    out.retract();
+    Ok(warnings)
+}
+
+/// Roughs a part adaptively. After each deep step, slopes are cut in steps of `slot_down` on the
+/// way up.
+pub fn adaptive_rough(out: &mut Out, stock: &mut Stock, triangles: &[[[f64; 3]; 3]], border: &Loop, around: bool, from: f64, to: f64, floors: &[f64]) -> Result<Vec<String>, String> {
+    let c = out.c;
+    // Room beside the sheet, to come in from outside.
+    let border = if around { run_out(border, &vec![true; border.0.len()], c.tool.diameter + 1.0).ok_or("Rohteil nicht lesbar")? } else { border.clone() };
+    let mut stops: Vec<f64> = floors.iter().map(|f| f + c.floor_stock).filter(|f| *f < from - 1e-3 && *f > to + 1e-3).collect();
+    stops.push(to);
+    stops.sort_by(|a, b| b.total_cmp(a));
+    stops.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+    let mut at = from;
+    let mut tight = 0;
+    for stop in stops {
+        for z in passes(at, stop, c.step_down) {
+            let mut last = f64::NAN;
+            for level in std::iter::once(z).chain(passes(at, z, c.slot_down).into_iter().rev().skip(1)) {
+                let mut borders = vec![border.clone()];
+                borders.extend(crate::model::section(triangles, level - c.floor_stock)?.iter().map(Loop::reversed));
+                let size: f64 = borders.iter().map(Loop::area).sum();
+                if (size - last).abs() < 0.5 {
+                    continue;
+                }
+                last = size;
+                tight += crate::adaptive::clear(out, stock, &borders, c.wall_stock + 0.05, at, level, c.load)?.tight;
+            }
+            at = z;
+        }
+    }
+    out.retract();
+    Ok(if tight > 0 { vec!["Engstellen sind für diesen Fräser zu schmal und bleiben stehen".into()] } else { vec![] })
+}
+
 /// Clears everything above `to` inside `border`.
 pub fn face(out: &mut Out, border: Loop, from: f64, to: f64) {
     let grown = run_out(&border, &vec![true; border.0.len()], out.c.step_over.max(0.5)).unwrap_or(border);
@@ -758,7 +869,7 @@ pub fn parallel(out: &mut Out, part: &Part, box_: [f64; 4], angle: f64, wanted: 
 }
 
 /// Leaves out points within `tol` of the line past them.
-fn simplify(p: &[[f64; 3]], tol: f64) -> Vec<[f64; 3]> {
+pub fn simplify(p: &[[f64; 3]], tol: f64) -> Vec<[f64; 3]> {
     let mut out = vec![p[0]];
     let mut from = 0;
     while from + 1 < p.len() {
@@ -790,14 +901,14 @@ fn simplify(p: &[[f64; 3]], tol: f64) -> Vec<[f64; 3]> {
 }
 
 /// Edges in square cells, to find those near a point.
-struct Grid {
+pub struct Grid {
     cell: f64,
     edges: Vec<(P2, P2)>,
     cells: HashMap<(i32, i32), Vec<u32>>,
 }
 
 impl Grid {
-    fn new(edges: impl Iterator<Item = (P2, P2)>, reach: f64) -> Grid {
+    pub fn new(edges: impl Iterator<Item = (P2, P2)>, reach: f64) -> Grid {
         let mut g = Grid { cell: reach.max(4.0), edges: edges.collect(), cells: HashMap::new() };
         for (i, (a, b)) in g.edges.iter().enumerate() {
             let c = |v: f64| (v / g.cell).floor() as i32;
@@ -814,7 +925,7 @@ impl Grid {
         g
     }
     /// The distance to the nearest edge, if it is below `limit` (at most the grid's reach).
-    fn nearest(&self, p: P2, limit: f64) -> Option<f64> {
+    pub fn nearest(&self, p: P2, limit: f64) -> Option<f64> {
         let key = ((p[0] / self.cell).floor() as i32, (p[1] / self.cell).floor() as i32);
         let near = self.cells.get(&key)?.iter().map(|&i| &self.edges[i as usize]);
         let d = near.map(|e| point_seg(p, e.0, e.1)).fold(f64::MAX, f64::min);

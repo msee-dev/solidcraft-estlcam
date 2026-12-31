@@ -210,7 +210,7 @@
        "maximum": 200,
        "unit": "mm",
        "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs"
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
       },
       "step_over": {
        "type": "number",
@@ -323,7 +323,7 @@
        "maximum": 200,
        "unit": "mm",
        "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs"
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
       },
       "step_over": {
        "type": "number",
@@ -345,6 +345,12 @@
        "title": "Taschen",
        "description": "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche",
        "x-solidcraft-section": "Geometrie"
+      },
+      "rest": {
+       "type": "boolean",
+       "default": false,
+       "title": "Nur Restmaterial",
+       "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
       },
       "direction": {
        "type": "string",
@@ -429,6 +435,159 @@
     "slots": []
    },
    {
+    "name": "adaptive2d",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Werkzeugbibliothek"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu die Operation gehört"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: Name der Operation"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Werkzeugs",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
+       "x-solidcraft-section-open": false
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Werkzeugs"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "step_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
+      },
+      "picks": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "face",
+         "edge"
+        ]
+       },
+       "title": "Taschen",
+       "description": "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche",
+       "x-solidcraft-section": "Geometrie"
+      },
+      "direction": {
+       "type": "string",
+       "enum": [
+        "Gleichlauf",
+        "Gegenlauf"
+       ],
+       "default": "Gleichlauf",
+       "title": "Fräsrichtung",
+       "description": "Für eine rechtsdrehende Spindel",
+       "x-solidcraft-section": "Durchgänge"
+      },
+      "load": {
+       "type": "number",
+       "default": 15,
+       "minimum": 2,
+       "maximum": 45,
+       "title": "Optimale Last",
+       "description": "Größte Schnittbreite in Prozent des Durchmessers"
+      },
+      "wall_stock": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Wand",
+       "description": "Bleibt an den Wänden stehen"
+      },
+      "floor_stock": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Boden",
+       "description": "Bleibt am Boden stehen"
+      },
+      "through": {
+       "type": "number",
+       "default": 0.2,
+       "minimum": 0,
+       "maximum": 10,
+       "unit": "mm",
+       "title": "Durchfrästiefe",
+       "description": "Bei Durchbrüchen unter das Teil"
+      },
+      "ramp": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.5,
+       "maximum": 45,
+       "title": "Rampenwinkel",
+       "description": "Beim Eintauchen, in Grad",
+       "x-solidcraft-section": "Verknüpfung",
+       "x-solidcraft-section-open": false
+      },
+      "lead": {
+       "type": "number",
+       "default": 1,
+       "minimum": 0,
+       "maximum": 50,
+       "unit": "mm",
+       "title": "An- und Abfahrradius",
+       "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
+      }
+     },
+     "title": "2D-Adaptiv"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
     "name": "contour",
     "effect": "edit",
     "input_schema": {
@@ -495,7 +654,7 @@
        "maximum": 200,
        "unit": "mm",
        "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs"
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
       },
       "picks": {
        "type": "array",
@@ -509,6 +668,12 @@
        "title": "Konturen",
        "description": "Wände oder untere Kanten. Leer: Außenkontur",
        "x-solidcraft-section": "Geometrie"
+      },
+      "rest": {
+       "type": "boolean",
+       "default": false,
+       "title": "Nur Restmaterial",
+       "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
       },
       "direction": {
        "type": "string",
@@ -905,7 +1070,7 @@
        "maximum": 200,
        "unit": "mm",
        "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs"
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
       },
       "step_over": {
        "type": "number",
@@ -934,6 +1099,12 @@
        "unit": "mm",
        "title": "Unterkante verschieben",
        "description": "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer"
+      },
+      "rest": {
+       "type": "boolean",
+       "default": false,
+       "title": "Nur Restmaterial",
+       "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
       },
       "direction": {
        "type": "string",
@@ -976,6 +1147,157 @@
       }
      },
      "title": "3D-Schruppen"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "adaptive3d",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt",
+       "x-solidcraft-section": "Werkzeug"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Werkzeug",
+       "description": "Aus der Werkzeugbibliothek"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu die Operation gehört"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: Name der Operation"
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Werkzeugs",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
+       "x-solidcraft-section-open": false
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Werkzeugs"
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+      },
+      "step_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
+      },
+      "area": {
+       "type": "string",
+       "enum": [
+        "Ganzes Rohteil",
+        "Nur über dem Modell"
+       ],
+       "default": "Ganzes Rohteil",
+       "title": "Bereich",
+       "description": "Rohteil räumt auch rings um das Teil",
+       "x-solidcraft-section": "Geometrie"
+      },
+      "bottom": {
+       "type": "number",
+       "default": 0,
+       "minimum": -500,
+       "maximum": 500,
+       "unit": "mm",
+       "title": "Unterkante verschieben",
+       "description": "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer"
+      },
+      "direction": {
+       "type": "string",
+       "enum": [
+        "Gleichlauf",
+        "Gegenlauf"
+       ],
+       "default": "Gleichlauf",
+       "title": "Fräsrichtung",
+       "description": "Für eine rechtsdrehende Spindel",
+       "x-solidcraft-section": "Durchgänge"
+      },
+      "load": {
+       "type": "number",
+       "default": 15,
+       "minimum": 2,
+       "maximum": 45,
+       "title": "Optimale Last",
+       "description": "Größte Schnittbreite in Prozent des Durchmessers"
+      },
+      "fine_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Feine Zustellung",
+       "description": "Stufen an Schrägen, von unten nach oben. 0: Zustellung des Werkzeugs"
+      },
+      "wall_stock": {
+       "type": "number",
+       "default": 0.5,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Wand",
+       "description": "Bleibt seitlich stehen"
+      },
+      "floor_stock": {
+       "type": "number",
+       "default": 0.3,
+       "minimum": 0,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Aufmaß Boden",
+       "description": "Bleibt nach oben stehen"
+      },
+      "ramp": {
+       "type": "number",
+       "default": 3,
+       "minimum": 0.5,
+       "maximum": 45,
+       "title": "Rampenwinkel",
+       "description": "Beim Eintauchen, in Grad",
+       "x-solidcraft-section": "Verknüpfung",
+       "x-solidcraft-section-open": false
+      }
+     },
+     "title": "3D-Adaptiv"
     },
     "dialog_hook": true,
     "slots": []
@@ -1058,6 +1380,12 @@
        "title": "Bereich",
        "description": "Wo geschlichtet wird",
        "x-solidcraft-section": "Geometrie"
+      },
+      "rest": {
+       "type": "boolean",
+       "default": false,
+       "title": "Nur Restmaterial",
+       "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
       },
       "angle": {
        "type": "number",
@@ -1594,36 +1922,6 @@
     "slots": []
    },
    {
-    "name": "tool-edit",
-    "effect": "edit",
-    "input_schema": {
-     "type": "object",
-     "properties": {},
-     "title": "Werkzeug bearbeiten"
-    },
-    "slots": []
-   },
-   {
-    "name": "tool-delete",
-    "effect": "edit",
-    "input_schema": {
-     "type": "object",
-     "properties": {},
-     "title": "Werkzeug löschen"
-    },
-    "slots": []
-   },
-   {
-    "name": "tool-copy",
-    "effect": "edit",
-    "input_schema": {
-     "type": "object",
-     "properties": {},
-     "title": "Werkzeug duplizieren"
-    },
-    "slots": []
-   },
-   {
     "name": "tool-import",
     "effect": "edit",
     "input_schema": {
@@ -1901,7 +2199,7 @@
           {
            "label": "Bearbeiten",
            "icon": null,
-           "entry": "tool-edit"
+           "entry": "edit"
           },
           {
            "label": "Materialwerte",
@@ -1911,12 +2209,12 @@
           {
            "label": "Duplizieren",
            "icon": null,
-           "entry": "tool-copy"
+           "entry": "copy"
           },
           {
            "label": "Löschen",
            "icon": null,
-           "entry": "tool-delete"
+           "entry": "delete"
           },
           {
            "label": "Import CSV",
@@ -1995,7 +2293,7 @@
           ],
           "select": "single",
           "on_select": null,
-          "on_edit": "tool-edit"
+          "on_edit": "edit"
          }
         }
        }
@@ -2027,6 +2325,7 @@
          "name": "2D",
          "entries": [
           "face",
+          "adaptive2d",
           "pocket",
           "contour",
           "chamfer"
@@ -2041,6 +2340,7 @@
         {
          "name": "3D",
          "entries": [
+          "adaptive3d",
           "rough",
           "parallel"
          ]

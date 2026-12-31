@@ -32,6 +32,7 @@ impl Mesh {
 }
 
 /// The height the cutters leave in every cell of a sheet.
+#[derive(Clone)]
 pub struct Stock {
     pub origin: P2,
     pub cell: f64,
@@ -53,7 +54,65 @@ impl Stock {
     pub fn center(&self, i: usize, j: usize) -> P2 {
         [self.origin[0] + (i as f64 + 0.5) * self.cell, self.origin[1] + (j as f64 + 0.5) * self.cell]
     }
-    fn sweep(&mut self, a: [f64; 3], b: [f64; 3], r: f64, shape: Shape) {
+    fn cells(&self, lo: P2, hi: P2) -> impl Iterator<Item = (usize, P2)> + '_ {
+        let index = |v: f64, k: usize, max: usize| (((v - self.origin[k]) / self.cell).max(0.0) as usize).min(max);
+        let (i0, i1) = (index(lo[0], 0, self.nx), index(hi[0] + self.cell, 0, self.nx));
+        let (j0, j1) = (index(lo[1], 1, self.ny), index(hi[1] + self.cell, 1, self.ny));
+        (j0..j1).flat_map(move |j| (i0..i1).map(move |i| (j * self.nx + i, self.center(i, j))))
+    }
+    /// Whether material stands above `z` at a point. Below the part there is none to care for.
+    pub fn stands(&self, p: P2, z: f64) -> bool {
+        let (x, y) = ((p[0] - self.origin[0]) / self.cell, (p[1] - self.origin[1]) / self.cell);
+        x >= 0.0 && y >= 0.0 && (x as usize) < self.nx && (y as usize) < self.ny && self.heights[y as usize * self.nx + x as usize] > z.max(self.bottom) + 0.02
+    }
+    /// Whether a flat cutter would cut something on its way from `a` to `b`.
+    pub fn touches(&self, a: P2, b: P2, r: f64, z: f64) -> bool {
+        let floor = z.max(self.bottom) + 0.02;
+        let index = |v: f64, k: usize, max: usize| (((v - self.origin[k]) / self.cell).max(0.0) as usize).min(max);
+        let (j0, j1) = (index(a[1].min(b[1]) - r, 1, self.ny), index(a[1].max(b[1]) + r + self.cell, 1, self.ny));
+        let rise = b[1] - a[1];
+        (j0..j1).any(|j| {
+            // The part of the way that is near this row.
+            let y = self.center(0, j)[1] - a[1];
+            let (t0, t1) = if rise.abs() < 1e-9 { (0.0, 1.0) } else { (((y - r) / rise).clamp(0.0, 1.0), ((y + r) / rise).clamp(0.0, 1.0)) };
+            let (x0, x1) = (a[0] + (b[0] - a[0]) * t0, a[0] + (b[0] - a[0]) * t1);
+            let (i0, i1) = (index(x0.min(x1) - r, 0, self.nx), index(x0.max(x1) + r + self.cell, 0, self.nx));
+            let row = &self.heights[j * self.nx + i0..j * self.nx + i1.max(i0)];
+            row.iter().enumerate().any(|(i, height)| *height > floor && point_seg(self.center(i0 + i, j), a, b) <= r)
+        })
+    }
+    /// The same for any cutter and sloping moves, leaving out what is thinner than 0.05 mm.
+    pub fn takes(&self, a: [f64; 3], b: [f64; 3], r: f64, shape: Shape) -> bool {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let l2 = d[0] * d[0] + d[1] * d[1];
+        self.cells([a[0].min(b[0]) - r, a[1].min(b[1]) - r], [a[0].max(b[0]) + r, a[1].max(b[1]) + r]).any(|(k, p)| {
+            let t = if l2 < 1e-12 { 1.0 } else { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) };
+            let away = dist(p, [a[0] + d[0] * t, a[1] + d[1] * t]);
+            let z = if l2 < 1e-12 { a[2].min(b[2]) } else { a[2] + (b[2] - a[2]) * t };
+            away <= r && self.heights[k] > (z + shape.rise(r, away)).max(self.bottom) + 0.05
+        })
+    }
+    /// The highest material under a cutter.
+    pub fn highest(&self, c: P2, r: f64) -> f64 {
+        let under = self.cells([c[0] - r, c[1] - r], [c[0] + r, c[1] + r]).filter(|(_, p)| dist(*p, c) <= r);
+        under.map(|(k, _)| self.heights[k]).fold(f64::MIN, f64::max)
+    }
+    /// The angle of a flat cutter's rim that is in material.
+    pub fn engaged(&self, c: P2, r: f64, z: f64) -> f64 {
+        const N: usize = 72;
+        static RIM: std::sync::OnceLock<Vec<(f64, f64)>> = std::sync::OnceLock::new();
+        let points = RIM.get_or_init(|| (0..N).map(|k| (k as f64 / N as f64 * std::f64::consts::TAU).sin_cos()).collect());
+        let rim = r - 0.5 * self.cell;
+        points.iter().filter(|(s, k)| self.stands([c[0] + rim * k, c[1] + rim * s], z)).count() as f64 / N as f64 * std::f64::consts::TAU
+    }
+    /// Cuts a level slot, and a round hole.
+    pub fn slot(&mut self, a: P2, b: P2, r: f64, z: f64) {
+        self.sweep([a[0], a[1], z], [b[0], b[1], z], r, Shape::Flat);
+    }
+    pub fn disc(&mut self, c: P2, r: f64, z: f64) {
+        self.slot(c, c, r, z);
+    }
+    pub fn sweep(&mut self, a: [f64; 3], b: [f64; 3], r: f64, shape: Shape) {
         let index = |v: f64, k: usize, max: usize| (((v - self.origin[k]) / self.cell).max(0.0) as usize).min(max);
         let (i0, i1) = (index(a[0].min(b[0]) - r, 0, self.nx), index(a[0].max(b[0]) + r + self.cell, 0, self.nx));
         let (j0, j1) = (index(a[1].min(b[1]) - r, 1, self.ny), index(a[1].max(b[1]) + r + self.cell, 1, self.ny));
@@ -67,7 +126,7 @@ impl Stock {
                 }
                 let p = self.center(i, j);
                 let t = if l2 < 1e-12 { 1.0 } else { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) };
-                let away = (p[0] - a[0] - d[0] * t).hypot(p[1] - a[1] - d[1] * t);
+                let away = dist(p, [a[0] + d[0] * t, a[1] + d[1] * t]);
                 if away <= r {
                     let z = if l2 < 1e-12 { low } else { a[2] + (b[2] - a[2]) * t };
                     self.heights[k] = self.heights[k].min(z + shape.rise(r, away));

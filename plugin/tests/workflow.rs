@@ -325,7 +325,7 @@ fn a_chamfer_is_cut_to_size_and_a_slope_is_finished() {
     // The wrong angle would not make this chamfer.
     let mut wrong = op("chamfer", 6, json!({}));
     wrong["tool"]["angle"] = json!(60);
-    assert!(job::plan(&s, &wrong, false).is_err());
+    assert!(job::plan(&s, &wrong, &job::Start::default()).is_err());
 }
 
 #[test]
@@ -344,7 +344,7 @@ fn climb_milling_and_tabs() {
     let s = h.setup(json!({}));
     for (direction, clockwise) in [("Gleichlauf", true), ("Gegenlauf", false)] {
         for finish in [false, true] {
-            let path = job::plan(&s, &op("contour", 1, json!({"direction": direction, "tabs": 4, "tab_height": 2.0, "tab_width": 6.0, "finish": finish})), false).unwrap();
+            let path = job::plan(&s, &op("contour", 1, json!({"direction": direction, "tabs": 4, "tab_height": 2.0, "tab_width": 6.0, "finish": finish})), &job::Start::default()).unwrap();
             // The four round corners: outside, climb milling runs clockwise.
             let arcs: Vec<bool> = path.moves.iter().filter_map(|m| if let Move::Arc(_, _, cw, _) = m { Some(*cw) } else { None }).collect();
             assert!(arcs.len() >= 4 && arcs.iter().all(|cw| *cw == clockwise), "{direction} {finish}");
@@ -374,7 +374,7 @@ fn climb_milling_and_tabs() {
 fn a_path_into_the_part_is_refused() {
     let mut h = open("plate");
     let s = h.setup(json!({}));
-    let mut path = job::plan(&s, &op("pocket", 1, json!({})), false).unwrap();
+    let mut path = job::plan(&s, &op("pocket", 1, json!({})), &job::Start::default()).unwrap();
     let check = |p: &job::Path| cam::check("x", &p.tool, &p.moves, &s.part, s.model.top, s.model.tolerance);
     check(&path).unwrap();
     for m in &mut path.moves {
@@ -389,7 +389,7 @@ fn a_path_into_the_part_is_refused() {
     assert!(check(&path).is_err());
     // A pick that lies on nothing is an error, not a guess.
     let lost = op("pocket", 1, json!({"picks": [{"type": "face", "point": [40.0, 30.0, 19.0]}]}));
-    assert!(job::plan(&s, &lost, false).err().unwrap().contains("neu wählen"));
+    assert!(job::plan(&s, &lost, &job::Start::default()).err().unwrap().contains("neu wählen"));
 }
 
 #[test]
@@ -417,7 +417,7 @@ fn the_library_is_edited() {
     let mut h = open("plate");
     h.go("catalog", json!({"kind": "Torusfräser", "size": "Alle"}));
     assert!(h.refuse("catalog", json!({"kind": "Torusfräser"})).contains("schon"));
-    h.go("tool-edit", json!({"row": "1"}));
+    h.go("edit", json!({"row": "1"}));
     let (entry, mut p) = h.forms.pop().unwrap();
     assert_eq!((entry.as_str(), &p["old"]), ("tool", &json!("1")));
     p["number"] = json!(40);
@@ -428,7 +428,166 @@ fn the_library_is_edited() {
     assert!(h.refuse("tool", json!({"number": 2, "kind": "Bohrer", "diameter": 3, "flute_length": 10, "reach": 20})).contains("vergeben"));
     h.go("tool-export", json!({}));
     let count = h.user["tools"].as_array().unwrap().len();
-    h.go("tool-delete", json!({"row": "40"}));
+    h.go("delete", json!({"row": "40"}));
     h.go("tool-import", json!({}));
     assert_eq!(h.user["tools"].as_array().unwrap().len(), count);
+}
+
+/// How much of the cutter's rim is in material at each step of level cuts, by length, from a finer
+/// raster than the plan uses. Gives the shares above some angles, and the greatest angle.
+fn engagement(stock: &mut sim::Stock, path: &job::Path, limits: &[f64]) -> (Vec<f64>, f64, f64) {
+    let r = path.tool.diameter / 2.0;
+    let (mut over, mut length, mut most) = (vec![0.0; limits.len()], 0.0, 0.0_f64);
+    let mut at = path.moves[0].to();
+    for m in &path.moves {
+        let to = m.to();
+        if !matches!(m, Move::Rapid(_)) {
+            let n = (dist([at[0], at[1]], [to[0], to[1]]) / 0.5).ceil().max(1.0) as usize;
+            for k in 0..n {
+                let p = |k: usize| [0, 1, 2].map(|c| at[c] + (to[c] - at[c]) * k as f64 / n as f64);
+                let (a, b) = (p(k), p(k + 1));
+                if (a[2] - b[2]).abs() < 1e-9 {
+                    let angle = stock.engaged([b[0], b[1]], r, b[2]).to_degrees();
+                    let l = dist([a[0], a[1]], [b[0], b[1]]);
+                    if angle > 0.0 {
+                        length += l;
+                        most = most.max(angle);
+                        limits.iter().zip(&mut over).filter(|x| angle > *x.0).for_each(|x| *x.1 += l);
+                    }
+                }
+                stock.sweep(a, b, r, path.tool.form);
+            }
+        }
+        at = to;
+    }
+    (over.iter().map(|o| o / length).collect(), most, length)
+}
+
+fn planned(s: &job::Setup, before: &[Value], op: &Value) -> Result<job::Path, String> {
+    job::plan(s, op, &job::start(s, before, op))
+}
+
+fn length(p: &job::Path) -> f64 {
+    let flat = |m: &Move| [m.to()[0], m.to()[1]];
+    p.moves.windows(2).filter(|w| !matches!(w[1], Move::Rapid(_))).map(|w| dist(flat(&w[0]), flat(&w[1]))).sum()
+}
+
+fn fine(s: &job::Setup) -> sim::Stock {
+    sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 1300)
+}
+
+#[test]
+fn adaptive_clearing_limits_the_cut_and_clears_everything() {
+    let mut h = open("plate");
+    let s = h.setup(json!({}));
+    // 15 % of the diameter at a straight wall engage 45.6 degrees; a full slot 180.
+    for kind in ["adaptive2d", "adaptive3d"] {
+        let path = planned(&s, &[], &op(kind, 1, json!({}))).unwrap();
+        let (over, _, _) = engagement(&mut fine(&s), &path, &[60.0, 90.0]);
+        assert!(over[0] < 0.07 && over[1] < 0.03, "{kind}: {over:?}");
+    }
+    let path = planned(&s, &[], &op("pocket", 1, json!({}))).unwrap();
+    let (over, _, _) = engagement(&mut fine(&s), &path, &[60.0]);
+    assert!(over[0] > 0.5, "so the measure tells them apart: {over:?}");
+    // The same sheet as an ordinary pocket leaves.
+    let mut sheets = Vec::new();
+    for kind in ["pocket", "adaptive2d"] {
+        let path = planned(&s, &[], &op(kind, 1, json!({}))).unwrap();
+        let mut stock = sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 500);
+        stock.cut(&path.tool, &path.moves).unwrap();
+        sheets.push(stock);
+    }
+    let differ = sheets[0].heights.iter().zip(&sheets[1].heights).filter(|(a, b)| (a.max(s.model.bottom) - b.max(s.model.bottom)).abs() > 0.02).count();
+    assert!(differ < 30, "{differ} cells differ");
+}
+
+#[test]
+fn adaptive_clearing_follows_direction_and_slopes() {
+    let mut h = open("chamfer");
+    let s = h.setup(json!({"stock_top": 3.0}));
+    let path = planned(&s, &[], &op("adaptive3d", 1, json!({"floor_stock": 0.2, "wall_stock": 0.2, "fine_down": 0.5}))).unwrap();
+    // On the slope of 45 degrees: a step 0.5, the allowances 0.2 and 0.2, 0.05 kept from the wall
+    // and a cell of the raster 0.25.
+    let mut stock = fine(&s);
+    stock.cut(&path.tool, &path.moves).unwrap();
+    for y in [0.4, 1.0, 1.6] {
+        let (i, j) = (((25.0 - stock.origin[0]) / stock.cell) as usize, ((y - stock.origin[1]) / stock.cell) as usize);
+        let left = stock.heights[j * stock.nx + i] - (10.0 + y);
+        assert!((0.0..1.2).contains(&left), "{left} at {y}");
+    }
+    // Which side the material is on: for climb milling mostly on the right.
+    let mut h = open("plate");
+    let s = h.setup(json!({}));
+    for (direction, sign) in [("Gleichlauf", -1.0), ("Gegenlauf", 1.0)] {
+        let path = planned(&s, &[], &op("adaptive2d", 1, json!({"direction": direction, "picks": [{"type": "face", "point": [25.0, 40.0, 12.0]}]}))).unwrap();
+        let (mut stock, mut at, mut right, mut all) = (fine(&s), path.moves[0].to(), 0, 0);
+        for m in &path.moves {
+            let to = m.to();
+            let l = dist([at[0], at[1]], [to[0], to[1]]);
+            if !matches!(m, Move::Rapid(_)) && at[2] == to[2] && l > 0.2 {
+                let t = [(to[0] - at[0]) / l, (to[1] - at[1]) / l];
+                let beside = |k: f64| stock.stands([to[0] - t[1] * k * 2.8, to[1] + t[0] * k * 2.8], to[2]);
+                if beside(1.0) != beside(-1.0) {
+                    all += 1;
+                    right += usize::from(beside(sign));
+                }
+            }
+            stock.sweep(at, to, 3.0, path.tool.form);
+            at = to;
+        }
+        assert!(all > 200 && right * 100 > all * 90, "{direction}: {right} of {all}");
+    }
+}
+
+#[test]
+fn rest_machining_cuts_only_what_is_left() {
+    let mut h = open("plate");
+    let s = h.setup(json!({}));
+    let large = op("pocket", 3, json!({}));
+    let whole = planned(&s, &[], &op("pocket", 1, json!({}))).unwrap();
+    for (kind, p) in [("pocket", json!({"rest": true})), ("adaptive2d", json!({}))] {
+        let small = op(kind, 1, p);
+        let rest = planned(&s, std::slice::from_ref(&large), &small).unwrap();
+        assert!(length(&rest) < 0.6 * length(&whole), "{kind}: {} of {}", length(&rest), length(&whole));
+        // Together they leave what the small one alone leaves.
+        let sheet = |paths: &[&job::Path]| {
+            let mut stock = sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 500);
+            paths.iter().for_each(|p| stock.cut(&p.tool, &p.moves).unwrap());
+            stock.heights.iter().map(|h| h.max(s.model.bottom)).collect::<Vec<_>>()
+        };
+        let first = planned(&s, &[], &large).unwrap();
+        let (both, alone) = (sheet(&[&first, &rest]), sheet(&[&whole]));
+        let more = both.iter().zip(&alone).filter(|(a, b)| **a > **b + 0.06).count();
+        assert!(more < 30, "{kind}: {more} cells left");
+        // Nothing is left for a second time.
+        let again = planned(&s, &[large.clone(), small.clone()], &small).err().unwrap_or_default();
+        assert!(again.contains("kein Material mehr"), "{kind}: {again}");
+    }
+}
+
+#[test]
+fn later_rest_operations_follow_earlier_changes() {
+    let mut h = open("plate");
+    h.go("setup", json!({}));
+    h.go("pocket", json!({"tool": "3"}));
+    h.go("pocket", json!({"tool": "1", "rest": true}));
+    let minutes = |h: &Fake| h.doc["setups"][0]["ops"][1]["minutes"].as_f64();
+    let before = minutes(&h).unwrap();
+    // The first one does less now, so more is left.
+    h.go("pocket", json!({"op": "o2", "tool": "3", "wall_stock": 1.0}));
+    assert!(minutes(&h).unwrap() > before + 0.1);
+    // Without the first one, everything is left.
+    h.go("toggle", json!({"row": "o2"}));
+    assert!(minutes(&h).unwrap() > before + 0.5);
+    h.go("post", json!({"file": "r"}));
+}
+
+#[test]
+fn adaptive_clearing_of_a_large_sheet_ends_with_advice() {
+    let mut h = open("plate");
+    let s = h.setup(json!({"stock_side": 300.0}));
+    let path = planned(&s, &[], &op("adaptive2d", 1, json!({}))).unwrap();
+    assert!(length(&path) > 1000.0, "pockets do not depend on the sheet");
+    let e = planned(&s, &[], &op("adaptive3d", 1, json!({}))).err().unwrap_or_default();
+    assert!(e.contains("größeren Fräser"), "{e}");
 }

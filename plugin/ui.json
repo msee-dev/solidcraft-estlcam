@@ -144,7 +144,7 @@
         {
          "label": "Bearbeiten",
          "icon": null,
-         "entry": "tool-edit"
+         "entry": "edit"
         },
         {
          "label": "Materialwerte",
@@ -154,12 +154,12 @@
         {
          "label": "Duplizieren",
          "icon": null,
-         "entry": "tool-copy"
+         "entry": "copy"
         },
         {
          "label": "Löschen",
          "icon": null,
-         "entry": "tool-delete"
+         "entry": "delete"
         },
         {
          "label": "Import CSV",
@@ -238,7 +238,7 @@
         ],
         "select": "single",
         "on_select": null,
-        "on_edit": "tool-edit"
+        "on_edit": "edit"
        }
       }
      }
@@ -270,6 +270,7 @@
        "name": "2D",
        "entries": [
         "face",
+        "adaptive2d",
         "pocket",
         "contour",
         "chamfer"
@@ -284,6 +285,7 @@
       {
        "name": "3D",
        "entries": [
+        "adaptive3d",
         "rough",
         "parallel"
        ]

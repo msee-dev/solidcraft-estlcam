@@ -4,6 +4,7 @@ use crate::cam::{self, Cut, Move, Out, Tool};
 use crate::drop::{Part, Shape};
 use crate::library::{self, BALL, BULL, DRILL, END, ENGRAVER, FACE, SPOT, V};
 use crate::geom::*;
+use crate::sim::Stock;
 use crate::model::{self, Feature, Frame, Kind, Model, Run};
 use crate::{flag, number, text};
 use serde_json::Value;
@@ -140,7 +141,7 @@ fn title(f: &Feature, top: f64) -> String {
 }
 
 /// Reads how an operation cuts; 0 takes the tool's value for the setup's material.
-fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64) -> Result<Cut, String> {
+fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Result<Cut, String> {
     let own = |key: &str, max: f64, default: f64| -> Result<f64, String> {
         let v = number(p, key, 0.0, 0.0, max)?;
         Ok(if v > 0.0 { v } else { library::value(tool, &s.material, key).unwrap_or(default).min(max) })
@@ -148,10 +149,18 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64) -> Result<Cut, String>
     let mut t = library::read(tool)?;
     t.rpm = own("rpm", 100000.0, 18000.0)? as u32;
     let finish = flag(p, "finish", false).then(|| number(p, "finish_stock", 0.3, 0.01, 5.0)).transpose()?;
+    let own_down = library::value(tool, &s.material, "step_down").unwrap_or(1.0);
+    let mut step_down = own("step_down", 200.0, 1.0)?;
+    if adaptive && number(p, "step_down", 0.0, 0.0, 200.0)? == 0.0 {
+        // The narrow cut allows a deeper one.
+        step_down = (3.0 * own_down).min(t.flute_length);
+    }
     Ok(Cut {
+        load: number(p, "load", 15.0, 2.0, 45.0)? / 100.0 * t.diameter,
+        slot_down: number(p, "fine_down", 0.0, 0.0, 200.0).map(|v| if v > 0.0 { v } else { own_down })?,
         feed: own("feed", 50000.0, 1000.0)?,
         plunge: own("plunge", 50000.0, 200.0)?,
-        step_down: own("step_down", 200.0, 1.0)?,
+        step_down,
         step_over: own("step_over", 90.0, 40.0)? / 100.0 * t.diameter,
         climb: text(p, "direction", "Gleichlauf") != "Gegenlauf",
         wall_stock: number(p, "wall_stock", 0.0, 0.0, 20.0)?,
@@ -170,18 +179,50 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64) -> Result<Cut, String>
     })
 }
 
-/// Calculates one operation. `faced`: an earlier one has taken the stock down to the part's top.
-pub fn plan(s: &Setup, op: &Value, faced: bool) -> Result<Path, String> {
+/// What the operations before leave: whether one has taken the stock down to the part's top, and
+/// what still stands, where it matters.
+#[derive(Default)]
+pub struct Start {
+    pub faced: bool,
+    pub stock: Option<Stock>,
+}
+
+/// Whether an operation depends on what the ones before have cut.
+pub fn uses_stock(op: &Value) -> bool {
+    text(op, "kind", "").starts_with("adaptive") || flag(&op["p"], "rest", false)
+}
+
+pub fn whole_stock(s: &Setup) -> Stock {
+    Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 1000)
+}
+
+/// What the active ones of `before` leave for `op`.
+pub fn start(s: &Setup, before: &[Value], op: &Value) -> Start {
+    let mut start = Start::default();
+    if uses_stock(op) {
+        run(s, before, true, &mut start);
+    } else {
+        start.faced = before.iter().any(|o| o["kind"] == "face" && o["on"] != false && o["error"].is_null());
+    }
+    start
+}
+
+/// Calculates one operation.
+pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
+    let faced = start.faced;
     let p = &op["p"];
     let kind = op["kind"].as_str().unwrap_or_default();
     let top = if faced { s.model.top } else { s.stock_top };
-    let cut = read_cut(s, p, &op["tool"], top)?;
+    let cut = read_cut(s, p, &op["tool"], top, kind.starts_with("adaptive"))?;
     let (bottom, tool) = (s.model.bottom, &cut.tool);
     let needs = |kinds: &[&str]| if kinds.contains(&tool.kind.as_str()) { Ok(()) } else { Err(format!("Diese Operation braucht: {}", kinds.join(" oder "))) };
     // Features that begin at the part's top begin at the stock's.
     let from = |f: &Feature| if f.from >= s.model.top - 1e-3 { top } else { f.from };
     let mut warnings: Vec<String> = Vec::new();
     let mut out = Out::new(&cut, [s.zero[0], s.zero[1]]);
+    let mut stock = if uses_stock(op) { start.stock.clone().unwrap_or_else(|| whole_stock(s)) } else { Stock::new(s.stock, 0.0, top, bottom, 1) };
+    // Open sides reach past the sheet when it is no larger than the part.
+    let open_by = if s.stock[0] > s.size[0] - 0.5 { tool.diameter + 1.0 } else { 0.0 };
     match kind {
         "face" => {
             needs(&[END, FACE, BULL])?;
@@ -190,7 +231,7 @@ pub fn plan(s: &Setup, op: &Value, faced: bool) -> Result<Path, String> {
             }
             cam::face(&mut out, rect(s.stock), s.stock_top, s.model.top + cut.floor_stock);
         }
-        "pocket" => {
+        "pocket" | "adaptive2d" => {
             needs(&[END, BULL])?;
             let small = |f: &Feature| {
                 let b = f.contour.bbox();
@@ -206,7 +247,8 @@ pub fn plan(s: &Setup, op: &Value, faced: bool) -> Result<Path, String> {
                 let gap = |f: &Feature| dist(f.contour.0[0].a, [out.at[0], out.at[1]]);
                 let i = (0..list.len()).filter(|&i| list[i].from > highest - 1e-3).min_by(|a, b| gap(list[*a]).total_cmp(&gap(list[*b]))).unwrap_or(0);
                 let f = list.swap_remove(i);
-                match cam::pocket(&mut out, f, from(f), bottom) {
+                let done = if kind == "pocket" { cam::pocket(&mut out, f, from(f), bottom) } else { cam::adaptive_pocket(&mut out, &mut stock, f, from(f), bottom, open_by) };
+                match done {
                     Ok(w) => warnings.extend(w.into_iter().map(|w| format!("{}: {w}", title(f, s.model.top)))),
                     Err(e) => warnings.push(format!("{}: {e}", title(f, s.model.top))),
                 }
@@ -285,7 +327,7 @@ pub fn plan(s: &Setup, op: &Value, faced: bool) -> Result<Path, String> {
                 }
             }
         }
-        "rough" => {
+        "rough" | "adaptive3d" => {
             needs(&[END, BULL])?;
             let around = text(p, "area", "Ganzes Rohteil") == "Ganzes Rohteil";
             let floors: Vec<f64> = s.model.slabs.iter().map(|l| l.lo).collect();
@@ -297,7 +339,11 @@ pub fn plan(s: &Setup, op: &Value, faced: bool) -> Result<Path, String> {
                 return Err("Über dem Teil ist nichts zu schruppen".into());
             }
             let border = if around { rect(s.stock) } else { rect(s.size) };
-            cam::rough(&mut out, &s.model.triangles, &border, around, top, to, &floors)?;
+            if kind == "rough" {
+                cam::rough(&mut out, &s.model.triangles, &border, around, top, to, &floors)?;
+            } else {
+                warnings.extend(cam::adaptive_rough(&mut out, &mut stock, &s.model.triangles, &border, around, top, to, &floors)?);
+            }
         }
         "parallel" => {
             needs(&[BALL, BULL])?;
@@ -331,7 +377,14 @@ pub fn plan(s: &Setup, op: &Value, faced: bool) -> Result<Path, String> {
         }
         k => return Err(format!("Unbekannte Operation {k}")),
     }
-    let moves = std::mem::take(&mut out.moves);
+    let mut moves = std::mem::take(&mut out.moves);
+    let cut_before = !moves.is_empty();
+    if flag(p, "rest", false) && !kind.starts_with("adaptive") {
+        moves = crate::adaptive::rest(&moves, &mut stock, tool, s.safe, cut.plunge);
+    }
+    if moves.is_empty() && (cut_before || kind.starts_with("adaptive") && warnings.is_empty()) {
+        return Err("Es ist kein Material mehr da, das dieser Fräser erreicht. Die Operationen davor haben es schon abgetragen".into());
+    }
     if moves.is_empty() {
         let why = if warnings.is_empty() { "Es wurde keine passende Geometrie gefunden".into() } else { warnings.join("; ") };
         return Err(why);
@@ -351,14 +404,27 @@ pub fn plan(s: &Setup, op: &Value, faced: bool) -> Result<Path, String> {
     Ok(Path { name, tool: tool.clone(), moves, plunge: cut.plunge, warnings })
 }
 
-/// Calculates all active operations of a setup, in order.
-pub fn plan_all(s: &Setup, ops: &[Value]) -> Vec<(String, Result<Path, String>)> {
-    let mut faced = false;
+fn run(s: &Setup, ops: &[Value], follow: bool, start: &mut Start) -> Vec<(String, Result<Path, String>)> {
+    let active: Vec<&Value> = ops.iter().filter(|o| o["on"] != false).collect();
+    // The stock is only kept while something still asks for it.
+    let last = if follow { active.len() } else { active.iter().rposition(|o| uses_stock(o)).unwrap_or(0) };
+    if last > 0 || follow {
+        start.stock.get_or_insert_with(|| whole_stock(s));
+    }
     let mut out = Vec::new();
-    for op in ops.iter().filter(|o| o["on"] != false) {
-        let done = plan(s, op, faced);
-        faced |= op["kind"] == "face" && done.is_ok();
+    for (i, op) in active.into_iter().enumerate() {
+        let done = plan(s, op, start);
+        start.faced |= op["kind"] == "face" && done.is_ok();
+        if let (Ok(path), Some(stock), true) = (&done, &mut start.stock, i < last) {
+            // Rapid moves into material are reported before the program is written.
+            let _ = stock.cut(&path.tool, &path.moves);
+        }
         out.push((op["id"].as_str().unwrap_or_default().to_string(), done));
     }
     out
+}
+
+/// Calculates all active operations of a setup, in order.
+pub fn plan_all(s: &Setup, ops: &[Value]) -> Vec<(String, Result<Path, String>)> {
+    run(s, ops, false, &mut Start::default())
 }

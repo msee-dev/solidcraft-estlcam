@@ -13,13 +13,15 @@ const MAX_MOVES: usize = 20_000;
 const MAX_BARS: usize = 10_000;
 
 /// The operations: entry, name, and the tool types it takes.
-pub const KINDS: [(&str, &str, &[&str]); 7] = [
+pub const KINDS: [(&str, &str, &[&str]); 9] = [
     ("face", "Planfräsen", &[FACE, END, BULL]),
     ("pocket", "2D-Tasche", &[END, BULL]),
+    ("adaptive2d", "2D-Adaptiv", &[END, BULL]),
     ("contour", "2D-Kontur", &[END, BULL]),
     ("drill", "Bohren", &[DRILL, SPOT, V]),
     ("chamfer", "2D-Fase", &[V, ENGRAVER, SPOT]),
     ("rough", "3D-Schruppen", &[END, BULL]),
+    ("adaptive3d", "3D-Adaptiv", &[END, BULL]),
     ("parallel", "3D-Parallel", &[BALL, BULL]),
 ];
 
@@ -281,7 +283,7 @@ fn recalculate(h: &mut dyn Host, doc: &mut Value, i: usize) -> Result<Vec<(Strin
 }
 
 /// The largest tool of the library that leaves nothing standing, or the one that leaves least.
-fn best_tool(s: &Setup, op: &Value, types: &[&str], library: &Value, faced: bool) -> Result<Value, String> {
+fn best_tool(s: &Setup, op: &Value, types: &[&str], library: &Value, start: &job::Start) -> Result<Value, String> {
     let mut fits: Vec<&Value> = array(library).iter().filter(|t| types.contains(&text(t, "kind", ""))).collect();
     // The operation's own type before its stand-ins, large before small.
     let rank = |t: &Value| types.iter().position(|k| *k == text(t, "kind", ""));
@@ -292,7 +294,7 @@ fn best_tool(s: &Setup, op: &Value, types: &[&str], library: &Value, faced: bool
     for t in fits {
         let mut trial = op.clone();
         trial["tool"] = t.clone();
-        match job::plan(s, &trial, faced) {
+        match job::plan(s, &trial, start) {
             Ok(path) if path.warnings.is_empty() => return Ok(t.clone()),
             Ok(path) => {
                 if fallback.as_ref().is_none_or(|f| path.warnings.len() < f.0) {
@@ -303,11 +305,6 @@ fn best_tool(s: &Setup, op: &Value, types: &[&str], library: &Value, faced: bool
         }
     }
     fallback.map(|f| f.1).ok_or(why)
-}
-
-/// Whether an earlier active operation has cut the stock down to the part's top.
-fn is_faced(ops: &[Value], before: usize) -> bool {
-    ops.iter().take(before).any(|o| o["kind"] == "face" && o["on"] != false && o["error"].is_null())
 }
 
 fn do_operation(h: &mut dyn Host, kind: &str, title: &str, types: &[&str], p: &Value) -> Result<Value, String> {
@@ -337,11 +334,12 @@ fn do_operation(h: &mut dyn Host, kind: &str, title: &str, types: &[&str], p: &V
     let mut op = json!({"id": "", "kind": kind, "name": name, "on": true, "p": params, "tool": tool});
     let s = setup_of(h, &doc["setups"][i]["p"])?;
     let before = old.map_or(usize::MAX, |(_, j)| j);
-    let faced = is_faced(array(&doc["setups"][i]["ops"]), before);
+    let ops = array(&doc["setups"][i]["ops"]);
+    let start = job::start(&s, &ops[..before.min(ops.len())], &op);
     if op["tool"].is_null() {
-        op["tool"] = best_tool(&s, &op, types, &library, faced)?;
+        op["tool"] = best_tool(&s, &op, types, &library, &start)?;
     }
-    let path = job::plan(&s, &op, faced)?;
+    let path = job::plan(&s, &op, &start)?;
     let minutes = post::minutes(&path.moves);
     if is_preview(h)? {
         let (meshes, reduced) = sim::paths(&path.moves, (path.tool.diameter * 0.1).clamp(0.2, 0.6), MAX_BARS);
@@ -365,6 +363,10 @@ fn do_operation(h: &mut dyn Host, kind: &str, title: &str, types: &[&str], p: &V
         }
         id
     };
+    // Later ones may start from what this one leaves.
+    if array(&doc["setups"][i]["ops"]).iter().skip(before.saturating_add(1)).any(job::uses_stock) {
+        recalculate(h, &mut doc, i)?;
+    }
     store(h, &doc)?;
     Ok(json!({"operation": id, "tool": op_tool, "minutes": (minutes * 100.0).round() / 100.0, "warnings": warnings}))
 }
@@ -393,17 +395,21 @@ fn do_assign(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         for (j, o) in ops.iter().enumerate().filter(|(_, o)| hit(o)) {
             let kind = KINDS.iter().find(|k| o["kind"] == k.0).ok_or("Unbekannte Operation")?;
             let name = text(o, "name", "");
-            let faced = is_faced(&ops, j);
+            // With the tools that earlier ones just got.
+            let start = job::start(&s, &array(&doc["setups"][i]["ops"])[..j], o);
             let mut op = o.clone();
             op["tool"] = match &tool {
                 Some(t) => t.clone(),
-                None => best_tool(&s, o, kind.2, &library, faced).map_err(|e| format!("\"{name}\": {e}"))?,
+                None => best_tool(&s, o, kind.2, &library, &start).map_err(|e| format!("\"{name}\": {e}"))?,
             };
             op["p"]["tool"] = json!(wanted);
-            let path = job::plan(&s, &op, faced).map_err(|e| format!("\"{name}\" mit {}: {e}. Es wurde nichts geändert", library::title(&op["tool"])))?;
+            let path = job::plan(&s, &op, &start).map_err(|e| format!("\"{name}\" mit {}: {e}. Es wurde nichts geändert", library::title(&op["tool"])))?;
             changed.push(json!({"operation": o["id"], "tool": path.tool.number, "warnings": path.warnings}));
             note(&mut op, &Ok(path));
             doc["setups"][i]["ops"][j] = op;
+        }
+        if array(&doc["setups"][i]["ops"]).iter().any(job::uses_stock) {
+            recalculate(h, &mut doc, i)?;
         }
     }
     if changed.is_empty() {
@@ -866,7 +872,9 @@ pub fn execute(h: &mut dyn Host, entry: &str, p: &Value) -> Result<Value, String
         }
         "simulate" => do_simulate(h, p),
         "post" => do_post(h, p),
-        "tool" | "tool-new" | "catalog-open" | "tool-data-open" | "tool-edit" | "tool-delete" | "tool-copy" | "tool-data" | "tool-export" | "tool-import" | "catalog" | "tools" => do_tools(h, entry, p),
+        "tool" | "tool-new" | "catalog-open" | "tool-data-open" | "tool-data" | "tool-export" | "tool-import" | "catalog" | "tools" => do_tools(h, entry, p),
+        // Both lists have these buttons. A tool's row is its number; other rows begin with a letter.
+        "edit" | "delete" | "copy" if text(p, "row", "").starts_with(|c: char| c.is_ascii_digit()) => do_tools(h, &format!("tool-{entry}"), p),
         "edit" | "delete" | "copy" | "up" | "down" | "toggle" | "recalc" => do_browser(h, entry, p),
         "enter" => {
             let doc = read_doc(h)?;
