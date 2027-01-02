@@ -1,0 +1,35 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the wasm target and wasm-tools
+        env:
+          VERSION: 1.264.0
+          SHA256: cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1
+        run: |
+          rustup target add wasm32-unknown-unknown
+          name="wasm-tools-$VERSION-x86_64-linux"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/wasm-tools.tar.gz" "https://github.com/bytecodealliance/wasm-tools/releases/download/v$VERSION/$name.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/wasm-tools.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/wasm-tools.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: Test and build the package
+        run: ./build.sh
+      # As it is, so that the download installs in SolidCraft without unpacking.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/estlcam-cam-*.zip
+          archive: false
+          if-no-files-found: error
