@@ -65,15 +65,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "estlcam-cam"
-version = "0.1.0"
-dependencies = [
- "cavalier_contours",
- "serde_json",
- "wit-bindgen",
-]
-
-[[package]]
 name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -291,6 +282,15 @@ name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+
+[[package]]
+name = "solidcraft-cnc"
+version = "0.1.0"
+dependencies = [
+ "cavalier_contours",
+ "serde_json",
+ "wit-bindgen",
+]
 
 [[package]]
 name = "static_aabb2d_index"

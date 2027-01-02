@@ -405,7 +405,7 @@ fn draw(h: &mut dyn Host, s: &Setup, meshes: Vec<sim::Mesh>) -> Result<(), Strin
         let triangles: Vec<u32> = m.triangles.iter().flatten().copied().collect();
         let name = format!("Vorschau {}", m.name);
         let mesh = json!({"name": name, "positions": positions, "triangles": triangles, "color": m.color, "fan_diagonals": m.plain.concat()});
-        let made = h.run("timeline.add", json!({"feature": {"type": "mesh_import", "name": name, "file": "estlcam-cam", "meshes": [mesh]}}))?;
+        let made = h.run("timeline.add", json!({"feature": {"type": "mesh_import", "name": name, "file": "solidcraft-cnc", "meshes": [mesh]}}))?;
         if let Some(e) = made["error"].as_str() {
             return Err(format!("Vorschau: {e}"));
         }

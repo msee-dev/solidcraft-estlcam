@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes package/estlcam-cam/plugin.json and plugin/ui.json, the same panel declarations for the
+"""Writes package/solidcraft-cnc/plugin.json and plugin/ui.json, the same panel declarations for the
 component. Form defaults must match plugin/src/job.rs. designs/icons.py draws the icons."""
 import json
 import pathlib
@@ -336,7 +336,7 @@ HOST = {"edit": "edit", "copy": "copy", "delete": "delete", "toggle": "suppress"
 def picture(name):
     """The entry's own icon in the package, or None."""
     path = f"icons/{SAME.get(name, name)}.svg"
-    return path if (root / "package/estlcam-cam" / path).exists() else None
+    return path if (root / "package/solidcraft-cnc" / path).exists() else None
 
 
 def entry(name, title, form=None, submit="OK", effect="edit", preview=True, hook=False, job=False):
@@ -425,12 +425,12 @@ for hook in entries[-2:]:
     hook["input_schema"]["properties"]["workspace"] = {"type": "string", "title": "Arbeitsbereich"}
 
 manifest = {
-    "id": "estlcam-cam",
+    "id": "solidcraft-cnc",
     "name": "CNC für SolidCraft",
     "version": version,
     "description": "CNC-Fräsen mit Estlcam: Teil fräsen, ansehen, Programm speichern. Mit einem Knopf oder Schritt für Schritt.",
     "min_host_version": "0.78.0",
-    "updates": {"github": "msee-dev/solidcraft-estlcam"},
+    "updates": {"github": "msee-dev/solidcraft-cnc"},
     "capabilities": ["commands@0.2", "design@0.1", "dialog@0.1", "forms@0.1", "storage@0.1", "ui@0.1", "user-storage@0.1"],
     "runtime": {
         "module": "plugin.wasm",
@@ -444,5 +444,5 @@ manifest = {
         "ui": ui,
     },
 }
-(root / "package/estlcam-cam/plugin.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+(root / "package/solidcraft-cnc/plugin.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 (root / "plugin/ui.json").write_text(json.dumps(ui, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")

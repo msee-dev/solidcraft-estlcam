@@ -4,9 +4,9 @@
 mod common;
 
 use common::*;
-use estlcam_cam::cam::{self, Move, Tool};
-use estlcam_cam::drop::Shape;
-use estlcam_cam::{geom::*, job, library, sim::Stock};
+use solidcraft_cnc::cam::{self, Move, Tool};
+use solidcraft_cnc::drop::Shape;
+use solidcraft_cnc::{geom::*, job, library, sim::Stock};
 use serde_json::{json, Value};
 
 const CELL: f64 = 0.25;

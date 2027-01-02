@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the test designs with solidcraft-cli: make.py <path to solidcraft-cli>
 
-Writes package/estlcam-cam/tests/*.sc, which the test cases there open.
+Writes package/solidcraft-cnc/tests/*.sc, which the test cases there open.
 """
 import json
 import math
@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 root = pathlib.Path(__file__).parent.parent
-out = root / "package/estlcam-cam/tests"
+out = root / "package/solidcraft-cnc/tests"
 
 
 def box(x, y, z, l, w, h, **more):

@@ -1,8 +1,8 @@
 //! A host that answers as SolidCraft did for the designs of designs/make.py.
 #![allow(dead_code)]
 
-use estlcam_cam::app::{self, Cell, Host};
-use estlcam_cam::{job, library};
+use solidcraft_cnc::app::{self, Cell, Host};
+use solidcraft_cnc::{job, library};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -12,7 +12,7 @@ pub fn array_of(v: &Value) -> Vec<Value> {
 
 /// The form of an entry, as the host has it.
 pub fn schema(entry: &str) -> Value {
-    let all: Value = serde_json::from_str(include_str!("../../../package/estlcam-cam/plugin.json")).unwrap();
+    let all: Value = serde_json::from_str(include_str!("../../../package/solidcraft-cnc/plugin.json")).unwrap();
     array_of(&all["runtime"]["entries"]).iter().find(|e| e["name"] == entry).unwrap()["input_schema"].clone()
 }
 

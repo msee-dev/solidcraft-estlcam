@@ -5,8 +5,8 @@ mod common;
 mod shapes;
 
 use common::*;
-use estlcam_cam::cam::Move;
-use estlcam_cam::{geom::*, job, sim::Stock};
+use solidcraft_cnc::cam::Move;
+use solidcraft_cnc::{geom::*, job, sim::Stock};
 use serde_json::{json, Value};
 use shapes::{block, bulged, pocket, rect, window};
 
@@ -56,7 +56,7 @@ fn standing(s: &job::Setup, cuts: &Cuts, corner: P2, floor: f64) -> f64 {
     cuts.0.iter().for_each(|p| stock.cut(&p.tool, &p.moves).unwrap_or_default());
     let room = |c: P2| (0..8).all(|k| {
         let (y, x) = (f64::from(k) * std::f64::consts::FRAC_PI_4).sin_cos();
-        s.part.height(add(c, [x, y], 0.75 * CELL), 1e-3, estlcam_cam::drop::Shape::Flat, s.model.bottom) < floor + 0.01
+        s.part.height(add(c, [x, y], 0.75 * CELL), 1e-3, solidcraft_cnc::drop::Shape::Flat, s.model.bottom) < floor + 0.01
     });
     (0..stock.heights.len()).filter(|k| stock.heights[*k] > floor + 0.02 && room(stock.center(k % 100, k / 100))).count() as f64 * CELL * CELL
 }

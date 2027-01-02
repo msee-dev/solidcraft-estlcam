@@ -5,9 +5,9 @@ mod common;
 #[path = "common/shapes.rs"]
 mod shapes;
 use common::*;
-use estlcam_cam::geom::*;
-use estlcam_cam::model::{Feature, Kind};
-use estlcam_cam::{app, auto, job, library, review, sim};
+use solidcraft_cnc::geom::*;
+use solidcraft_cnc::model::{Feature, Kind};
+use solidcraft_cnc::{app, auto, job, library, review, sim};
 use serde_json::{json, Value};
 use shapes::*;
 
@@ -37,7 +37,7 @@ fn in_sheet(mut s: job::Setup, by: f64) -> job::Setup {
     s.model.triangles.retain(|t| t.iter().any(|q| q[2] > 1e-6));
     let below: Vec<_> = s.model.triangles.iter().map(|t| [2, 1, 0].map(|k| [t[k][0], t[k][1], 0.0])).collect();
     s.model.triangles.extend(below);
-    s.part = estlcam_cam::drop::Part::new(s.model.triangles.iter().copied());
+    s.part = solidcraft_cnc::drop::Part::new(s.model.triangles.iter().copied());
     s.stock = [s.size[0] - by, s.size[1] - by, s.size[2] + by, s.size[3] + by];
     s.zero = [s.stock[0], s.stock[1], s.stock_top];
     s.material = "Hartholz".into();
@@ -317,7 +317,7 @@ fn a_long_low_ramp_is_a_slope_and_no_chamfer() {
     let s = open("chamfer").setup(json!({}));
     let c = &s.model.chamfers[0];
     assert!(auto::breaks_edge(c));
-    let mut ramp = estlcam_cam::model::Chamfer { low: 7.5, high: 10.0, angle: 85.0, ..c.clone() };
+    let mut ramp = solidcraft_cnc::model::Chamfer { low: 7.5, high: 10.0, angle: 85.0, ..c.clone() };
     assert!(!auto::breaks_edge(&ramp));
     (ramp.angle, ramp.low) = (60.0, 8.0);
     assert!(auto::breaks_edge(&ramp));

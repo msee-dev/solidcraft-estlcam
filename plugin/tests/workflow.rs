@@ -3,10 +3,10 @@
 mod common;
 
 use common::*;
-use estlcam_cam::app;
-use estlcam_cam::cam::{self, Move};
-use estlcam_cam::drop::Shape;
-use estlcam_cam::{geom::*, job, library, model, sim};
+use solidcraft_cnc::app;
+use solidcraft_cnc::cam::{self, Move};
+use solidcraft_cnc::drop::Shape;
+use solidcraft_cnc::{geom::*, job, library, model, sim};
 use serde_json::{json, Value};
 
 fn volume(m: &Value) -> f64 {

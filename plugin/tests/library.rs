@@ -1,6 +1,6 @@
 //! The tool library: every catalogue tool is usable, and CSV files keep everything.
 
-use estlcam_cam::library::{self, KINDS};
+use solidcraft_cnc::library::{self, KINDS};
 use serde_json::{json, Value};
 
 fn everything() -> Vec<Value> {
@@ -67,7 +67,7 @@ fn the_starter_library_and_the_storage_limit() {
 fn a_cutter_that_is_widest_below_needs_a_real_shape() {
     let of = |v: Value| library::read(&v).map(|t| t.form);
     let dovetail = |side: f64, neck: f64| json!({"kind": "Schwalbenschwanzfräser", "diameter": 14, "flute_length": 12, "side": side, "neck": neck, "reach": 30});
-    assert!(matches!(of(dovetail(15.0, 0.0)).unwrap(), estlcam_cam::drop::Shape::Under { neck, .. } if neck > 3.5 && neck < 3.8));
+    assert!(matches!(of(dovetail(15.0, 0.0)).unwrap(), solidcraft_cnc::drop::Shape::Under { neck, .. } if neck > 3.5 && neck < 3.8));
     assert!(of(dovetail(45.0, 0.0)).unwrap_err().contains("Winkel je Seite"));
     assert!(of(dovetail(15.0, 9.0)).unwrap_err().contains("Hals"));
     let slot = |neck: f64| json!({"kind": "T-Nutfräser", "diameter": 16, "flute_length": 8, "neck": neck, "reach": 30});

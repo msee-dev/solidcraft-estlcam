@@ -21,7 +21,7 @@ import numpy as np
 from check_gcode import cut, moves
 
 root = pathlib.Path(__file__).parent
-package = root / "package/estlcam-cam"
+package = root / "package/solidcraft-cnc"
 cli = pathlib.Path(sys.argv[1]).resolve()
 FUEL = json.loads((package / "plugin.json").read_text())["runtime"]["limits"]["fuel"]
 
@@ -165,7 +165,7 @@ def measure(job):
         wcs = {"zero": "Modell links vorne", "zero_z": "Modell Oberseite", **{k: v for k, v in setup.items() if k not in own}}
         # Without "more" the app leaves out what the forms have folded away.
         for entry, params in [("tool", LONG), ("machine", own), ("setup", wcs), *operations, ("post", {"file": "t"})]:
-            args = {"path": str(folder / "plugins/estlcam-cam"), "entry": entry, "approval": seen["approval"], "params": params if entry == "machine" else {**params, "more": True}}
+            args = {"path": str(folder / "plugins/solidcraft-cnc"), "entry": entry, "approval": seen["approval"], "params": params if entry == "machine" else {**params, "more": True}}
             answer = run("plugin.run", args, "--in", work, "--save", work)
             done, usage = answer["result"], answer["usage"]
             if usage["running_ms"] > 10_000 or usage["fuel_consumed"] > 5e10:

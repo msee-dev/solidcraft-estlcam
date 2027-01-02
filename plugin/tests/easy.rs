@@ -2,8 +2,8 @@
 
 mod common;
 use common::*;
-use estlcam_cam::drop::Shape;
-use estlcam_cam::{app, auto, job, library, review, sim};
+use solidcraft_cnc::drop::Shape;
+use solidcraft_cnc::{app, auto, job, library, review, sim};
 use serde_json::{json, Value};
 
 /// SolidCraft as designs/make.py recorded it.
@@ -183,7 +183,7 @@ fn leftovers_are_milled_at_the_press_of_a_button() {
 
 /// What a form sends when nothing in it is touched.
 fn untouched(entry: &str) -> Value {
-    let all: Value = serde_json::from_str(include_str!("../../package/estlcam-cam/plugin.json")).unwrap();
+    let all: Value = serde_json::from_str(include_str!("../../package/solidcraft-cnc/plugin.json")).unwrap();
     let form = array_of(&all["runtime"]["entries"]).iter().find(|e| e["name"] == entry).unwrap()["input_schema"]["properties"].clone();
     let mut out = serde_json::Map::new();
     for (key, field) in form.as_object().unwrap() {
@@ -207,7 +207,7 @@ fn holds(when: &Value, all: &Value) -> bool {
 
 #[test]
 fn folded_settings_have_the_values_that_hold_without_them() {
-    let manifest: Value = serde_json::from_str(include_str!("../../package/estlcam-cam/plugin.json")).unwrap();
+    let manifest: Value = serde_json::from_str(include_str!("../../package/solidcraft-cnc/plugin.json")).unwrap();
     let fields = |entry: &str| array_of(&manifest["runtime"]["entries"]).iter().find(|e| e["name"] == entry).unwrap()["input_schema"]["properties"].clone();
     let sent = |entry: &str, more: bool, way: Option<&str>| -> Value {
         let mut all = untouched(entry);
@@ -278,7 +278,7 @@ fn a_form_opens_with_what_an_earlier_version_stored() {
     let (_, p) = form(&mut h, "s1");
     assert!(p["feed_unit"].is_null() && p["change"].is_null() && p["safe"] == 9 && p["more"] == true, "{p}");
     // Every value it opens with is one the form has.
-    let manifest: Value = serde_json::from_str(include_str!("../../package/estlcam-cam/plugin.json")).unwrap();
+    let manifest: Value = serde_json::from_str(include_str!("../../package/solidcraft-cnc/plugin.json")).unwrap();
     for row in ["o2", "o3", "o4", "s1"] {
         let (entry, p) = form(&mut h, row);
         let fields = array_of(&manifest["runtime"]["entries"]).iter().find(|e| e["name"] == entry.as_str()).unwrap()["input_schema"]["properties"].clone();

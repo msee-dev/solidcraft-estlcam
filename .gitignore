@@ -1,5 +1,5 @@
 plugin/target/
 dist/
 __pycache__/
-package/estlcam-cam/plugin.wasm
+package/solidcraft-cnc/plugin.wasm
 *.sc.bak

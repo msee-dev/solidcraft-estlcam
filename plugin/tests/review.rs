@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use estlcam_cam::{app, library};
+use solidcraft_cnc::{app, library};
 use serde_json::{json, Value};
 
 const BIG_HOLE: &str = r#"[{"type": "face", "point": [105, 52, 6]}]"#;
@@ -258,7 +258,7 @@ fn long_runs_tell_how_far_they_are() {
 
 #[test]
 fn a_sloped_move_leaves_what_the_cutter_leaves() {
-    use estlcam_cam::drop::Shape;
+    use solidcraft_cnc::drop::Shape;
     let (a, b, r) = ([0.0, 0.0, 10.0], [10.0, 3.0, 4.0], 3.0);
     for form in [Shape::Flat, Shape::Ball, Shape::Bull(1.0), Shape::Cone { angle: 90.0, tip: 0.1 }, Shape::Cone { angle: 30.0, tip: 0.0 }] {
         for k in 0..400 {
@@ -425,7 +425,7 @@ fn long_names_do_no_harm() {
     h.go("recalc", json!({}));
     h.go("post", json!({}));
     assert!(h.files.keys().any(|f| f.ends_with(" Setup 1.nc") && f.len() < 110), "{:?}", h.files.keys());
-    assert_eq!(estlcam_cam::clipped("äöü", 3), "ä");
+    assert_eq!(solidcraft_cnc::clipped("äöü", 3), "ä");
 }
 
 #[test]

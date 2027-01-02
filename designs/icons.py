@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the plugin's icons into package/estlcam-cam/icons.
+"""Draws the plugin's icons into package/solidcraft-cnc/icons.
 
 They follow SolidCraft's crates/look/icons/STYLE_GUIDE.md: 64 x 64 with the drawing in the middle and at
 most 58 wide or high, 30 degree projection with the top lightest and the right darkest, outlines 2.55 and
@@ -10,7 +10,7 @@ import math
 import pathlib
 import re
 
-OUT = pathlib.Path(__file__).resolve().parent.parent / "package/estlcam-cam/icons"
+OUT = pathlib.Path(__file__).resolve().parent.parent / "package/solidcraft-cnc/icons"
 INK, P1, P2, P3 = "#34465b", "#e2e8ef", "#b8c3cf", "#8e9faf"
 A1, A2, A3, GAP = "#b9ddf8", "#328bd3", "#236ead", "#ffffff"
 LINE, ACTION = 2.55, 4.25

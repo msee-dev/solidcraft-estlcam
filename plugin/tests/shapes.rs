@@ -2,10 +2,10 @@
 
 mod common;
 use common::*;
-use estlcam_cam::cam::{self, Move, Tool};
-use estlcam_cam::geom::*;
-use estlcam_cam::model::{self, Kind};
-use estlcam_cam::{job, sim};
+use solidcraft_cnc::cam::{self, Move, Tool};
+use solidcraft_cnc::geom::*;
+use solidcraft_cnc::model::{self, Kind};
+use solidcraft_cnc::{job, sim};
 use serde_json::{json, Value};
 
 /// SolidCraft as designs/make.py recorded it: each answer belongs to its command and parameters.
@@ -252,7 +252,7 @@ fn a_plate_with_three_hundred_holes() {
         for k in 0..60 {
             let p = [0.1 + 0.2999 * i as f64, 1.03 + 6.67 * k as f64 + 0.0031 * i as f64];
             let near = (0..8).any(|a| holes(add(p, [(a as f64 * 0.785).cos(), (a as f64 * 0.785).sin()], 0.03)) != holes(p));
-            wrong += usize::from(!near && (s.part.height(p, 1e-3, estlcam_cam::drop::Shape::Flat, f64::MIN) - holes(p)).abs() > 1e-6);
+            wrong += usize::from(!near && (s.part.height(p, 1e-3, solidcraft_cnc::drop::Shape::Flat, f64::MIN) - holes(p)).abs() > 1e-6);
         }
     }
     assert_eq!(wrong, 0);
@@ -268,7 +268,7 @@ fn a_plate_with_three_hundred_holes() {
 #[test]
 fn the_check_of_a_plate_with_many_holes_is_not_blind() {
     let s = record("holes").setup(json!({})).unwrap();
-    let t: Tool = estlcam_cam::library::read(&tool(1)).unwrap();
+    let t: Tool = solidcraft_cnc::library::read(&tool(1)).unwrap();
     let c = [15.0, 39.7];
     // Around in a hole with a 6 mm cutter, by its rim's distance from the axis.
     let around = |rim: f64| -> Result<(), String> {
@@ -474,7 +474,7 @@ fn a_plate_with_many_chamfered_holes_dowel_holes_and_round_recesses_is_read() {
             continue;
         }
         looked += 1;
-        let got = s.part.height(p, 1e-3, estlcam_cam::drop::Shape::Flat, f64::MIN);
+        let got = s.part.height(p, 1e-3, solidcraft_cnc::drop::Shape::Flat, f64::MIN);
         if (got - want).abs() > 0.03 {
             wrong.push((p, got, want));
         }

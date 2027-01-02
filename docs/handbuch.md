@@ -8,7 +8,7 @@ lang: de
 
 Aus einem SolidCraft-Modell wird mit drei Knöpfen ein fertiges Programm für Estlcam:
 
-| <img src="../package/estlcam-cam/icons/part.svg" width="56" alt=""> | <img src="../package/estlcam-cam/icons/simulate.svg" width="56" alt=""> | <img src="../package/estlcam-cam/icons/post.svg" width="56" alt=""> |
+| <img src="../package/solidcraft-cnc/icons/part.svg" width="56" alt=""> | <img src="../package/solidcraft-cnc/icons/simulate.svg" width="56" alt=""> | <img src="../package/solidcraft-cnc/icons/post.svg" width="56" alt=""> |
 | :---: | :---: | :---: |
 | **Teil fräsen** | **Ansehen** | **Programm speichern** |
 | Material, Rohteil und Nullpunkt wählen, den Rest plant das Plugin | Zusehen, wie das Teil entsteht | Programm und Einrichteblatt für die Maschine |
@@ -20,7 +20,7 @@ Davor hakst du einmal unter **Meine Fräser** ab, was du hast, und füllst **Mei
 
 ## 1 Installieren
 
-1. SolidCraft ab Version 0.78 öffnen und unter **Plugins** die Datei `estlcam-cam-0.1.0.zip` installieren.
+1. SolidCraft ab Version 0.78 öffnen und unter **Plugins** die Datei `solidcraft-cnc-0.1.0.zip` installieren.
 2. Bei der Freigabe zwei Ordner wählen: `gcode` für die Programme und `werkzeuge` für die Fräserliste als CSV-Datei.
 3. Der Freigabe für mehr Rechenaufwand zustimmen, ohne sie startet das Plugin nicht.
 4. SolidCraft neu starten und oben links den Arbeitsbereich **Fertigen** wählen.
@@ -309,14 +309,14 @@ Form, Taschen, Löcher, Fasen und zuletzt Ausschneiden. Danach **Ansehen** und *
 
 | | Schritt | Wofür | Fräser | Ohne Auswahl |
 | --- | --- | --- | --- | --- |
-| <img src="../package/estlcam-cam/icons/face.svg" width="24" alt=""> | Oberfläche fräsen | Nimmt ab, was oben zu viel ist | Plan-, Schaft-, Torusfräser | das ganze Rohteil |
-| <img src="../package/estlcam-cam/icons/pocket.svg" width="24" alt=""> | Tasche fräsen | Taschen, Stufen, kleine Durchbrüche | Schaft-, Torusfräser | alle |
-| <img src="../package/estlcam-cam/icons/contour.svg" width="24" alt=""> | Ausschneiden | An Wänden entlang, mit Haltestegen | Schaft-, Torusfräser | Ausschnitte und Außenkontur |
-| <img src="../package/estlcam-cam/icons/undercut.svg" width="24" alt=""> | Grat- und T-Nut | Gratnuten, Flanken von Gratleisten, T-Nuten, Aufhängelöcher | Schwalbenschwanz-, T-Nutfräser | alle, zu denen der Fräser passt |
-| <img src="../package/estlcam-cam/icons/chamfer.svg" width="24" alt=""> | Kante anfasen | Modellierte Fasen und Senkungen | V-Fräser, Gravierstichel, Zentrierbohrer | alle mit passendem Winkel |
-| <img src="../package/estlcam-cam/icons/drill.svg" width="24" alt=""> | Löcher bohren | Bohren oder nur zentrieren | Bohrer; Zentrierbohrer, V-Fräser | Löcher mit dem Durchmesser des Bohrers |
-| <img src="../package/estlcam-cam/icons/rough.svg" width="24" alt=""> | Form grob fräsen | Räumt um freie Formen in Stufen | Schaft-, Torusfräser | das ganze Rohteil |
-| <img src="../package/estlcam-cam/icons/parallel.svg" width="24" alt=""> | Form fein fräsen | Geneigte und gewölbte Flächen in parallelen Bahnen | Kugel-, Torusfräser | alle geneigten Flächen |
+| <img src="../package/solidcraft-cnc/icons/face.svg" width="24" alt=""> | Oberfläche fräsen | Nimmt ab, was oben zu viel ist | Plan-, Schaft-, Torusfräser | das ganze Rohteil |
+| <img src="../package/solidcraft-cnc/icons/pocket.svg" width="24" alt=""> | Tasche fräsen | Taschen, Stufen, kleine Durchbrüche | Schaft-, Torusfräser | alle |
+| <img src="../package/solidcraft-cnc/icons/contour.svg" width="24" alt=""> | Ausschneiden | An Wänden entlang, mit Haltestegen | Schaft-, Torusfräser | Ausschnitte und Außenkontur |
+| <img src="../package/solidcraft-cnc/icons/undercut.svg" width="24" alt=""> | Grat- und T-Nut | Gratnuten, Flanken von Gratleisten, T-Nuten, Aufhängelöcher | Schwalbenschwanz-, T-Nutfräser | alle, zu denen der Fräser passt |
+| <img src="../package/solidcraft-cnc/icons/chamfer.svg" width="24" alt=""> | Kante anfasen | Modellierte Fasen und Senkungen | V-Fräser, Gravierstichel, Zentrierbohrer | alle mit passendem Winkel |
+| <img src="../package/solidcraft-cnc/icons/drill.svg" width="24" alt=""> | Löcher bohren | Bohren oder nur zentrieren | Bohrer; Zentrierbohrer, V-Fräser | Löcher mit dem Durchmesser des Bohrers |
+| <img src="../package/solidcraft-cnc/icons/rough.svg" width="24" alt=""> | Form grob fräsen | Räumt um freie Formen in Stufen | Schaft-, Torusfräser | das ganze Rohteil |
+| <img src="../package/solidcraft-cnc/icons/parallel.svg" width="24" alt=""> | Form fein fräsen | Geneigte und gewölbte Flächen in parallelen Bahnen | Kugel-, Torusfräser | alle geneigten Flächen |
 
 ### 6.2 Was alle Schritte gemeinsam haben
 

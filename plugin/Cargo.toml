@@ -1,5 +1,5 @@
 [package]
-name = "estlcam-cam"
+name = "solidcraft-cnc"
 version = "0.1.0"
 edition = "2021"
 description = "CAM for Estlcam inside SolidCraft: setups, operations, simulation, G-code"

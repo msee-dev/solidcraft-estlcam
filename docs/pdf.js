@@ -1,7 +1,7 @@
 // Turns the plain page pandoc makes from handbuch.md into the printed handbook. Called with the page
 // numbers of the headings, which are known only after a first run without them.
 (numbers) => {
-  const icons = '../package/estlcam-cam/icons/';
+  const icons = '../package/solidcraft-cnc/icons/';
   const make = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
   const img = name => `<img src="${icons}${name}.svg" alt="">`;
   const file = f => f.querySelector('img').getAttribute('src').split('/').pop().replace(/\.\w+$/, '');

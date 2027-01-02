@@ -1,6 +1,6 @@
 //! The drop-cutter against a brute-force search over densely sampled triangles.
 
-use estlcam_cam::drop::{Part, Shape};
+use solidcraft_cnc::drop::{Part, Shape};
 
 /// Repeatable numbers in 0..1.
 struct Dice(u64);

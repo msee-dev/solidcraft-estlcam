@@ -1,6 +1,6 @@
 //! Parts from outlines and pockets, without SolidCraft's answers about a real one.
 
-use estlcam_cam::{drop::Part, geom::*, job, model::*, sim::Stock};
+use solidcraft_cnc::{drop::Part, geom::*, job, model::*, sim::Stock};
 
 pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Loop {
     bulged(&[([x, y], 0.0), ([x + w, y], 0.0), ([x + w, y + h], 0.0), ([x, y + h], 0.0)])

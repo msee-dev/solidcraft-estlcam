@@ -8,7 +8,7 @@ Macht aus einem SolidCraft-Modell mit drei Knöpfen ein fertiges Programm für E
 
 ## Installieren
 
-1. `estlcam-cam-<Version>.zip` aus dem [neuesten Release](https://github.com/msee-dev/solidcraft-estlcam/releases/latest) laden. Selbst bauen geht mit `./build.sh`.
+1. `solidcraft-cnc-<Version>.zip` aus dem [neuesten Release](https://github.com/msee-dev/solidcraft-cnc/releases/latest) laden. Selbst bauen geht mit `./build.sh`.
 2. In SolidCraft (ab 0.78) unter **Plugins** das Zip installieren.
 3. Bei der Freigabe zwei Ordner wählen: `gcode` (Programme und Einrichteblatt) und `werkzeuge` (`werkzeuge.csv`).
 4. Dem höheren Rechenaufwand zustimmen. Große 3D-Teile brauchen ihn, ohne Zustimmung startet das Plugin nicht.
@@ -57,7 +57,7 @@ SolidCraft als Update anbietet. Die Version steht in `plugin/Cargo.toml` und mus
 
 ```sh
 python3 designs/make.py <solidcraft-cli>     # Testteile und aufgezeichnete Antworten
-solidcraft-cli plugin check package/estlcam-cam
+solidcraft-cli plugin check package/solidcraft-cnc
 python3 check_parts.py <solidcraft-cli>      # braucht numpy
 ```
 

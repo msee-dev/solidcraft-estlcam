@@ -31,11 +31,11 @@ jobs:
       # As it is, so that the download installs in SolidCraft without unpacking.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: dist/estlcam-cam-*.zip
+          path: dist/solidcraft-cnc-*.zip
           archive: false
           if-no-files-found: error
 
-  # SolidCraft looks for updates in the latest release: tag v<version>, one estlcam-cam-<version>.zip.
+  # SolidCraft looks for updates in the latest release: tag v<version>, one solidcraft-cnc-<version>.zip.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: zip
@@ -58,8 +58,8 @@ jobs:
           cat > notes.md <<EOF
           CAM für Estlcam 13 in SolidCraft (ab 0.78): Teil fräsen, ansehen, Programm speichern.
 
-          **Installieren:** \`estlcam-cam-${TAG#v}.zip\` laden und in SolidCraft unter **Plugins** installieren. Wie es weitergeht, steht im [Handbuch](https://github.com/$GH_REPO/blob/$TAG/docs/handbuch.md) ([PDF](https://github.com/$GH_REPO/raw/$TAG/docs/handbuch.pdf)).
+          **Installieren:** \`solidcraft-cnc-${TAG#v}.zip\` laden und in SolidCraft unter **Plugins** installieren. Wie es weitergeht, steht im [Handbuch](https://github.com/$GH_REPO/blob/$TAG/docs/handbuch.md) ([PDF](https://github.com/$GH_REPO/raw/$TAG/docs/handbuch.pdf)).
 
           **Schnittwerte sind gerechnete Startwerte.** Jedes neue Programm in Estlcam ansehen und einmal in der Luft fahren.
           EOF
-          gh release create "$TAG" "estlcam-cam-${TAG#v}.zip" --verify-tag --title "CNC für SolidCraft ${TAG#v}" --notes-file notes.md
+          gh release create "$TAG" "solidcraft-cnc-${TAG#v}.zip" --verify-tag --title "CNC für SolidCraft ${TAG#v}" --notes-file notes.md

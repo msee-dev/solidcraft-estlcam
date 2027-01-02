@@ -1,8 +1,8 @@
 //! Sliding dovetails and T-slots, compared with what the cutters take out of the sheet in space.
 
-use estlcam_cam::cam::{self, Move};
-use estlcam_cam::geom::*;
-use estlcam_cam::{auto, job, library, review};
+use solidcraft_cnc::cam::{self, Move};
+use solidcraft_cnc::geom::*;
+use solidcraft_cnc::{auto, job, library, review};
 use serde_json::{json, Value};
 
 fn setup(name: &str, p: Value) -> job::Setup {

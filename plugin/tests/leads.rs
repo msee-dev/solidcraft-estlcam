@@ -3,8 +3,8 @@
 mod common;
 
 use common::*;
-use estlcam_cam::cam::{self, Move};
-use estlcam_cam::{geom::*, job, library, sim::Stock};
+use solidcraft_cnc::cam::{self, Move};
+use solidcraft_cnc::{geom::*, job, library, sim::Stock};
 use serde_json::{json, Value};
 
 fn sheet(s: &job::Setup) -> Stock {
