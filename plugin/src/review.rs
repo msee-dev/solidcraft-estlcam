@@ -1,12 +1,16 @@
 //! What a program leaves uncut: the areas that no operation has finished.
 
 use crate::cam::Move;
+use crate::auto::{self, Fit};
 use crate::cam::{arc_seg, corner_rest};
 use crate::drop::Shape;
 use crate::geom::*;
 use crate::job::{title, Path, Setup};
 use crate::model::{Feature, Kind};
+use crate::library::{BALL, BULL, DRILL, END, ENGRAVER, SPOT, V};
 use crate::sim::Stock;
+use crate::text;
+use serde_json::Value;
 
 /// Thinner than this is an allowance on a floor or the picture's rounding.
 const THIN: f64 = 0.1;
@@ -119,7 +123,7 @@ fn middle(mut v: Vec<f64>) -> f64 {
 
 /// Points beside a contour at even distances, `by` to its left, where a counter-clockwise one has
 /// its inside.
-fn beside(contour: &Loop, by: f64) -> Vec<P2> {
+pub(crate) fn beside(contour: &Loop, by: f64) -> Vec<P2> {
     let whole = contour.length();
     let n = whole.clamp(24.0, 600.0) as usize;
     (0..n).map(|k| {
@@ -200,8 +204,23 @@ fn beside_wall(s: &Setup, swept: &Swept, aside: f64, f: &Feature, side: f64) -> 
         let mut points = beside(&f.contour, side * by);
         // Where the sheet ends at the part there is nothing to cut.
         points.retain(|p| p[0] > s.stock[0] && p[0] < s.stock[2] && p[1] > s.stock[1] && p[1] < s.stock[3]);
-        if points.len() < 3 { 0.0 } else { middle(swept.heights(&points, s.stock_top)) - f.to }
+        if points.len() < 3 {
+            return 0.0;
+        }
+        let heights = swept.heights(&points, s.stock_top);
+        // Around a small cut-out the tabs can take more than half of the way.
+        let tabs = swept.paths.iter().map(|q| q.tab_top).fold(f.to, f64::max) + THIN;
+        let through = heights.iter().any(|z| *z <= f.to + THIN);
+        let stands = middle(heights);
+        if through && stands <= tabs { 0.0 } else { stands - f.to }
     })
+}
+
+/// Whether a cutter went around the part at all, be it beside a sheet that is no larger.
+fn been_around(s: &Setup, swept: &Swept, aside: f64, f: &Feature) -> bool {
+    let points = beside(&f.contour, -(aside + 0.3));
+    let through = swept.heights(&points, s.stock_top).iter().filter(|z| **z <= f.to + THIN).count();
+    4 * through > points.len()
 }
 
 /// Whether a longer stretch of a wall was not reached, as in a slot that is narrower than the
@@ -225,45 +244,53 @@ fn stretch_left(s: &Setup, swept: &Swept, paths: &[Path], f: &Feature, side: f64
 /// The cut-outs that nothing cuts free.
 pub fn forgotten<'a>(s: &'a Setup, paths: &[Path]) -> Vec<&'a Feature> {
     let (swept, aside) = (Swept::new(s, paths), aside(paths));
-    s.model.features.iter().filter(|f| f.kind == Kind::Cutout && beside_wall(s, &swept, aside, f, 1.0)[1] > THIN).collect()
+    s.model.features.iter().filter(|f| f.kind == Kind::Cutout && !s.cut_out && beside_wall(s, &swept, aside, f, 1.0)[1] > THIN).collect()
 }
 
-/// What the program leaves standing, for people. `stock` is what is there at its end.
-pub fn unfinished(s: &Setup, paths: &[Path], stock: &Stock) -> Vec<String> {
-    let swept = Swept::new(s, paths);
+/// A feature that is not finished.
+pub struct Gap {
+    /// Its place in the model's list.
+    pub feature: usize,
+    /// How high material stands, and whether only at the wall.
+    pub stands: f64,
+    pub edge: bool,
+}
+
+/// What a program leaves standing.
+pub struct Left {
+    pub open: Vec<Gap>,
+    /// What still covers the part's top.
+    pub top: Option<f64>,
+    /// How high it stands on leaning and curved faces.
+    pub slopes: Option<f64>,
+    /// The places of the chamfers that are missing.
+    pub chamfers: Vec<usize>,
+}
+
+/// What is unfinished on leaning and curved faces: how high it stands on average and at most.
+pub fn slopes(s: &Setup, stock: &Stock) -> Option<(f64, f64)> {
+    survey(s, stock).1
+}
+
+/// What stands on the part's top, and on what is not level.
+fn survey(s: &Setup, stock: &Stock) -> (f64, Option<(f64, f64)>) {
     let (top, bottom) = (s.model.top, s.model.bottom);
-    let mut out = Vec::new();
-    let aside = aside(paths);
-    let mut open: Vec<String> = Vec::new();
-    for f in &s.model.features {
-        let stands = match f.kind {
-            Kind::Island => continue,
-            Kind::Pocket => [on_floor(s, f, &swept, stock); 2],
-            Kind::Cutout => beside_wall(s, &swept, aside, f, 1.0),
-            Kind::Outline => beside_wall(s, &swept, aside, f, -1.0),
-        };
-        let side = if f.kind == Kind::Outline { -1.0 } else { 1.0 };
-        let tight = || f.kind != Kind::Pocket && stretch_left(s, &swept, paths, f, side);
-        match (stands[0] > THIN || tight(), stands[1] > THIN, f.kind) {
-            (false, ..) => {}
-            (_, true, Kind::Outline) => out.push("Die Außenkontur wird nicht bis unten gefräst, das Teil bleibt im Rohteil".into()),
-            (_, false, Kind::Outline) => out.push("An der Außenkontur bleibt etwas stehen, ein Aufmaß oder zu enge Stellen".into()),
-            (_, true, _) => open.push(format!("{} ({:.1} mm stehen noch)", title(f, top), stands[0])),
-            (_, false, _) => open.push(format!("{} (an der Wand bleibt etwas stehen)", title(f, top))),
-        }
-    }
-    out.dedup();
-    if !open.is_empty() {
-        const SHOWN: usize = 4;
-        let more = if open.len() > SHOWN { format!(" und {} weitere", open.len() - SHOWN) } else { String::new() };
-        open.truncate(SHOWN);
-        out.insert(0, format!("Nicht fertig gefräst: {}{more}", open.join("; ")));
-    }
-    // The top, and what is not level.
     let (mut level, mut slopes) = (Vec::new(), Vec::new());
     let levels: Vec<f64> = s.model.features.iter().flat_map(|f| [f.from, f.to]).chain([bottom]).collect();
     // The cone at the end of a drilled hole is no slope to finish.
     let holes: Vec<(P2, f64, f64)> = s.model.features.iter().filter(|f| f.kind == Kind::Pocket).filter_map(|f| f.contour.circle().map(|(c, r)| (c, r, f.to))).collect();
+    // A broken edge is none either: `left` looks at those on their own.
+    let edges: Vec<([f64; 4], f64, f64, Vec<(P2, P2)>)> = s.model.chamfers.iter().filter(|c| auto::breaks_edge(c)).map(|c| {
+        let wide = (c.high - c.low) * c.angle.to_radians().tan() + stock.cell;
+        let lines: Vec<(P2, P2)> = c.edge.iter().flat_map(|e| {
+            let n = chords(e, 0.02);
+            (0..n).map(move |i| (e.at(i as f64 / n as f64), e.at((i + 1) as f64 / n as f64)))
+        }).collect();
+        let ends = || lines.iter().flat_map(|l| [l.0, l.1]);
+        let (min, max) = (|k: usize| ends().map(|p| p[k]).fold(f64::MAX, f64::min) - wide, |k: usize| ends().map(|p| p[k]).fold(f64::MIN, f64::max) + wide);
+        ([min(0), min(1), max(0), max(1)], c.low, wide, lines)
+    }).collect();
+    let on_edge = |p: P2, z: f64| edges.iter().any(|(b, low, wide, lines)| z > low - 0.02 && p[0] > b[0] && p[1] > b[1] && p[0] < b[2] && p[1] < b[3] && lines.iter().any(|l| point_seg(p, l.0, l.1) < *wide));
     let every = ((stock.nx * stock.ny) as f64 / 40_000.0).sqrt().ceil().max(1.0) as usize;
     for j in (0..stock.ny).step_by(every) {
         for i in (0..stock.nx).step_by(every) {
@@ -273,36 +300,158 @@ pub fn unfinished(s: &Setup, paths: &[Path], stock: &Stock) -> Vec<String> {
             let left = stock.heights[j * stock.nx + i] - part;
             if part > top - 0.02 {
                 level.push(left);
-            } else if part > bottom + 0.05 && levels.iter().all(|z| (part - z).abs() > 0.02) && !holes.iter().any(|(c, r, to)| part < *to && dist(p, *c) < *r) {
+            } else if part > bottom + 0.05 && levels.iter().all(|z| (part - z).abs() > 0.02) && !holes.iter().any(|(c, r, to)| part < *to && dist(p, *c) < *r) && !on_edge(p, part) {
                 slopes.push(left);
             }
         }
     }
-    let left = middle(level);
-    if s.stock_top > top + 0.05 && left > 0.05 {
-        out.push(format!("Das Aufmaß oben steht noch ({left:.2} mm)"));
-    }
-    let most = slopes.iter().copied().fold(0.0, f64::max);
-    let high = slopes.iter().filter(|l| **l > GROOVE).count();
+    let mut above: Vec<f64> = slopes.iter().copied().filter(|l| *l > GROOVE).collect();
+    above.sort_by(f64::total_cmp);
+    let high = above.len();
+    // A few cells lie right at a wall, and say how high that is.
+    let most = above.get(high * 9 / 10).copied().unwrap_or(0.0);
     let area = high as f64 * (every as f64 * stock.cell).powi(2);
-    if slopes.len() >= 12 && (high * 5 > slopes.len() || area > 100.0 && high * 10 > slopes.len()) {
-        out.push(format!("Geneigte oder gewölbte Flächen sind nicht fertig (bis {most:.1} mm stehen noch)"));
-    } else {
-        let missing = |c: &&crate::model::Chamfer| {
-            let (high, slope) = (c.high - c.low, c.angle.to_radians().tan());
-            // Half way up the slope, which lies on the left of its lower edge.
-            let points: Vec<P2> = c.edge.iter().map(|e| {
-                let v = e.tangent(0.5);
-                add(e.at(0.5), [-v[1], v[0]], 0.5 * high * slope)
-            }).collect();
-            middle(swept.heights(&points, s.stock_top)) > c.low + 0.8 * high
+    let rough = slopes.len() >= 12 && (high * 5 > slopes.len() || area > 100.0 && high * 10 > slopes.len());
+    let mean = slopes.iter().map(|l| l.max(0.0)).sum::<f64>() / slopes.len().max(1) as f64;
+    (middle(level), rough.then_some((mean, most)))
+}
+
+/// What the program leaves standing. `stock` is what is there at its end.
+pub fn left(s: &Setup, paths: &[Path], stock: &Stock) -> Left {
+    let swept = Swept::new(s, paths);
+    let aside = aside(paths);
+    let mut open = Vec::new();
+    for (feature, f) in s.model.features.iter().enumerate() {
+        let side = if f.kind == Kind::Outline { -1.0 } else { 1.0 };
+        if s.cut_out && matches!(f.kind, Kind::Outline | Kind::Cutout) {
+            continue;
+        }
+        let stands = match f.kind {
+            Kind::Island => continue,
+            Kind::Pocket => [on_floor(s, f, &swept, stock); 2],
+            Kind::Cutout | Kind::Outline => beside_wall(s, &swept, aside, f, side),
         };
-        let n = s.model.chamfers.iter().filter(missing).count();
-        if n > 0 {
-            out.push(format!("{n} Fase(n) oder Senkung(en) sind nicht gefräst"));
+        let tight = || f.kind != Kind::Pocket && stretch_left(s, &swept, paths, f, side);
+        if stands[0] > THIN || tight() {
+            open.push(Gap { feature, stands: stands[0], edge: stands[1] <= THIN || f.kind == Kind::Outline && been_around(s, &swept, aside, f) });
         }
     }
+    let (above, slopes) = survey(s, stock);
+    let missing = |c: &crate::model::Chamfer| {
+        let (high, slope) = (c.high - c.low, c.angle.to_radians().tan());
+        // Half way up the slope, which lies on the left of its lower edge.
+        let points: Vec<P2> = c.edge.iter().map(|e| {
+            let v = e.tangent(0.5);
+            add(e.at(0.5), [-v[1], v[0]], 0.5 * high * slope)
+        }).collect();
+        // From this side it may lie under something else.
+        let hidden = points.iter().filter(|p| s.part.height(**p, 1e-3, Shape::Flat, f64::MIN) > c.low + 0.5 * high + 0.1).count();
+        2 * hidden < points.len() && middle(swept.heights(&points, s.stock_top)) > c.low + 0.8 * high
+    };
+    // Another one that is not done counts as a slope.
+    let low = |c: &crate::model::Chamfer| slopes.is_none() || auto::breaks_edge(c);
+    let chamfers = (0..s.model.chamfers.len()).filter(|i| low(&s.model.chamfers[*i]) && missing(&s.model.chamfers[*i])).collect();
+    Left { open, top: Some(above).filter(|l| s.stock_top > s.model.top + 0.05 && *l > 0.05), slopes: slopes.map(|l| l.1), chamfers }
+}
+
+/// The names of the entries that mend something.
+const REWORK: &str = "\"Reste fräsen\"";
+
+fn named(t: &Value) -> String {
+    format!("T{} ({} mm)", t["number"], t["diameter"])
+}
+
+/// Why a feature is not finished, and what helps. `own` are the tools the user has.
+fn remedy(s: &Setup, paths: &[Path], f: &Feature, gap: &Gap, own: &[Value]) -> String {
+    let used: Vec<&crate::cam::Tool> = paths.iter().map(|q| &q.tool).filter(|t| [END, BULL].contains(&t.kind.as_str())).collect();
+    let mills = auto::mills(own);
+    let does = |t: &&Value| matches!(auto::suits(s, f, t), Fit::Whole | Fit::Short);
+    let drills = own.iter().filter(|t| text(t, "kind", "") == DRILL);
+    let helper = mills.iter().copied().chain(drills).find(does);
+    let thick = used.iter().filter(|t| crate::cam::reach(f, t.diameter).is_none_or(|r| r.left > 0.0)).map(|t| t.diameter).fold(f64::MAX, f64::min);
+    let fits = used.iter().any(|t| crate::cam::reach(f, t.diameter).is_some_and(|r| r.left == 0.0));
+    let why = match () {
+        _ if fits && gap.edge => return "Dort lässt ein Schritt ein Aufmaß oder einen Versatz stehen".into(),
+        _ if fits || thick == f64::MAX => "Noch kein Schritt fräst das".to_string(),
+        _ => format!("Der {thick}-mm-Fräser passt dort nicht überall hin"),
+    };
+    if let Some(t) = helper {
+        return format!("{why}. {REWORK} macht es mit {} fertig", named(t));
+    }
+    let drills = own.iter().filter(|t| text(t, "kind", "") == DRILL);
+    let wide_enough = |t: &Value| text(t, "kind", "") == DRILL || crate::cam::reach(f, t["diameter"].as_f64().unwrap_or(0.0)).is_some_and(|r| r.left == 0.0);
+    if let Some(t) = mills.iter().copied().chain(drills).find(|t| auto::suits(s, f, t) == Fit::Stubby && wide_enough(t)) {
+        let limit = if auto::length(t) < t["reach"].as_f64().unwrap_or(f64::MAX) { "Seine Schneide ist nur" } else { "Er ist nur" };
+        let end = if limit.starts_with("Er") { "ausgespannt" } else { "lang und der Schaft dicker" };
+        return format!("{why}, und {} ist zu kurz: {limit} {:.1} mm {end}, nötig sind {:.1} mm", named(t), auto::length(t), auto::needs(s, f, t));
+    }
+    let drill = f.contour.circle().map(|(_, r)| format!("ein Bohrer mit {:.1} mm oder ", 2.0 * r)).unwrap_or_default();
+    match auto::needed(f) {
+        0.0 => format!("{why}. Die Stelle ist zu eng zum Fräsen"),
+        d => format!("{why}. Dafür fehlt dir {drill}ein Fräser mit höchstens {d} mm"),
+    }
+}
+
+/// What the program leaves standing, for people: what, why, and what helps.
+pub fn unfinished(s: &Setup, paths: &[Path], stock: &Stock, own: &[Value]) -> Vec<String> {
+    told(s, paths, &left(s, paths, stock), own)
+}
+
+pub fn told(s: &Setup, paths: &[Path], left: &Left, own: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    // Those with the same remedy are told together.
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for g in &left.open {
+        let f = &s.model.features[g.feature];
+        if f.kind == Kind::Outline {
+            let long = auto::mills(own).iter().any(|t| auto::reaches(t, auto::depth(s, f)));
+            out.push(if g.edge { "An der Außenkontur bleibt etwas stehen, ein Aufmaß oder zu enge Stellen. \"Ansehen\" zeigt es orange".into() } else { "Die Außenkontur wird nicht bis unten gefräst, das Teil bleibt im Rohteil. ".to_string() + &if long { "Dafür gibt es \"Ausschneiden\"".into() } else { format!("Dafür fehlt dir ein Schaftfräser, der {:.1} mm tief kommt", auto::depth(s, f)) } });
+            continue;
+        }
+        let how = if g.edge { "an der Wand bleibt etwas stehen".into() } else { format!("{:.1} mm stehen noch", g.stands) };
+        let (name, help) = (format!("{} ({how})", title(f, s.model.top)), remedy(s, paths, f, g, own));
+        match groups.iter_mut().find(|o| o.0 == help) {
+            Some(o) => o.1.push(name),
+            None => groups.push((help, vec![name])),
+        }
+    }
+    out.dedup();
+    for (k, (help, mut names)) in groups.into_iter().enumerate() {
+        const SHOWN: usize = 4;
+        let more = if names.len() > SHOWN { format!(" und {} weitere", names.len() - SHOWN) } else { String::new() };
+        names.truncate(SHOWN);
+        out.insert(k, format!("Nicht fertig gefräst: {}{more}. {help}", names.join("; ")));
+    }
+    if let Some(l) = left.top {
+        out.push(format!("Das Aufmaß oben steht noch ({l:.2} mm). Dafür gibt es \"Oberfläche fräsen\""));
+    }
+    if let Some(most) = left.slopes {
+        let help = match () {
+            _ if paths.iter().any(|q| q.tool.kind == BALL) => "Ein kleinerer Bahnabstand oder Kugelfräser lässt weniger stehen",
+            _ if own.iter().any(|t| text(t, "kind", "") == BALL) => "Dafür gibt es \"Form fein fräsen\"",
+            _ => "Dafür fehlt dir ein Kugelfräser",
+        };
+        out.push(format!("Geneigte oder gewölbte Flächen sind nicht fertig (bis {most:.1} mm stehen noch). {help}"));
+    }
+    if let Some(i) = left.chamfers.first() {
+        let whole = 2.0 * s.model.chamfers[*i].angle;
+        let has = own.iter().any(|t| [V, ENGRAVER, SPOT].contains(&text(t, "kind", "")) && t["angle"].as_f64().is_some_and(|a| (a - whole).abs() < 0.2));
+        let ball = own.iter().any(|t| text(t, "kind", "") == BALL);
+        let help = match (has, ball) {
+            (true, _) => "Dafür gibt es \"Kante anfasen\"".to_string(),
+            (_, true) => format!("Dafür fehlt dir ein V-Fräser mit {whole:.0}°. Mit deinem Kugelfräser geht es auch, mit \"Form fein fräsen\""),
+            _ => format!("Dafür fehlt dir ein V-Fräser mit {whole:.0}°"),
+        };
+        out.push(format!("{} Fase(n) oder Senkung(en) sind nicht gefräst. {help}", left.chamfers.len()));
+    }
     out
+}
+
+/// Inner corners that stay round because of the cutter, and the one that gets further, if there is one.
+pub fn rounded(s: &Setup, paths: &[Path], own: &[Value]) -> Option<String> {
+    let (t, n, r) = auto::sharper(s, paths, own)?;
+    let corners = if n == 1 { "1 Innenecke bleibt".to_string() } else { format!("{n} Innenecken bleiben") };
+    Some(format!("{corners} rund (Radius {r} mm), weil der {}-mm-Fräser nicht weiter hineinkommt. {REWORK} macht sie mit {} enger", 2.0 * r, named(t)))
 }
 
 /// How deep the cutter's middle runs in solid material over a longer way, or 0. A finishing cut or

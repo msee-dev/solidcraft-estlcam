@@ -13,10 +13,16 @@ class Form:
     """The fields of one dialog, in order, under folding headings."""
 
     def __init__(self):
-        self.fields, self.head = {}, None
+        self.fields, self.head, self.hidden = {}, None, False
 
     def section(self, name, is_open=True):
         self.head = (name, is_open)
+        return self
+
+    def more(self):
+        """What follows is only there with a switch on; without it the plugin's own defaults hold."""
+        self.switch("more", "Mehr Einstellungen", "Ohne Haken gelten für alles Weitere die Vorgaben", False)
+        self.hidden = True
         return self
 
     def add(self, key, title, description, only=None, **schema):
@@ -26,8 +32,13 @@ class Form:
             if not self.head[1]:
                 extra["x-solidcraft-section-open"] = False
             self.head = None
-        if only:
-            extra["x-solidcraft-visible-when"] = {"field": only[0], "in" if isinstance(only[1], list) else "eq": only[1]}
+        conditions = [{"field": "more", "eq": True}] if self.hidden else []
+        if isinstance(only, dict):
+            conditions.append(only)
+        elif only:
+            conditions.append({"field": only[0], "in" if isinstance(only[1], list) else "eq": only[1]})
+        if conditions:
+            extra["x-solidcraft-visible-when"] = conditions[0] if len(conditions) == 1 else {"all": conditions}
         self.fields[key] = {**schema, "title": title, "description": description, **extra}
         return self
 
@@ -65,44 +76,58 @@ class Form:
 OUTPUTS = [(1, "M08 schaltet ein, M09 aus"), (2, "M10 schaltet ein, M11 aus")]
 
 
-def operation(over=True, down=True):
-    f = Form().section("Werkzeug").string("op", "Kennung", "Vom Plugin gesetzt").hooked("tool", "Werkzeug", "Aus der Werkzeugbibliothek")
-    f.hooked("setup", "Setup", "Wozu die Operation gehört")
-    f.string("name", "Name", "Leer: Name der Operation")
-    f.section("Schnittwerte (0 = vom Werkzeug)", False)
-    f.number("rpm", "Drehzahl", "U/min. 0: Wert des Werkzeugs", 0, 0, 100000, whole=True)
-    f.number("feed", "Vorschub", "mm/min. 0: Wert des Werkzeugs", 0, 0, 50000)
-    f.number("plunge", "Eintauchvorschub", "mm/min nach unten. 0: Wert des Werkzeugs", 0, 0, 50000)
+TOOL = "Automatisch nimmt den größten deiner Fräser, der nichts stehen lässt"
+
+
+def operation(over=True, down=True, main=None):
+    """`main` adds what the form shows at once besides the tool."""
+    f = Form().string("op", "Kennung", "Vom Plugin gesetzt").hooked("tool", "Fräser", TOOL)
+    if main:
+        main(f)
+    f.hooked("setup", "Setup", "Wozu der Schritt gehört").more()
+    f.string("name", "Name", "Leer: wie der Knopf")
+    f.section("Schnittwerte (0 = vom Fräser)", False)
+    f.number("rpm", "Drehzahl", "U/min. 0: Wert des Fräsers", 0, 0, 100000, whole=True)
+    f.number("feed", "Vorschub", "mm/min. 0: Wert des Fräsers", 0, 0, 50000)
+    f.number("plunge", "Eintauchvorschub", "mm/min nach unten. 0: Wert des Fräsers", 0, 0, 50000)
     if down:
-        f.number("step_down", "Zustellung", "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache", 0, 0, 200, "mm")
+        f.number("step_down", "Zustellung", "Größte Tiefe je Durchgang. 0: Wert des Fräsers, bei Schonend das Dreifache", 0, 0, 200, "mm")
     if over:
-        f.number("step_over", "Bahnabstand", "Prozent des Durchmessers. 0: Wert des Werkzeugs", 0, 0, 90)
-    f.section("Ausgänge", False)
-    for k, words in OUTPUTS:
-        f.choice(f"out{k}", f"Ausgang {k}", f"{words}. Während dieser Operation", "Wie im Setup", "An", "Aus")
+        plain = {"only": ("way", PLAIN)} if over == "way" else {}
+        f.number("step_over", "Bahnabstand", "Prozent des Durchmessers. 0: Wert des Fräsers", 0, 0, 90, **plain)
     return f
 
 
-REST = "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
+def outputs(f):
+    f.section("Ausgänge", False)
+    for k, words in OUTPUTS:
+        f.choice(f"out{k}", f"Ausgang {k}", f"{words}. Während dieses Schritts", "Wie bei der Maschine", "An", "Aus")
+    return f
+
+
+PLAIN, GENTLE = "Normal", "Schonend (adaptiv)"
+
+
+def clearing(f, fine=False):
+    """The way of clearing, which a pocket and a rough form share."""
+    f.section("Räumen", False).choice("way", "Art", "Schonend hält die Schnittbreite klein und fräst dafür tiefer", PLAIN, GENTLE)
+    f.number("load", "Schnittbreite", "Höchstens, in Prozent des Durchmessers", 15, 2, 45, only=("way", GENTLE))
+    if fine:
+        f.number("fine_down", "Feine Zustellung", "Stufen an Schrägen, von unten nach oben. 0: Zustellung des Fräsers", 0, 0, 200, "mm", only=("way", GENTLE))
+    return f
 
 
 def rest(f):
-    return f.switch("rest", "Nur Restmaterial", REST, False)
-
-
-def adaptive(f):
-    direction(f.section("Durchgänge"))
-    f.number("load", "Optimale Last", "Größte Schnittbreite in Prozent des Durchmessers", 15, 2, 45)
-    return f
+    return f.switch("rest", "Nur, was noch steht", "Lässt Bahnen weg, wo frühere Schritte schon alles abgetragen haben", False)
 
 
 def direction(f):
     return f.choice("direction", "Fräsrichtung", "Für eine rechtsdrehende Spindel", "Gleichlauf", "Gegenlauf")
 
 
-def finishing(f):
+def finishing(f, **only):
     both, rough, finish = "Schruppen und schlichten", "Nur schruppen", "Nur schlichten"
-    f.section("Schruppen und Schlichten").choice("work", "Bearbeitung", "Nur schruppen und Nur schlichten: für zwei Operationen mit verschiedenen Fräsern", "Direkt auf Maß", both, rough, finish)
+    f.section("Schruppen und Schlichten", False).choice("work", "Bearbeitung", "Nur schruppen und Nur schlichten: für zwei Schritte mit verschiedenen Fräsern", "Direkt auf Maß", both, rough, finish, **only)
     f.number("finish_stock", "Schlichtaufmaß", "Was ein Schlichtgang an der Wand abnimmt", 0.3, 0.01, 5, "mm", only=("work", [both, rough, finish]))
     f.number("finish_passes", "Schlichtgänge", "Bahnen nacheinander zur Wand hin", 1, 1, 10, whole=True, only=("work", [both, rough, finish]))
     f.number("finish_down", "Schlichtzustellung", "Tiefe je Schlichtgang. 0: volle Tiefe in einem Zug", 0, 0, 200, "mm", only=("work", [both, finish]))
@@ -120,13 +145,10 @@ def relief(f):
     return f.pick("relief_at", "Ecken", "Senkrechte Kante oder Punkt der Ecke", "vertex", "edge", only=("relief", "Gewählte Ecken"))
 
 
-def entering(f):
-    f.section("Eintauchen").choice("entry", "Art", "Senkrecht nur mit einem Fräser, der über die Mitte schneidet", "Rampe", "Senkrecht")
-    return f.number("ramp", "Rampenwinkel", "In Grad; flacher schont den Fräser", 3, 0.5, 45, only=("entry", "Rampe"))
-
-
-def helix(f):
-    return f.section("Eintauchen", False).number("ramp", "Rampenwinkel", "Der Helix beim Eintauchen, in Grad", 3, 0.5, 45)
+def entering(f, **only):
+    f.section("Eintauchen", False).choice("entry", "Art", "Senkrecht nur mit einem Fräser, der über die Mitte schneidet", "Rampe", "Senkrecht", **only)
+    sloped = {"any": [{"field": "way", "eq": GENTLE}, {"field": "entry", "eq": "Rampe"}]} if only else ("entry", "Rampe")
+    return f.number("ramp", "Rampenwinkel", "In Grad; flacher schont den Fräser", 3, 0.5, 45, only=sloped)
 
 
 def leads(f, contour=False):
@@ -143,99 +165,109 @@ def leads(f, contour=False):
     return f.number("lead", "Automatischer Radius", "Bogen beim Schlichten; kleiner, wo kein Platz ist", 1, 0, 50, "mm")
 
 
-setup = Form().section("Setup").string("op", "Kennung", "Vom Plugin gesetzt").pick("parts", "Modell", "Zu fräsende Körper aus einer Platte. Leer: alle sichtbaren", "body")
-setup.string("name", "Name", "Leer: fortlaufend. Auch Vorgabe für den Dateinamen")
-setup.choice("side", "Z-Achse", "Modellrichtung, die zur Spindel zeigt", "+Z", "-Z", "+X", "-X", "+Y", "-Y")
-setup.section("Rohteil").number("stock_side", "Aufmaß seitlich", "Rings um das Modell", 5, 0, 500, "mm")
-setup.number("stock_top", "Aufmaß oben", "Über dem Modell; entfernt eine Operation \"Planfräsen\"", 0, 0, 200, "mm")
-setup.section("Werkstücknullpunkt").choice("zero", "XY", "Lage des Nullpunkts", "Rohteil links vorne", "Modell links vorne", "Modell Mitte", "Modellursprung")
-setup.choice("zero_z", "Z", "Höhe des Nullpunkts", "Rohteil Oberseite", "Modell Oberseite", "Unterseite")
-setup.section("Höhen").number("safe", "Sicherheitshöhe", "Über dem Rohteil, für Eilgänge", 5, 0.5, 200, "mm")
-setup.section("Werkzeugwechsel").choice("change", "Befehl", "M06: Estlcam leitet den Wechsel ein. M00: Das Programm hält nur an", "M06", "M00")
-setup.number("change_z", "Wechselhöhe", "Über dem Rohteil, vor und nach dem Wechsel. Höher als ein Längensensor. 0: Sicherheitshöhe", 0, 0, 500, "mm")
+MATERIALS = ["Weichholz", "Hartholz", "MDF / Multiplex", "Kunststoff (POM, PE)", "Acrylglas", "Aluminium", "Messing", "GFK / CFK"]
+TOOLS_OWN = "Werte des Werkzeugs"
+KINDS = {"Schaftfräser": "kind-end", "Torusfräser": "kind-bull", "Kugelfräser": "kind-ball", "V-Fräser": "kind-v", "Gravierstichel": "kind-engraver",
+         "Planfräser": "kind-face", "Bohrer": "kind-drill", "Zentrierbohrer": "kind-spot"}
 
-face = direction(operation().section("Durchgänge"))
-face.number("floor_stock", "Aufmaß Boden", "Bleibt über der Modelloberseite stehen", 0, 0, 20, "mm")
-entering(face)
 
-pocket = operation().section("Geometrie").pick("picks", "Taschen", "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche", "face", "edge")
-adaptive2d = operation(over=False).section("Geometrie").pick("picks", "Taschen", "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche", "face", "edge")
-adaptive(adaptive2d)
-adaptive2d.number("wall_stock", "Aufmaß Wand", "Bleibt an den Wänden stehen", 0, 0, 20, "mm")
-offset(adaptive2d)
-adaptive2d.number("floor_stock", "Aufmaß Boden", "Bleibt am Boden stehen", 0, 0, 20, "mm")
-adaptive2d.number("through", "Durchfrästiefe", "Bei Durchbrüchen unter das Teil", 0.2, 0, 10, "mm")
-relief(adaptive2d)
-helix(adaptive2d)
-leads(adaptive2d)
+def sheet(f):
+    f.number("stock_side", "Rand ringsum", "Wie weit das Rohteil auf jeder Seite über das Teil hinausgeht", 5, 0, 500, "mm")
+    return f.number("stock_top", "Oben abtragen", "Um wie viel das Rohteil dicker ist als das Teil. 0: gleich dick", 0, 0, 200, "mm")
 
-rest(pocket)
-finishing(pocket)
-direction(pocket.section("Durchgänge"))
+
+PARTS, SIDE = "Zu fräsende Körper aus einer Platte. Leer: alle sichtbaren", "Richtung im Modell, die zur Spindel zeigt"
+SIDES = ["+Z", "-Z", "+X", "-X", "+Y", "-Y"]
+
+part = Form().choice("material", "Material", "Bestimmt Drehzahl und Vorschub", *MATERIALS, TOOLS_OWN)
+sheet(part).choice("origin", "Nullpunkt", "Wo an der Maschine X, Y und Z auf null gesetzt werden: am Rohteil vorne links oder in seiner Mitte, auf seiner Oberseite oder auf der Fläche, auf der es liegt. Das ist die Opferplatte, nie der Maschinentisch",
+                   "Vorne links, Oberseite", "Vorne links, Unterseite", "Mitte, Oberseite", "Mitte, Unterseite")
+part.hooked("tool", "Fräser", "Womit gefräst wird").hooked("setup", "Plan", "Ob ein früherer Plan ersetzt wird").more()
+part.number("tabs", "Haltestege", "Je Kontur. Sie halten das Teil im Rohteil, bis man sie durchtrennt. 0: keine", 4, 0, 50, whole=True)
+part.choice("side", "Oben ist", SIDE, *SIDES).pick("parts", "Körper", PARTS, "body").string("name", "Name", "Leer: fortlaufend. Auch Vorgabe für den Dateinamen")
+
+setup = Form().string("op", "Kennung", "Vom Plugin gesetzt").choice("material", "Material", "Wählt die Schnittwerte der Fräser", TOOLS_OWN, *MATERIALS)
+sheet(setup).choice("zero", "Nullpunkt XY", "Lage des Nullpunkts", "Rohteil links vorne", "Modell links vorne", "Modell Mitte", "Modellursprung")
+setup.choice("zero_z", "Nullpunkt Z", "Höhe des Nullpunkts", "Rohteil Oberseite", "Modell Oberseite", "Unterseite").more()
+setup.choice("side", "Oben ist", SIDE, *SIDES).pick("parts", "Körper", PARTS, "body").string("name", "Name", "Leer: fortlaufend. Auch Vorgabe für den Dateinamen")
+setup.number("safe", "Sicherheitshöhe", "Über dem Rohteil, etwa über hohen Spannmitteln. 0: wie unter \"Meine Maschine\"", 0, 0, 200, "mm")
+
+machine = Form().choice("feed_unit", "Vorschubeinheit", "Muss zu Estlcam passen: Einstellungen, Vorschubeinheit für CNC-Programme. Falsch heißt 60-mal zu schnell oder zu langsam", "mm/min", "mm/s")
+machine.choice("change", "Werkzeugwechsel", "M06: Estlcam leitet den Wechsel ein. M00: Das Programm hält nur an", "M06", "M00")
+machine.number("rpm_min", "Kleinste Drehzahl", "U/min, die die Spindel sicher durchzieht. Langsamere Werkzeuge laufen dann so, der Vorschub wächst mit. 0: keine Angabe", 0, 0, 100000, whole=True)
+machine.number("rpm_max", "Größte Drehzahl", "U/min. Schnellere Werkzeuge laufen dann so, der Vorschub sinkt mit. 0: keine Angabe", 0, 0, 100000, whole=True)
+machine.section("Mehr Einstellungen", False).number("safe", "Sicherheitshöhe", "Über dem Rohteil, für Eilgänge", 5, 0.5, 200, "mm")
+machine.number("change_z", "Wechselhöhe", "Über dem Rohteil, vor und nach dem Wechsel. Höher als ein Längensensor. 0: Sicherheitshöhe", 0, 0, 500, "mm")
+for k, words in OUTPUTS:
+    machine.choice(f"out{k}", f"Ausgang {k}", f"{words}. Etwa für Absaugung oder Kühlung; jeder Schritt kann abweichen", "Aus", "Beim Fräsen")
+
+face = direction(operation().section("Durchgänge", False))
+face.number("floor_stock", "Aufmaß Boden", "Bleibt über der Oberseite stehen", 0, 0, 20, "mm")
+outputs(entering(face))
+
+pocket = operation(over="way", main=lambda f: rest(f.pick("picks", "Taschen", "Böden, Wände oder Kanten im Modell anklicken. Leer: alle Taschen und kleinen Durchbrüche", "face", "edge")))
+finishing(clearing(pocket), only=("way", PLAIN))
+direction(pocket.section("Durchgänge", False))
 pocket.number("wall_stock", "Aufmaß Wand", "Bleibt an den Wänden stehen", 0, 0, 20, "mm")
 offset(pocket)
 pocket.number("floor_stock", "Aufmaß Boden", "Bleibt am Boden stehen", 0, 0, 20, "mm")
 pocket.number("through", "Durchfrästiefe", "Bei Durchbrüchen unter das Teil", 0.2, 0, 10, "mm")
 relief(pocket)
-entering(pocket)
-leads(pocket)
+entering(pocket, only=("way", PLAIN))
+outputs(leads(pocket))
 
-contour = operation(over=False).section("Geometrie").pick("picks", "Konturen", "Wände oder untere Kanten. Leer: Außenkontur", "face", "edge")
-rest(contour)
+
+def cutting_out(f):
+    f.choice("what", "Was", "Ausschnitte zuerst, die Außenkontur zuletzt", "Alles", "Nur außen", "Nur Ausschnitte", "Ausgewählte Konturen")
+    f.pick("picks", "Konturen", "Wände oder untere Kanten im Modell anklicken", "face", "edge", only=("what", "Ausgewählte Konturen"))
+    f.number("tabs", "Haltestege", "Je Kontur, gleichmäßig verteilt. Sie halten das Teil im Rohteil. 0: keine", 4, 0, 50, whole=True)
+    f.number("tab_height", "Steghöhe", "Über der Unterseite", 2, 0.1, 100, "mm")
+
+
+contour = operation(over=False, main=cutting_out)
+contour.section("Haltestege", False).pick("tab_spots", "Stellen", "Punkte, Kanten oder Wände anklicken, wo Stege stehen sollen. Ersetzt an dieser Kontur die Anzahl", "vertex", "edge", "face")
+contour.number("tab_width", "Stegbreite", "Stehenbleibende Breite", 6, 0.5, 100, "mm")
 finishing(contour)
-direction(contour.section("Durchgänge"))
+direction(contour.section("Durchgänge", False))
+rest(contour)
 contour.number("wall_stock", "Aufmaß Wand", "Bleibt an der Wand stehen", 0, 0, 20, "mm")
 offset(contour)
 contour.number("through", "Durchfrästiefe", "Unter das Teil", 0.2, 0, 10, "mm")
 relief(contour)
-contour.section("Anbindungen (Haltestege)").number("tabs", "Anzahl", "Je Kontur, gleichmäßig verteilt. 0: keine", 4, 0, 50, whole=True)
-contour.pick("tab_spots", "Stellen", "Punkte, Kanten oder Wände anklicken, wo Stege stehen sollen. Ersetzt an dieser Kontur die Anzahl", "vertex", "edge", "face")
-contour.number("tab_width", "Breite", "Stehenbleibende Breite", 6, 0.5, 100, "mm")
-contour.number("tab_height", "Höhe", "Über der Unterseite", 2, 0.1, 100, "mm")
 entering(contour)
-leads(contour, contour=True)
+outputs(leads(contour, contour=True))
 
-drill = operation(over=False, down=False).section("Geometrie").pick("picks", "Löcher", "Lochwände oder Kanten. Leer: alle Löcher mit dem Durchmesser des Bohrers", "face", "edge")
-drill.section("Zyklus").choice("mode", "Art", "Zentrieren bohrt nur an", "Bohren", "Zentrieren")
+
+def drilling(f):
+    f.pick("picks", "Löcher", "Lochwände oder Kanten im Modell anklicken. Leer: alle Löcher mit dem Durchmesser des Bohrers", "face", "edge")
+    f.choice("mode", "Art", "Zentrieren bohrt nur an", "Bohren", "Zentrieren")
+
+
+drill = operation(over=False, down=False, main=drilling).section("Bohrtiefe", False)
 drill.number("peck", "Spanbruchtiefe", "Danach fährt der Bohrer zum Entspanen auf", 5, 0.1, 200, "mm", only=("mode", "Bohren"))
+drill.section("Bohrtiefe", False).number("spot_depth", "Zentriertiefe", "Unter die Oberseite", 1, 0.1, 20, "mm", only=("mode", "Zentrieren"))
 drill.number("through", "Durchbohrtiefe", "Unter das Teil, zuzüglich Bohrerspitze", 0.2, 0, 10, "mm", only=("mode", "Bohren"))
-drill.number("spot_depth", "Zentriertiefe", "Unter die Oberseite", 1, 0.1, 20, "mm", only=("mode", "Zentrieren"))
+outputs(drill)
 
-chamfer = operation(over=False, down=False).section("Geometrie").pick("picks", "Fasen", "Fasenflächen oder ihre Kanten. Leer: alle Fasen und Senkungen", "face", "edge")
-direction(chamfer.section("Durchgänge"))
+chamfer = operation(over=False, down=False, main=lambda f: f.pick("picks", "Kanten", "Fasenflächen oder ihre Kanten im Modell anklicken. Leer: alle Fasen und Senkungen", "face", "edge"))
+direction(chamfer.section("Durchgänge", False))
 chamfer.number("tip", "Spitzenüberstand", "Wie weit die Spitze unter der Fase läuft", 0.5, 0, 20, "mm")
+outputs(chamfer)
 
-rough = operation().section("Geometrie").choice("area", "Bereich", "Rohteil räumt auch rings um das Teil", "Ganzes Rohteil", "Nur über dem Modell")
+rough = operation(over="way", main=lambda f: f.choice("area", "Bereich", "Ganzes Rohteil räumt auch rings um das Teil", "Ganzes Rohteil", "Nur über dem Modell"))
+clearing(rough, fine=True)
+direction(rough.section("Durchgänge", False))
 rough.number("bottom", "Unterkante verschieben", "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer", 0, -500, 500, "mm")
-rest(rough)
-direction(rough.section("Durchgänge"))
+rough.switch("rest", "Nur, was noch steht", "Lässt Bahnen weg, wo frühere Schritte schon alles abgetragen haben", False, only=("way", PLAIN))
 rough.number("wall_stock", "Aufmaß Wand", "Bleibt seitlich stehen", 0.5, 0, 20, "mm")
 rough.number("floor_stock", "Aufmaß Boden", "Bleibt nach oben stehen", 0.3, 0, 20, "mm")
-entering(rough)
+outputs(entering(rough, only=("way", PLAIN)))
 
-adaptive3d = operation(over=False).section("Geometrie").choice("area", "Bereich", "Rohteil räumt auch rings um das Teil", "Ganzes Rohteil", "Nur über dem Modell")
-adaptive3d.number("bottom", "Unterkante verschieben", "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer", 0, -500, 500, "mm")
-adaptive(adaptive3d)
-adaptive3d.number("fine_down", "Feine Zustellung", "Stufen an Schrägen, von unten nach oben. 0: Zustellung des Werkzeugs", 0, 0, 200, "mm")
-adaptive3d.number("wall_stock", "Aufmaß Wand", "Bleibt seitlich stehen", 0.5, 0, 20, "mm")
-adaptive3d.number("floor_stock", "Aufmaß Boden", "Bleibt nach oben stehen", 0.3, 0, 20, "mm")
-helix(adaptive3d)
-
-parallel = operation(down=False).section("Geometrie").choice("area", "Bereich", "Wo geschlichtet wird", "Geneigte Flächen", "Ganzes Modell")
-rest(parallel)
-parallel.section("Durchgänge").number("angle", "Bahnwinkel", "Gegen die X-Achse, in Grad", 0, -180, 180)
+parallel = operation(down=False, main=lambda f: f.choice("area", "Bereich", "Wo fein gefräst wird", "Geneigte Flächen", "Ganzes Modell"))
+rest(parallel.section("Durchgänge", False))
+parallel.number("angle", "Bahnwinkel", "Gegen die X-Achse, in Grad", 0, -180, 180)
 parallel.number("floor_stock", "Aufmaß", "Bleibt nach oben stehen", 0, 0, 20, "mm")
-
-MATERIALS = ["Weichholz", "Hartholz", "MDF / Multiplex", "Kunststoff (POM, PE)", "Acrylglas", "Aluminium", "Messing", "GFK / CFK"]
-KINDS = {"Schaftfräser": "kind-end", "Torusfräser": "kind-bull", "Kugelfräser": "kind-ball", "V-Fräser": "kind-v", "Gravierstichel": "kind-engraver",
-         "Planfräser": "kind-face", "Bohrer": "kind-drill", "Zentrierbohrer": "kind-spot"}
-setup.section("Ausgänge der Steuerung", False)
-for k, words in OUTPUTS:
-    setup.choice(f"out{k}", f"Ausgang {k}", f"{words}. Etwa für Absaugung oder Kühlung; jede Operation kann abweichen", "Aus", "Beim Fräsen")
-setup.section("Spindel").number("rpm_min", "Kleinste Drehzahl", "U/min, die die Spindel sicher durchzieht. Langsamere Werkzeuge laufen dann so, der Vorschub wächst mit. 0: keine Angabe", 0, 0, 100000, whole=True)
-setup.number("rpm_max", "Größte Drehzahl", "U/min. Schnellere Werkzeuge laufen dann so, der Vorschub sinkt mit. 0: keine Angabe", 0, 0, 100000, whole=True)
-setup.section("Programm").choice("feed_unit", "Vorschubeinheit", "Muss zu Estlcam passen: Einstellungen, Vorschubeinheit für CNC-Programme. Falsch heißt 60-mal zu schnell oder zu langsam", "mm/min", "mm/s")
-setup.section("Material").choice("material", "Material", "Wählt die Schnittwerte der Werkzeuge", "Werte des Werkzeugs", *MATERIALS)
+outputs(parallel)
 
 
 def data(f):
@@ -246,41 +278,44 @@ def data(f):
 
 
 POINTED = ["V-Fräser", "Gravierstichel", "Zentrierbohrer"]
-tool = Form().section("Werkzeug").string("old", "Kennung", "Vom Plugin gesetzt").number("number", "Nummer", "Im Werkzeugwechsel M06 T", 1, 1, 999, whole=True)
-tool.string("name", "Name", "Leer: der Typ").pictured("kind", "Typ", "Form der Schneide", KINDS)
-tool.section("Geometrie").number("diameter", "Durchmesser", "Größter Schneidendurchmesser", 6, 0.1, 100, "mm")
+tool = Form().string("old", "Kennung", "Vom Plugin gesetzt").number("number", "Nummer", "T-Nummer im Programm, wie an der Maschine", 1, 1, 999, whole=True)
+tool.pictured("kind", "Typ", "Form der Schneide", KINDS)
+tool.number("diameter", "Durchmesser", "Größter Schneidendurchmesser", 6, 0.1, 100, "mm")
 tool.number("corner", "Eckenradius", "Radius an der Stirn", 0.5, 0, 50, "mm", only=("kind", "Torusfräser"))
 tool.number("angle", "Spitzenwinkel", "Ganzer Winkel in Grad", 90, 5, 175, only=("kind", POINTED))
 tool.number("tip", "Spitzenbreite", "Durchmesser der flachen Spitze. 0: spitz", 0, 0, 50, "mm", only=("kind", POINTED))
 tool.number("flutes", "Schneiden", "Anzahl", 2, 1, 20, whole=True)
-tool.number("flute_length", "Schneidenlänge", "Bis zum Schaft", 20, 0.1, 1000, "mm")
+tool.switch("more", "Mehr Einstellungen", "Ohne Haken gelten übliche Längen und vorsichtige Schnittwerte", False).hidden = True
+tool.string("name", "Name", "Leer: der Typ")
+tool.section("Maße").number("flute_length", "Schneidenlänge", "Bis zum Schaft", 20, 0.1, 1000, "mm")
 tool.number("shank", "Schaftdurchmesser", "Über der Schneide; wird gegen das Teil geprüft", 6, 0.1, 100, "mm")
 tool.number("reach", "Ausspannlänge", "Von der Spitze bis zur Spannzange", 25, 0.1, 1000, "mm")
-data(tool.section("Schnittwerte ohne Materialwahl"))
+data(tool.section("Schnittwerte ohne Materialwahl", False))
 tool.section("Angaben", False).string("maker", "Hersteller", "Freier Text").string("article", "Artikelnummer", "Freier Text").string("note", "Bemerkung", "Freier Text")
 
-tool_data = Form().section("Werkzeug").hooked("tool", "Werkzeug", "Aus der Bibliothek").choice("material", "Material", "Wofür die Werte gelten", *MATERIALS)
-data(tool_data.section("Schnittwerte"))
-catalog = Form().section("Normkatalog").pictured("kind", "Typ", "Form der Schneide", KINDS)
+tool_data = Form().hooked("tool", "Fräser", "Aus \"Meine Fräser\"").choice("material", "Material", "Wofür die Werte gelten", *MATERIALS)
+data(tool_data)
+tool_file = Form().choice("what", "Was", "Die Datei werkzeuge.csv im freigegebenen Ordner. Beim Laden ersetzt sie Werkzeuge mit gleicher Nummer, die anderen bleiben", "Liste speichern", "Liste laden")
+catalog = Form().pictured("kind", "Typ", "Form der Schneide", KINDS)
 catalog.hooked("size", "Größe", "Schnittwerte sind vorsichtig gerechnete Startwerte, keine Herstellerangaben")
 
-simulate = Form().section("Simulation").hooked("setup", "Setup", "Was simuliert wird")
+simulate = Form().hooked("setup", "Setup", "Was gezeigt wird")
+simulate.choice("show", "Anzeige", "Das fertige Teil, Orange steht noch, Rot ist zu tief gefräst. Oder alle Bahnen mit einer Farbe je Fräser", "Werkstück", "Fräsbahnen nach Werkzeug")
 simulate.number("progress", "Fortschritt", "Anteil der Laufzeit in Prozent", 100, 0, 100)
-simulate.choice("show", "Anzeige", "Werkstück bei 100 %: Orange steht noch auf dem Teil, Rot ist zu tief gefräst. Oder alle Bahnen mit einer Farbe je Werkzeug", "Werkstück", "Fräsbahnen nach Werkzeug")
 simulate.choice("place", "Lage", "Am Teil verdeckt das Werkstück das Modell", "Neben dem Teil", "Am Teil", only=("show", "Werkstück"))
 
-assign = Form().section("Werkzeug zuordnen").string("rows", "Auswahl", "Vom Plugin gesetzt").hooked("which", "Operationen", "Welche Fräsbahnen das Werkzeug bekommen")
-assign.hooked("tool", "Neues Werkzeug", "Automatisch nimmt je Operation das größte, das nichts stehen lässt")
+assign = Form().string("rows", "Auswahl", "Vom Plugin gesetzt").hooked("which", "Schritte", "Welche den anderen Fräser bekommen")
+assign.hooked("tool", "Neuer Fräser", "Automatisch nimmt je Schritt den größten, der nichts stehen lässt")
 
-post = Form().section("Ausgabe").hooked("setup", "Setup", "Was ausgegeben wird").string("file", "Dateiname", "Ohne Endung. Leer: Name des Setups, bei \"Setup 1\" mit dem Namen des Entwurfs davor")
-post.choice("split", "Dateien", "Je Werkzeug eine Datei braucht keinen Werkzeugwechsel im Programm", "Eine Datei", "Je Werkzeug eine Datei")
+post = Form().hooked("setup", "Setup", "Was gespeichert wird").string("file", "Dateiname", "Ohne Endung. Leer: Name des Setups, bei \"Setup 1\" mit dem Namen des Entwurfs davor")
+post.choice("split", "Dateien", "Je Werkzeug eine Datei braucht keinen Werkzeugwechsel im Programm", "Eine Datei", "Je Werkzeug eine Datei").more()
 post.switch("replace", "Vorhandene ersetzen", "Auch Dateien, die ein anderer Entwurf oder ein anderes Setup geschrieben hat", False)
 post.switch("sheet", "Einrichteblatt", "Schreibt zusätzlich eine HTML-Seite mit Werkzeugen, Zeiten und Nullpunkt", True)
 
 
 # Actions that show another entry's icon, and those with one of the host's own.
 SAME = {"catalog-open": "catalog", "tool-data-open": "tool-data", "assign-open": "assign"}
-HOST = {"edit": "edit", "copy": "copy", "delete": "delete", "toggle": "suppress", "recalc": "refresh", "catalog-open": "library", "tool-import": "import", "tool-export": "export"}
+HOST = {"edit": "edit", "copy": "copy", "delete": "delete", "toggle": "suppress", "recalc": "refresh", "catalog-open": "library", "tool-file": "export"}
 
 
 def picture(name):
@@ -320,18 +355,19 @@ def panel(name, title, zones, buttons, bind, columns, edit, select="single"):
 
 
 browser = panel(
-    "browser", "CAM-Browser", ["left", "right", "bottom"],
+    "browser", "Arbeitsschritte", ["left", "right", "bottom"],
     # Short rows: a side column is 250 points wide at first and does not wrap them.
-    [[button("Bearbeiten", "edit"), button("Duplizieren", "copy")],
-     [button("Löschen", "delete"), button("Unterdrücken", "toggle")],
+    [[button("Bearbeiten", "edit"), button("Löschen", "delete")],
+     [button("Ein / Aus", "toggle"), button("Neu berechnen", "recalc")],
      [button("Hoch", "up"), button("Runter", "down")],
-     [button("Werkzeug", "assign-open"), button("Neu berechnen", "recalc")]],
-    "/ops", [("name", "Operation"), ("info", "Werkzeug, Zeit, Status")], "edit", "multi")
+     [button("Duplizieren", "copy"), button("Reste fräsen", "finish")],
+     [button("Fräser tauschen", "assign-open")]],
+    "/ops", [("name", "Schritt"), ("info", "Fräser, Zeit, Hinweise")], "edit", "multi")
 library = panel(
-    "tools", "Werkzeugbibliothek", ["bottom", "right", "left"],
-    [[button("Neu", "tool-new"), button("Aus Katalog", "catalog-open"), button("Bearbeiten", "edit"), button("Materialwerte", "tool-data-open"),
-      button("Duplizieren", "copy"), button("Löschen", "delete"), button("Import CSV", "tool-import"), button("Export CSV", "tool-export")]],
-    "/tools", [("number", "Nr."), ("name", "Name"), ("kind", "Typ"), ("diameter", "Ø mm"), ("flutes", "Z"), ("flute_length", "Schneide"), ("rpm", "U/min"), ("feed", "Vorschub"),
+    "tools", "Meine Fräser", ["bottom", "right", "left"],
+    [[button("Habe ich / nicht", "toggle"), button("Neu", "tool-new"), button("Aus Katalog", "catalog-open"), button("Bearbeiten", "edit"), button("Materialwerte", "tool-data-open"),
+      button("Duplizieren", "copy"), button("Löschen", "delete"), button("CSV-Datei", "tool-file"), button("Meine Maschine", "machine")]],
+    "/tools", [("have", "Habe ich"), ("number", "Nr."), ("name", "Name"), ("kind", "Typ"), ("diameter", "Ø mm"), ("flutes", "Z"), ("flute_length", "Schneide"), ("rpm", "U/min"), ("feed", "Vorschub"),
                ("plunge", "Eintauchen"), ("step_down", "Zustellung"), ("used", "Verwendet in")], "edit")
 browser["default_height"] = 480
 # "enter" shows the browser and "refresh" closes both on the way out: they belong to this workspace alone.
@@ -341,28 +377,33 @@ ui = {
     "panels": [browser, library],
     "workspaces": [{
         "id": "cam", "name": "Fertigen", "icon": "ws_design", "applies_to": ["part", "assembly"],
-        "ribbon": [{"name": "Fräsen", "groups": [
-            {"name": "Setup", "entries": ["setup"]},
-            {"name": "2D", "entries": ["face", "adaptive2d", "pocket", "contour", "chamfer"]},
-            {"name": "Bohren", "entries": ["drill"]},
-            {"name": "3D", "entries": ["adaptive3d", "rough", "parallel"]},
-            {"name": "Aktionen", "entries": ["simulate", "post"]},
-            {"name": "Verwalten", "entries": ["assign", "tools", "catalog", "tool-new"]}]}],
+        "ribbon": [
+            {"name": "Fräsen", "groups": [
+                {"name": "Teil", "entries": ["part", "simulate", "post"]},
+                {"name": "Fräser", "entries": ["tools"]}]},
+            {"name": "Profi", "groups": [
+                {"name": "Rohteil", "entries": ["setup"]},
+                {"name": "Fräsen", "entries": ["face", "pocket", "contour", "chamfer"]},
+                {"name": "Bohren", "entries": ["drill"]},
+                {"name": "3D-Form", "entries": ["rough", "parallel"]},
+                {"name": "Nacharbeiten", "entries": ["finish", "assign"]},
+                {"name": "Einrichten", "entries": ["machine", "catalog", "tool-new", "tool-file"]}]}],
         "panels": [["left", ["browser"]]], "builtin_panels": ["browser"], "on_enter": "enter", "on_exit": "refresh"}],
 }
 
-forms = [("setup", "Setup", setup, True), ("face", "Planfräsen", face, True), ("pocket", "2D-Tasche", pocket, True), ("adaptive2d", "2D-Adaptiv", adaptive2d, True), ("contour", "2D-Kontur", contour, True),
-         ("chamfer", "2D-Fase", chamfer, True), ("drill", "Bohren", drill, True), ("rough", "3D-Schruppen", rough, True), ("adaptive3d", "3D-Adaptiv", adaptive3d, True), ("parallel", "3D-Parallel", parallel, True),
-         ("simulate", "Simulation", simulate, True)]
-entries = [entry(n, t, f, hook=h) for n, t, f, h in forms]
-entries += [entry("post", "Postprozessor (Estlcam)", post, "G-Code schreiben", preview=False, hook=True, job=True), entry("tool", "Werkzeug", tool, "Speichern", preview=False, hook=True),
-            entry("assign", "Werkzeug zuordnen", assign, "Zuordnen", preview=False, hook=True),
-            entry("catalog", "Werkzeuge aus dem Katalog", catalog, "Übernehmen", preview=False, hook=True),
-            entry("tool-data", "Schnittwerte je Material", tool_data, "Speichern", preview=False, hook=True)]
-actions = [("tool-new", "Neues Werkzeug"), ("catalog-open", "Aus Katalog ..."), ("tool-data-open", "Materialwerte ..."), ("assign-open", "Werkzeug zuordnen ..."),
-           ("tools", "Werkzeugbibliothek"), ("tool-import", "Werkzeuge importieren"), ("tool-export", "Werkzeuge exportieren"), ("edit", "Bearbeiten"), ("copy", "Duplizieren"),
-           ("delete", "Löschen"), ("up", "Nach oben"), ("down", "Nach unten"), ("toggle", "Unterdrücken"), ("recalc", "Neu berechnen")]
-entries += [entry(n, t, job=n == "recalc") for n, t in actions] + [entry("refresh", "CAM-Browser auffrischen", effect="read"), entry("enter", "Arbeitsbereich öffnen", effect="read")]
+forms = [("part", "Teil fräsen", part), ("setup", "Rohteil und Nullpunkt", setup), ("face", "Oberfläche fräsen", face), ("pocket", "Tasche fräsen", pocket), ("contour", "Ausschneiden", contour),
+         ("chamfer", "Kante anfasen", chamfer), ("drill", "Löcher bohren", drill), ("rough", "Form grob fräsen", rough), ("parallel", "Form fein fräsen", parallel), ("simulate", "Ansehen", simulate)]
+entries = [entry(n, t, f, hook=True) for n, t, f in forms]
+entries += [entry("post", "Programm speichern", post, "Speichern", preview=False, hook=True, job=True), entry("machine", "Meine Maschine", machine, "Speichern", preview=False, hook=True, job=True),
+            entry("tool", "Fräser", tool, "Speichern", preview=False, hook=True), entry("assign", "Fräser tauschen", assign, "Tauschen", preview=False, hook=True),
+            entry("catalog", "Aus dem Katalog", catalog, "Übernehmen", preview=False, hook=True), entry("tool-data", "Schnittwerte je Material", tool_data, "Speichern", preview=False, hook=True),
+            entry("tool-file", "Fräserliste als CSV-Datei", tool_file, preview=False)]
+actions = [("tool-new", "Neuer Fräser"), ("catalog-open", "Aus Katalog ..."), ("tool-data-open", "Materialwerte ..."), ("assign-open", "Fräser tauschen ..."),
+           ("tools", "Meine Fräser"), ("finish", "Reste fräsen"), ("edit", "Bearbeiten"), ("copy", "Duplizieren"),
+           ("delete", "Löschen"), ("up", "Nach oben"), ("down", "Nach unten"), ("toggle", "Ein / Aus"), ("recalc", "Neu berechnen")]
+entries += [entry(n, t, job=n in ("recalc", "finish")) for n, t in actions] + [entry("refresh", "Arbeitsschritte auffrischen", effect="read"), entry("enter", "Arbeitsbereich öffnen", effect="read")]
+# A panel's button says which panel it is in, and a form with a hook takes only what its schema allows.
+next(e for e in entries if e["name"] == "machine")["input_schema"]["additionalProperties"] = True
 # The host tells a workspace's hook which workspace it is.
 for hook in entries[-2:]:
     hook["input_schema"]["properties"]["workspace"] = {"type": "string", "title": "Arbeitsbereich"}
@@ -371,7 +412,7 @@ manifest = {
     "id": "estlcam-cam",
     "name": "Estlcam CAM",
     "version": version,
-    "description": "CAM für Estlcam: Setups, 2D- und 3D-Operationen, Werkzeugbibliothek, Simulation und G-Code.",
+    "description": "CNC-Fräsen mit Estlcam: Teil fräsen, ansehen, Programm speichern. Mit einem Knopf oder Schritt für Schritt.",
     "min_host_version": "0.78.0",
     "updates": {"github": "msee-dev/solidcraft-estlcam"},
     "capabilities": ["commands@0.2", "design@0.1", "dialog@0.1", "forms@0.1", "storage@0.1", "ui@0.1", "user-storage@0.1"],

@@ -74,6 +74,10 @@ fn catalogue_tool(kind: &str, d: f64, angle: f64, corner: f64, tip: f64) -> Valu
         FACE => 3.0,
         _ => 1.0,
     };
+    made(kind, d, angle, corner, tip, flutes)
+}
+
+fn made(kind: &str, d: f64, angle: f64, corner: f64, tip: f64, flutes: f64) -> Value {
     let (flute, shank) = match kind {
         DRILL => ((d * 6.0 + 15.0).round(), d),
         FACE => (10.0, 8.0),
@@ -96,6 +100,30 @@ fn catalogue_tool(kind: &str, d: f64, angle: f64, corner: f64, tip: f64) -> Valu
         "reach": flute + 5.0, "corner": corner, "angle": angle, "tip": tip,
         "rpm": base[0], "feed": base[1], "plunge": base[2], "step_down": base[3], "step_over": base[4], "presets": presets,
     })
+}
+
+/// Fills in what a short form leaves out: usual lengths, cutting data and the name.
+pub fn complete(t: &mut Value) {
+    let v = |key: &str, other: f64| t[key].as_f64().unwrap_or(other);
+    let usual = made(text(t, "kind", END), v("diameter", 6.0), v("angle", 90.0), v("corner", 0.0), v("tip", 0.0), v("flutes", 2.0));
+    if let (Some(t), Value::Object(usual)) = (t.as_object_mut(), usual) {
+        for (key, v) in usual {
+            if t.get(&key).is_none_or(Value::is_null) {
+                t.insert(key, v);
+            }
+        }
+    }
+}
+
+/// Whether the user has the tool: only those are chosen without asking.
+pub fn is_owned(t: &Value) -> bool {
+    text(t, "have", "") != NOT_OWNED
+}
+pub const NOT_OWNED: &str = "nein";
+
+/// The tools the user has.
+pub fn owned(list: &Value) -> Vec<Value> {
+    list.as_array().map(|l| l.iter().filter(|t| is_owned(t)).cloned().collect()).unwrap_or_default()
 }
 
 /// Starting values of every material for a tool.
@@ -203,12 +231,12 @@ pub fn value(t: &Value, material: &str, key: &str) -> Option<f64> {
 }
 
 /// The columns of a CSV file, and whether each is a number.
-const COLUMNS: [(&str, &str, bool); 19] = [
+const COLUMNS: [(&str, &str, bool); 20] = [
     ("number", "Nummer", true), ("name", "Name", false), ("kind", "Typ", false), ("diameter", "Durchmesser", true),
     ("flutes", "Schneiden", true), ("flute_length", "Schneidenlaenge", true), ("shank", "Schaft", true), ("reach", "Ausspannlaenge", true),
     ("corner", "Eckenradius", true), ("angle", "Spitzenwinkel", true), ("tip", "Spitzenbreite", true), ("rpm", "Drehzahl", true),
     ("feed", "Vorschub", true), ("plunge", "Eintauchvorschub", true), ("step_down", "Zustellung", true), ("step_over", "Bahnabstand", true),
-    ("maker", "Hersteller", false), ("article", "Artikelnummer", false), ("note", "Bemerkung", false),
+    ("maker", "Hersteller", false), ("article", "Artikelnummer", false), ("note", "Bemerkung", false), ("have", "Vorhanden", false),
 ];
 
 /// Semicolons and decimal commas, as a German spreadsheet reads it. A column per material holds
@@ -261,7 +289,7 @@ pub fn from_csv(data: &str) -> Result<Vec<Value>, String> {
     let column = |name: &str| head.iter().position(|h| h.trim() == name);
     const NEEDED: [&str; 6] = ["Nummer", "Typ", "Durchmesser", "Schneidenlaenge", "Schaft", "Ausspannlaenge"];
     for needed in NEEDED {
-        column(needed).ok_or_else(|| format!("In der ersten Zeile fehlt die Spalte \"{needed}\". Eine Vorlage liefert der Export"))?;
+        column(needed).ok_or_else(|| format!("In der ersten Zeile fehlt die Spalte \"{needed}\". Eine Vorlage bekommst du mit \"CSV-Datei\" und \"Liste speichern\". Das überschreibt werkzeuge.csv, deine Datei vorher umbenennen"))?;
     }
     let mut out: Vec<Value> = Vec::new();
     for (i, row) in rows.iter().enumerate().skip(1).filter(|r| r.1.iter().any(|c| !c.trim().is_empty())) {
@@ -298,6 +326,11 @@ pub fn from_csv(data: &str) -> Result<Vec<Value>, String> {
                 }
                 t["presets"][m.0] = json!(v);
             }
+        }
+        match text(&t, "have", "").to_lowercase().as_str() {
+            "" | "ja" | "x" => drop(t.as_object_mut().map(|o| o.remove("have"))),
+            "nein" | "-" => t["have"] = json!(NOT_OWNED),
+            other => return Err(wrong(format!("Vorhanden ist \"{other}\", erlaubt sind ja und nein"))),
         }
         let made = read(&t).map_err(wrong)?;
         t["number"] = json!(made.number);

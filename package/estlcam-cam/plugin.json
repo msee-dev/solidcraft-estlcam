@@ -2,7 +2,7 @@
  "id": "estlcam-cam",
  "name": "Estlcam CAM",
  "version": "0.1.0",
- "description": "CAM für Estlcam: Setups, 2D- und 3D-Operationen, Werkzeugbibliothek, Simulation und G-Code.",
+ "description": "CNC-Fräsen mit Estlcam: Teil fräsen, ansehen, Programm speichern. Mit einem Knopf oder Schritt für Schritt.",
  "min_host_version": "0.78.0",
  "updates": {
   "github": "msee-dev/solidcraft-estlcam"
@@ -21,7 +21,7 @@
   "data_format": 1,
   "entries": [
    {
-    "name": "setup",
+    "name": "part",
     "effect": "edit",
     "input_schema": {
      "type": "object",
@@ -29,29 +29,82 @@
      "x-solidcraft-sections": "collapsible",
      "x-solidcraft-submit-label": "OK",
      "properties": {
-      "op": {
+      "material": {
        "type": "string",
-       "default": "",
-       "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Setup"
+       "enum": [
+        "Weichholz",
+        "Hartholz",
+        "MDF / Multiplex",
+        "Kunststoff (POM, PE)",
+        "Acrylglas",
+        "Aluminium",
+        "Messing",
+        "GFK / CFK",
+        "Werte des Werkzeugs"
+       ],
+       "default": "Weichholz",
+       "title": "Material",
+       "description": "Bestimmt Drehzahl und Vorschub"
       },
-      "parts": {
-       "type": "array",
-       "x-solidcraft-selection": {
-        "version": 1,
-        "accept": [
-         "body"
-        ]
-       },
-       "title": "Modell",
-       "description": "Zu fräsende Körper aus einer Platte. Leer: alle sichtbaren"
+      "stock_side": {
+       "type": "number",
+       "default": 5,
+       "minimum": 0,
+       "maximum": 500,
+       "unit": "mm",
+       "title": "Rand ringsum",
+       "description": "Wie weit das Rohteil auf jeder Seite über das Teil hinausgeht"
       },
-      "name": {
+      "stock_top": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Oben abtragen",
+       "description": "Um wie viel das Rohteil dicker ist als das Teil. 0: gleich dick"
+      },
+      "origin": {
        "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: fortlaufend. Auch Vorgabe für den Dateinamen"
+       "enum": [
+        "Vorne links, Oberseite",
+        "Vorne links, Unterseite",
+        "Mitte, Oberseite",
+        "Mitte, Unterseite"
+       ],
+       "default": "Vorne links, Oberseite",
+       "title": "Nullpunkt",
+       "description": "Wo an der Maschine X, Y und Z auf null gesetzt werden: am Rohteil vorne links oder in seiner Mitte, auf seiner Oberseite oder auf der Fläche, auf der es liegt. Das ist die Opferplatte, nie der Maschinentisch"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Fräser",
+       "description": "Womit gefräst wird"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Plan",
+       "description": "Ob ein früherer Plan ersetzt wird"
+      },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
+      "tabs": {
+       "type": "integer",
+       "default": 4,
+       "minimum": 0,
+       "maximum": 50,
+       "title": "Haltestege",
+       "description": "Je Kontur. Sie halten das Teil im Rohteil, bis man sie durchtrennt. 0: keine",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "side": {
        "type": "string",
@@ -64,131 +117,59 @@
         "-Y"
        ],
        "default": "+Z",
-       "title": "Z-Achse",
-       "description": "Modellrichtung, die zur Spindel zeigt"
+       "title": "Oben ist",
+       "description": "Richtung im Modell, die zur Spindel zeigt",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
-      "stock_side": {
-       "type": "number",
-       "default": 5,
-       "minimum": 0,
-       "maximum": 500,
-       "unit": "mm",
-       "title": "Aufmaß seitlich",
-       "description": "Rings um das Modell",
-       "x-solidcraft-section": "Rohteil"
+      "parts": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "body"
+        ]
+       },
+       "title": "Körper",
+       "description": "Zu fräsende Körper aus einer Platte. Leer: alle sichtbaren",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
-      "stock_top": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 200,
-       "unit": "mm",
-       "title": "Aufmaß oben",
-       "description": "Über dem Modell; entfernt eine Operation \"Planfräsen\""
-      },
-      "zero": {
+      "name": {
        "type": "string",
-       "enum": [
-        "Rohteil links vorne",
-        "Modell links vorne",
-        "Modell Mitte",
-        "Modellursprung"
-       ],
-       "default": "Rohteil links vorne",
-       "title": "XY",
-       "description": "Lage des Nullpunkts",
-       "x-solidcraft-section": "Werkstücknullpunkt"
-      },
-      "zero_z": {
+       "default": "",
+       "title": "Name",
+       "description": "Leer: fortlaufend. Auch Vorgabe für den Dateinamen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      }
+     },
+     "title": "Teil fräsen",
+     "x-solidcraft-icon": "icons/part.svg"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
+    "name": "setup",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
        "type": "string",
-       "enum": [
-        "Rohteil Oberseite",
-        "Modell Oberseite",
-        "Unterseite"
-       ],
-       "default": "Rohteil Oberseite",
-       "title": "Z",
-       "description": "Höhe des Nullpunkts"
-      },
-      "safe": {
-       "type": "number",
-       "default": 5,
-       "minimum": 0.5,
-       "maximum": 200,
-       "unit": "mm",
-       "title": "Sicherheitshöhe",
-       "description": "Über dem Rohteil, für Eilgänge",
-       "x-solidcraft-section": "Höhen"
-      },
-      "change": {
-       "type": "string",
-       "enum": [
-        "M06",
-        "M00"
-       ],
-       "default": "M06",
-       "title": "Befehl",
-       "description": "M06: Estlcam leitet den Wechsel ein. M00: Das Programm hält nur an",
-       "x-solidcraft-section": "Werkzeugwechsel"
-      },
-      "change_z": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 500,
-       "unit": "mm",
-       "title": "Wechselhöhe",
-       "description": "Über dem Rohteil, vor und nach dem Wechsel. Höher als ein Längensensor. 0: Sicherheitshöhe"
-      },
-      "out1": {
-       "type": "string",
-       "enum": [
-        "Aus",
-        "Beim Fräsen"
-       ],
-       "default": "Aus",
-       "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Etwa für Absaugung oder Kühlung; jede Operation kann abweichen",
-       "x-solidcraft-section": "Ausgänge der Steuerung",
-       "x-solidcraft-section-open": false
-      },
-      "out2": {
-       "type": "string",
-       "enum": [
-        "Aus",
-        "Beim Fräsen"
-       ],
-       "default": "Aus",
-       "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Etwa für Absaugung oder Kühlung; jede Operation kann abweichen"
-      },
-      "rpm_min": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Kleinste Drehzahl",
-       "description": "U/min, die die Spindel sicher durchzieht. Langsamere Werkzeuge laufen dann so, der Vorschub wächst mit. 0: keine Angabe",
-       "x-solidcraft-section": "Spindel"
-      },
-      "rpm_max": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Größte Drehzahl",
-       "description": "U/min. Schnellere Werkzeuge laufen dann so, der Vorschub sinkt mit. 0: keine Angabe"
-      },
-      "feed_unit": {
-       "type": "string",
-       "enum": [
-        "mm/min",
-        "mm/s"
-       ],
-       "default": "mm/min",
-       "title": "Vorschubeinheit",
-       "description": "Muss zu Estlcam passen: Einstellungen, Vorschubeinheit für CNC-Programme. Falsch heißt 60-mal zu schnell oder zu langsam",
-       "x-solidcraft-section": "Programm"
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt"
       },
       "material": {
        "type": "string",
@@ -205,11 +186,113 @@
        ],
        "default": "Werte des Werkzeugs",
        "title": "Material",
-       "description": "Wählt die Schnittwerte der Werkzeuge",
-       "x-solidcraft-section": "Material"
+       "description": "Wählt die Schnittwerte der Fräser"
+      },
+      "stock_side": {
+       "type": "number",
+       "default": 5,
+       "minimum": 0,
+       "maximum": 500,
+       "unit": "mm",
+       "title": "Rand ringsum",
+       "description": "Wie weit das Rohteil auf jeder Seite über das Teil hinausgeht"
+      },
+      "stock_top": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Oben abtragen",
+       "description": "Um wie viel das Rohteil dicker ist als das Teil. 0: gleich dick"
+      },
+      "zero": {
+       "type": "string",
+       "enum": [
+        "Rohteil links vorne",
+        "Modell links vorne",
+        "Modell Mitte",
+        "Modellursprung"
+       ],
+       "default": "Rohteil links vorne",
+       "title": "Nullpunkt XY",
+       "description": "Lage des Nullpunkts"
+      },
+      "zero_z": {
+       "type": "string",
+       "enum": [
+        "Rohteil Oberseite",
+        "Modell Oberseite",
+        "Unterseite"
+       ],
+       "default": "Rohteil Oberseite",
+       "title": "Nullpunkt Z",
+       "description": "Höhe des Nullpunkts"
+      },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
+      "side": {
+       "type": "string",
+       "enum": [
+        "+Z",
+        "-Z",
+        "+X",
+        "-X",
+        "+Y",
+        "-Y"
+       ],
+       "default": "+Z",
+       "title": "Oben ist",
+       "description": "Richtung im Modell, die zur Spindel zeigt",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "parts": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "body"
+        ]
+       },
+       "title": "Körper",
+       "description": "Zu fräsende Körper aus einer Platte. Leer: alle sichtbaren",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: fortlaufend. Auch Vorgabe für den Dateinamen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "safe": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Sicherheitshöhe",
+       "description": "Über dem Rohteil, etwa über hohen Spannmitteln. 0: wie unter \"Meine Maschine\"",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       }
      },
-     "title": "Setup",
+     "title": "Rohteil und Nullpunkt",
      "x-solidcraft-icon": "icons/setup.svg"
     },
     "dialog_hook": true,
@@ -228,26 +311,35 @@
        "type": "string",
        "default": "",
        "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
+       "description": "Vom Plugin gesetzt"
       },
       "tool": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Werkzeugbibliothek"
+       "title": "Fräser",
+       "description": "Automatisch nimmt den größten deiner Fräser, der nichts stehen lässt"
       },
       "setup": {
        "type": "string",
        "x-solidcraft-choices": "hook",
        "title": "Setup",
-       "description": "Wozu die Operation gehört"
+       "description": "Wozu der Schritt gehört"
+      },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
       },
       "name": {
        "type": "string",
        "default": "",
        "title": "Name",
-       "description": "Leer: Name der Operation"
+       "description": "Leer: wie der Knopf",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "rpm": {
        "type": "integer",
@@ -255,9 +347,13 @@
        "minimum": 0,
        "maximum": 100000,
        "title": "Drehzahl",
-       "description": "U/min. 0: Wert des Werkzeugs",
-       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
-       "x-solidcraft-section-open": false
+       "description": "U/min. 0: Wert des Fräsers",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Fräser)",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "feed": {
        "type": "number",
@@ -265,7 +361,11 @@
        "minimum": 0,
        "maximum": 50000,
        "title": "Vorschub",
-       "description": "mm/min. 0: Wert des Werkzeugs"
+       "description": "mm/min. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "plunge": {
        "type": "number",
@@ -273,7 +373,11 @@
        "minimum": 0,
        "maximum": 50000,
        "title": "Eintauchvorschub",
-       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
+       "description": "mm/min nach unten. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "step_down": {
        "type": "number",
@@ -282,7 +386,11 @@
        "maximum": 200,
        "unit": "mm",
        "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Fräsers, bei Schonend das Dreifache",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "step_over": {
        "type": "number",
@@ -290,31 +398,11 @@
        "minimum": 0,
        "maximum": 90,
        "title": "Bahnabstand",
-       "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
-      },
-      "out1": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
-       "x-solidcraft-section": "Ausgänge",
-       "x-solidcraft-section-open": false
-      },
-      "out2": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+       "description": "Prozent des Durchmessers. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "direction": {
        "type": "string",
@@ -325,7 +413,12 @@
        "default": "Gleichlauf",
        "title": "Fräsrichtung",
        "description": "Für eine rechtsdrehende Spindel",
-       "x-solidcraft-section": "Durchgänge"
+       "x-solidcraft-section": "Durchgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "floor_stock": {
        "type": "number",
@@ -334,7 +427,11 @@
        "maximum": 20,
        "unit": "mm",
        "title": "Aufmaß Boden",
-       "description": "Bleibt über der Modelloberseite stehen"
+       "description": "Bleibt über der Oberseite stehen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "entry": {
        "type": "string",
@@ -345,7 +442,12 @@
        "default": "Rampe",
        "title": "Art",
        "description": "Senkrecht nur mit einem Fräser, der über die Mitte schneidet",
-       "x-solidcraft-section": "Eintauchen"
+       "x-solidcraft-section": "Eintauchen",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "ramp": {
        "type": "number",
@@ -355,12 +457,52 @@
        "title": "Rampenwinkel",
        "description": "In Grad; flacher schont den Fräser",
        "x-solidcraft-visible-when": {
-        "field": "entry",
-        "eq": "Rampe"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "entry",
+          "eq": "Rampe"
+         }
+        ]
+       }
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieses Schritts",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieses Schritts",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
        }
       }
      },
-     "title": "Planfräsen",
+     "title": "Oberfläche fräsen",
      "x-solidcraft-icon": "icons/face.svg"
     },
     "dialog_hook": true,
@@ -379,93 +521,13 @@
        "type": "string",
        "default": "",
        "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
+       "description": "Vom Plugin gesetzt"
       },
       "tool": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Werkzeugbibliothek"
-      },
-      "setup": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Setup",
-       "description": "Wozu die Operation gehört"
-      },
-      "name": {
-       "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: Name der Operation"
-      },
-      "rpm": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Drehzahl",
-       "description": "U/min. 0: Wert des Werkzeugs",
-       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
-       "x-solidcraft-section-open": false
-      },
-      "feed": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Vorschub",
-       "description": "mm/min. 0: Wert des Werkzeugs"
-      },
-      "plunge": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Eintauchvorschub",
-       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
-      },
-      "step_down": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 200,
-       "unit": "mm",
-       "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
-      },
-      "step_over": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 90,
-       "title": "Bahnabstand",
-       "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
-      },
-      "out1": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
-       "x-solidcraft-section": "Ausgänge",
-       "x-solidcraft-section-open": false
-      },
-      "out2": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+       "title": "Fräser",
+       "description": "Automatisch nimmt den größten deiner Fräser, der nichts stehen lässt"
       },
       "picks": {
        "type": "array",
@@ -477,14 +539,142 @@
         ]
        },
        "title": "Taschen",
-       "description": "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche",
-       "x-solidcraft-section": "Geometrie"
+       "description": "Böden, Wände oder Kanten im Modell anklicken. Leer: alle Taschen und kleinen Durchbrüche"
       },
       "rest": {
        "type": "boolean",
        "default": false,
-       "title": "Nur Restmaterial",
-       "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
+       "title": "Nur, was noch steht",
+       "description": "Lässt Bahnen weg, wo frühere Schritte schon alles abgetragen haben"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu der Schritt gehört"
+      },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: wie der Knopf",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Fräsers",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Fräser)",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "step_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Fräsers, bei Schonend das Dreifache",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "step_over": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "way",
+          "eq": "Normal"
+         }
+        ]
+       }
+      },
+      "way": {
+       "type": "string",
+       "enum": [
+        "Normal",
+        "Schonend (adaptiv)"
+       ],
+       "default": "Normal",
+       "title": "Art",
+       "description": "Schonend hält die Schnittbreite klein und fräst dafür tiefer",
+       "x-solidcraft-section": "Räumen",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "load": {
+       "type": "number",
+       "default": 15,
+       "minimum": 2,
+       "maximum": 45,
+       "title": "Schnittbreite",
+       "description": "Höchstens, in Prozent des Durchmessers",
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "way",
+          "eq": "Schonend (adaptiv)"
+         }
+        ]
+       }
       },
       "work": {
        "type": "string",
@@ -496,8 +686,21 @@
        ],
        "default": "Direkt auf Maß",
        "title": "Bearbeitung",
-       "description": "Nur schruppen und Nur schlichten: für zwei Operationen mit verschiedenen Fräsern",
-       "x-solidcraft-section": "Schruppen und Schlichten"
+       "description": "Nur schruppen und Nur schlichten: für zwei Schritte mit verschiedenen Fräsern",
+       "x-solidcraft-section": "Schruppen und Schlichten",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "way",
+          "eq": "Normal"
+         }
+        ]
+       }
       },
       "finish_stock": {
        "type": "number",
@@ -508,11 +711,19 @@
        "title": "Schlichtaufmaß",
        "description": "Was ein Schlichtgang an der Wand abnimmt",
        "x-solidcraft-visible-when": {
-        "field": "work",
-        "in": [
-         "Schruppen und schlichten",
-         "Nur schruppen",
-         "Nur schlichten"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "work",
+          "in": [
+           "Schruppen und schlichten",
+           "Nur schruppen",
+           "Nur schlichten"
+          ]
+         }
         ]
        }
       },
@@ -524,11 +735,19 @@
        "title": "Schlichtgänge",
        "description": "Bahnen nacheinander zur Wand hin",
        "x-solidcraft-visible-when": {
-        "field": "work",
-        "in": [
-         "Schruppen und schlichten",
-         "Nur schruppen",
-         "Nur schlichten"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "work",
+          "in": [
+           "Schruppen und schlichten",
+           "Nur schruppen",
+           "Nur schlichten"
+          ]
+         }
         ]
        }
       },
@@ -541,10 +760,18 @@
        "title": "Schlichtzustellung",
        "description": "Tiefe je Schlichtgang. 0: volle Tiefe in einem Zug",
        "x-solidcraft-visible-when": {
-        "field": "work",
-        "in": [
-         "Schruppen und schlichten",
-         "Nur schlichten"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "work",
+          "in": [
+           "Schruppen und schlichten",
+           "Nur schlichten"
+          ]
+         }
         ]
        }
       },
@@ -556,10 +783,18 @@
        "title": "Schlichtvorschub",
        "description": "mm/min. 0: wie beim Schruppen",
        "x-solidcraft-visible-when": {
-        "field": "work",
-        "in": [
-         "Schruppen und schlichten",
-         "Nur schlichten"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "work",
+          "in": [
+           "Schruppen und schlichten",
+           "Nur schlichten"
+          ]
+         }
         ]
        }
       },
@@ -572,7 +807,12 @@
        "default": "Gleichlauf",
        "title": "Fräsrichtung",
        "description": "Für eine rechtsdrehende Spindel",
-       "x-solidcraft-section": "Durchgänge"
+       "x-solidcraft-section": "Durchgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "wall_stock": {
        "type": "number",
@@ -581,7 +821,11 @@
        "maximum": 20,
        "unit": "mm",
        "title": "Aufmaß Wand",
-       "description": "Bleibt an den Wänden stehen"
+       "description": "Bleibt an den Wänden stehen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "offset": {
        "type": "number",
@@ -590,7 +834,11 @@
        "maximum": 5,
        "unit": "mm",
        "title": "Manueller Versatz",
-       "description": "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen"
+       "description": "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "floor_stock": {
        "type": "number",
@@ -599,7 +847,11 @@
        "maximum": 20,
        "unit": "mm",
        "title": "Aufmaß Boden",
-       "description": "Bleibt am Boden stehen"
+       "description": "Bleibt am Boden stehen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "through": {
        "type": "number",
@@ -608,7 +860,11 @@
        "maximum": 10,
        "unit": "mm",
        "title": "Durchfrästiefe",
-       "description": "Bei Durchbrüchen unter das Teil"
+       "description": "Bei Durchbrüchen unter das Teil",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "relief": {
        "type": "string",
@@ -621,7 +877,11 @@
        "title": "Freifräsen",
        "description": "Fährt an der Ecke schräg hinaus, bis ein scharfkantiges Gegenstück passt",
        "x-solidcraft-section": "Innenecken freifräsen",
-       "x-solidcraft-section-open": false
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "relief_min": {
        "type": "number",
@@ -631,8 +891,16 @@
        "title": "Kleinster Winkel",
        "description": "Der Ecke, in Grad",
        "x-solidcraft-visible-when": {
-        "field": "relief",
-        "eq": "Alle Innenecken"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "relief",
+          "eq": "Alle Innenecken"
+         }
+        ]
        }
       },
       "relief_max": {
@@ -643,8 +911,16 @@
        "title": "Größter Winkel",
        "description": "Der Ecke, in Grad",
        "x-solidcraft-visible-when": {
-        "field": "relief",
-        "eq": "Alle Innenecken"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "relief",
+          "eq": "Alle Innenecken"
+         }
+        ]
        }
       },
       "relief_at": {
@@ -659,8 +935,16 @@
        "title": "Ecken",
        "description": "Senkrechte Kante oder Punkt der Ecke",
        "x-solidcraft-visible-when": {
-        "field": "relief",
-        "eq": "Gewählte Ecken"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "relief",
+          "eq": "Gewählte Ecken"
+         }
+        ]
        }
       },
       "entry": {
@@ -672,7 +956,20 @@
        "default": "Rampe",
        "title": "Art",
        "description": "Senkrecht nur mit einem Fräser, der über die Mitte schneidet",
-       "x-solidcraft-section": "Eintauchen"
+       "x-solidcraft-section": "Eintauchen",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "way",
+          "eq": "Normal"
+         }
+        ]
+       }
       },
       "ramp": {
        "type": "number",
@@ -682,8 +979,24 @@
        "title": "Rampenwinkel",
        "description": "In Grad; flacher schont den Fräser",
        "x-solidcraft-visible-when": {
-        "field": "entry",
-        "eq": "Rampe"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "any": [
+           {
+            "field": "way",
+            "eq": "Schonend (adaptiv)"
+           },
+           {
+            "field": "entry",
+            "eq": "Rampe"
+           }
+          ]
+         }
+        ]
        }
       },
       "lead_in": {
@@ -699,7 +1012,11 @@
        "title": "Anfahrt",
        "description": "Automatisch: beim Schlichten ein Bogen",
        "x-solidcraft-section": "An- und Abfahrt",
-       "x-solidcraft-section-open": false
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "lead_in_size": {
        "type": "number",
@@ -710,10 +1027,18 @@
        "title": "Anfahrt: Radius oder Länge",
        "description": "Kürzer, wo kein Platz ist",
        "x-solidcraft-visible-when": {
-        "field": "lead_in",
-        "in": [
-         "Bogen",
-         "Gerade"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_in",
+          "in": [
+           "Bogen",
+           "Gerade"
+          ]
+         }
         ]
        }
       },
@@ -725,10 +1050,18 @@
        "title": "Anfahrt: Winkel",
        "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
        "x-solidcraft-visible-when": {
-        "field": "lead_in",
-        "in": [
-         "Bogen",
-         "Gerade"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_in",
+          "in": [
+           "Bogen",
+           "Gerade"
+          ]
+         }
         ]
        }
       },
@@ -744,8 +1077,16 @@
        "title": "Anfahrt: Punkt",
        "description": "Beginn der geraden Anfahrt",
        "x-solidcraft-visible-when": {
-        "field": "lead_in",
-        "eq": "Punkt"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_in",
+          "eq": "Punkt"
+         }
+        ]
        }
       },
       "lead_out": {
@@ -759,7 +1100,11 @@
        ],
        "default": "Automatisch",
        "title": "Abfahrt",
-       "description": "Automatisch: beim Schlichten ein Bogen"
+       "description": "Automatisch: beim Schlichten ein Bogen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "lead_out_size": {
        "type": "number",
@@ -770,10 +1115,18 @@
        "title": "Abfahrt: Radius oder Länge",
        "description": "Kürzer, wo kein Platz ist",
        "x-solidcraft-visible-when": {
-        "field": "lead_out",
-        "in": [
-         "Bogen",
-         "Gerade"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_out",
+          "in": [
+           "Bogen",
+           "Gerade"
+          ]
+         }
         ]
        }
       },
@@ -785,10 +1138,18 @@
        "title": "Abfahrt: Winkel",
        "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
        "x-solidcraft-visible-when": {
-        "field": "lead_out",
-        "in": [
-         "Bogen",
-         "Gerade"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_out",
+          "in": [
+           "Bogen",
+           "Gerade"
+          ]
+         }
         ]
        }
       },
@@ -804,8 +1165,16 @@
        "title": "Abfahrt: Punkt",
        "description": "Ende der geraden Abfahrt",
        "x-solidcraft-visible-when": {
-        "field": "lead_out",
-        "eq": "Punkt"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_out",
+          "eq": "Punkt"
+         }
+        ]
        }
       },
       "overlap": {
@@ -815,7 +1184,11 @@
        "maximum": 50,
        "unit": "mm",
        "title": "Überlappung",
-       "description": "Wie weit die Bahn über ihren Anfang hinausläuft"
+       "description": "Wie weit die Bahn über ihren Anfang hinausläuft",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "lead": {
        "type": "number",
@@ -824,382 +1197,47 @@
        "maximum": 50,
        "unit": "mm",
        "title": "Automatischer Radius",
-       "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
-      }
-     },
-     "title": "2D-Tasche",
-     "x-solidcraft-icon": "icons/pocket.svg"
-    },
-    "dialog_hook": true,
-    "slots": []
-   },
-   {
-    "name": "adaptive2d",
-    "effect": "edit",
-    "input_schema": {
-     "type": "object",
-     "x-solidcraft-field-order": "declared",
-     "x-solidcraft-sections": "collapsible",
-     "x-solidcraft-submit-label": "OK",
-     "properties": {
-      "op": {
-       "type": "string",
-       "default": "",
-       "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
-      },
-      "tool": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Werkzeugbibliothek"
-      },
-      "setup": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Setup",
-       "description": "Wozu die Operation gehört"
-      },
-      "name": {
-       "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: Name der Operation"
-      },
-      "rpm": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Drehzahl",
-       "description": "U/min. 0: Wert des Werkzeugs",
-       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
-       "x-solidcraft-section-open": false
-      },
-      "feed": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Vorschub",
-       "description": "mm/min. 0: Wert des Werkzeugs"
-      },
-      "plunge": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Eintauchvorschub",
-       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
-      },
-      "step_down": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 200,
-       "unit": "mm",
-       "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
+       "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "out1": {
        "type": "string",
        "enum": [
-        "Wie im Setup",
+        "Wie bei der Maschine",
         "An",
         "Aus"
        ],
-       "default": "Wie im Setup",
+       "default": "Wie bei der Maschine",
        "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "description": "M08 schaltet ein, M09 aus. Während dieses Schritts",
        "x-solidcraft-section": "Ausgänge",
-       "x-solidcraft-section-open": false
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "out2": {
        "type": "string",
        "enum": [
-        "Wie im Setup",
+        "Wie bei der Maschine",
         "An",
         "Aus"
        ],
-       "default": "Wie im Setup",
+       "default": "Wie bei der Maschine",
        "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
-      },
-      "picks": {
-       "type": "array",
-       "x-solidcraft-selection": {
-        "version": 1,
-        "accept": [
-         "face",
-         "edge"
-        ]
-       },
-       "title": "Taschen",
-       "description": "Böden, Wände oder Kanten. Leer: alle Taschen und kleinen Durchbrüche",
-       "x-solidcraft-section": "Geometrie"
-      },
-      "direction": {
-       "type": "string",
-       "enum": [
-        "Gleichlauf",
-        "Gegenlauf"
-       ],
-       "default": "Gleichlauf",
-       "title": "Fräsrichtung",
-       "description": "Für eine rechtsdrehende Spindel",
-       "x-solidcraft-section": "Durchgänge"
-      },
-      "load": {
-       "type": "number",
-       "default": 15,
-       "minimum": 2,
-       "maximum": 45,
-       "title": "Optimale Last",
-       "description": "Größte Schnittbreite in Prozent des Durchmessers"
-      },
-      "wall_stock": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 20,
-       "unit": "mm",
-       "title": "Aufmaß Wand",
-       "description": "Bleibt an den Wänden stehen"
-      },
-      "offset": {
-       "type": "number",
-       "default": 0,
-       "minimum": -5,
-       "maximum": 5,
-       "unit": "mm",
-       "title": "Manueller Versatz",
-       "description": "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen"
-      },
-      "floor_stock": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 20,
-       "unit": "mm",
-       "title": "Aufmaß Boden",
-       "description": "Bleibt am Boden stehen"
-      },
-      "through": {
-       "type": "number",
-       "default": 0.2,
-       "minimum": 0,
-       "maximum": 10,
-       "unit": "mm",
-       "title": "Durchfrästiefe",
-       "description": "Bei Durchbrüchen unter das Teil"
-      },
-      "relief": {
-       "type": "string",
-       "enum": [
-        "Keine",
-        "Alle Innenecken",
-        "Gewählte Ecken"
-       ],
-       "default": "Keine",
-       "title": "Freifräsen",
-       "description": "Fährt an der Ecke schräg hinaus, bis ein scharfkantiges Gegenstück passt",
-       "x-solidcraft-section": "Innenecken freifräsen",
-       "x-solidcraft-section-open": false
-      },
-      "relief_min": {
-       "type": "number",
-       "default": 45,
-       "minimum": 20,
-       "maximum": 170,
-       "title": "Kleinster Winkel",
-       "description": "Der Ecke, in Grad",
+       "description": "M10 schaltet ein, M11 aus. Während dieses Schritts",
        "x-solidcraft-visible-when": {
-        "field": "relief",
-        "eq": "Alle Innenecken"
+        "field": "more",
+        "eq": true
        }
-      },
-      "relief_max": {
-       "type": "number",
-       "default": 135,
-       "minimum": 20,
-       "maximum": 170,
-       "title": "Größter Winkel",
-       "description": "Der Ecke, in Grad",
-       "x-solidcraft-visible-when": {
-        "field": "relief",
-        "eq": "Alle Innenecken"
-       }
-      },
-      "relief_at": {
-       "type": "array",
-       "x-solidcraft-selection": {
-        "version": 1,
-        "accept": [
-         "vertex",
-         "edge"
-        ]
-       },
-       "title": "Ecken",
-       "description": "Senkrechte Kante oder Punkt der Ecke",
-       "x-solidcraft-visible-when": {
-        "field": "relief",
-        "eq": "Gewählte Ecken"
-       }
-      },
-      "ramp": {
-       "type": "number",
-       "default": 3,
-       "minimum": 0.5,
-       "maximum": 45,
-       "title": "Rampenwinkel",
-       "description": "Der Helix beim Eintauchen, in Grad",
-       "x-solidcraft-section": "Eintauchen",
-       "x-solidcraft-section-open": false
-      },
-      "lead_in": {
-       "type": "string",
-       "enum": [
-        "Automatisch",
-        "Bogen",
-        "Gerade",
-        "Punkt",
-        "Keine"
-       ],
-       "default": "Automatisch",
-       "title": "Anfahrt",
-       "description": "Automatisch: beim Schlichten ein Bogen",
-       "x-solidcraft-section": "An- und Abfahrt",
-       "x-solidcraft-section-open": false
-      },
-      "lead_in_size": {
-       "type": "number",
-       "default": 3,
-       "minimum": 0.1,
-       "maximum": 100,
-       "unit": "mm",
-       "title": "Anfahrt: Radius oder Länge",
-       "description": "Kürzer, wo kein Platz ist",
-       "x-solidcraft-visible-when": {
-        "field": "lead_in",
-        "in": [
-         "Bogen",
-         "Gerade"
-        ]
-       }
-      },
-      "lead_in_angle": {
-       "type": "number",
-       "default": 90,
-       "minimum": 0,
-       "maximum": 90,
-       "title": "Anfahrt: Winkel",
-       "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
-       "x-solidcraft-visible-when": {
-        "field": "lead_in",
-        "in": [
-         "Bogen",
-         "Gerade"
-        ]
-       }
-      },
-      "lead_in_at": {
-       "type": "array",
-       "maxItems": 1,
-       "x-solidcraft-selection": {
-        "version": 1,
-        "accept": [
-         "vertex"
-        ]
-       },
-       "title": "Anfahrt: Punkt",
-       "description": "Beginn der geraden Anfahrt",
-       "x-solidcraft-visible-when": {
-        "field": "lead_in",
-        "eq": "Punkt"
-       }
-      },
-      "lead_out": {
-       "type": "string",
-       "enum": [
-        "Automatisch",
-        "Bogen",
-        "Gerade",
-        "Punkt",
-        "Keine"
-       ],
-       "default": "Automatisch",
-       "title": "Abfahrt",
-       "description": "Automatisch: beim Schlichten ein Bogen"
-      },
-      "lead_out_size": {
-       "type": "number",
-       "default": 3,
-       "minimum": 0.1,
-       "maximum": 100,
-       "unit": "mm",
-       "title": "Abfahrt: Radius oder Länge",
-       "description": "Kürzer, wo kein Platz ist",
-       "x-solidcraft-visible-when": {
-        "field": "lead_out",
-        "in": [
-         "Bogen",
-         "Gerade"
-        ]
-       }
-      },
-      "lead_out_angle": {
-       "type": "number",
-       "default": 90,
-       "minimum": 0,
-       "maximum": 90,
-       "title": "Abfahrt: Winkel",
-       "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
-       "x-solidcraft-visible-when": {
-        "field": "lead_out",
-        "in": [
-         "Bogen",
-         "Gerade"
-        ]
-       }
-      },
-      "lead_out_at": {
-       "type": "array",
-       "maxItems": 1,
-       "x-solidcraft-selection": {
-        "version": 1,
-        "accept": [
-         "vertex"
-        ]
-       },
-       "title": "Abfahrt: Punkt",
-       "description": "Ende der geraden Abfahrt",
-       "x-solidcraft-visible-when": {
-        "field": "lead_out",
-        "eq": "Punkt"
-       }
-      },
-      "overlap": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50,
-       "unit": "mm",
-       "title": "Überlappung",
-       "description": "Wie weit die Bahn über ihren Anfang hinausläuft"
-      },
-      "lead": {
-       "type": "number",
-       "default": 1,
-       "minimum": 0,
-       "maximum": 50,
-       "unit": "mm",
-       "title": "Automatischer Radius",
-       "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
       }
      },
-     "title": "2D-Adaptiv",
-     "x-solidcraft-icon": "icons/adaptive2d.svg"
+     "title": "Tasche fräsen",
+     "x-solidcraft-icon": "icons/pocket.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -1217,85 +1255,25 @@
        "type": "string",
        "default": "",
        "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
+       "description": "Vom Plugin gesetzt"
       },
       "tool": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Werkzeugbibliothek"
+       "title": "Fräser",
+       "description": "Automatisch nimmt den größten deiner Fräser, der nichts stehen lässt"
       },
-      "setup": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Setup",
-       "description": "Wozu die Operation gehört"
-      },
-      "name": {
-       "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: Name der Operation"
-      },
-      "rpm": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Drehzahl",
-       "description": "U/min. 0: Wert des Werkzeugs",
-       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
-       "x-solidcraft-section-open": false
-      },
-      "feed": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Vorschub",
-       "description": "mm/min. 0: Wert des Werkzeugs"
-      },
-      "plunge": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Eintauchvorschub",
-       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
-      },
-      "step_down": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 200,
-       "unit": "mm",
-       "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
-      },
-      "out1": {
+      "what": {
        "type": "string",
        "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
+        "Alles",
+        "Nur außen",
+        "Nur Ausschnitte",
+        "Ausgewählte Konturen"
        ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
-       "x-solidcraft-section": "Ausgänge",
-       "x-solidcraft-section-open": false
-      },
-      "out2": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+       "default": "Alles",
+       "title": "Was",
+       "description": "Ausschnitte zuerst, die Außenkontur zuletzt"
       },
       "picks": {
        "type": "array",
@@ -1307,14 +1285,133 @@
         ]
        },
        "title": "Konturen",
-       "description": "Wände oder untere Kanten. Leer: Außenkontur",
-       "x-solidcraft-section": "Geometrie"
+       "description": "Wände oder untere Kanten im Modell anklicken",
+       "x-solidcraft-visible-when": {
+        "field": "what",
+        "eq": "Ausgewählte Konturen"
+       }
       },
-      "rest": {
+      "tabs": {
+       "type": "integer",
+       "default": 4,
+       "minimum": 0,
+       "maximum": 50,
+       "title": "Haltestege",
+       "description": "Je Kontur, gleichmäßig verteilt. Sie halten das Teil im Rohteil. 0: keine"
+      },
+      "tab_height": {
+       "type": "number",
+       "default": 2,
+       "minimum": 0.1,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Steghöhe",
+       "description": "Über der Unterseite"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu der Schritt gehört"
+      },
+      "more": {
        "type": "boolean",
        "default": false,
-       "title": "Nur Restmaterial",
-       "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: wie der Knopf",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Fräsers",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Fräser)",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "step_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Fräsers, bei Schonend das Dreifache",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "tab_spots": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "vertex",
+         "edge",
+         "face"
+        ]
+       },
+       "title": "Stellen",
+       "description": "Punkte, Kanten oder Wände anklicken, wo Stege stehen sollen. Ersetzt an dieser Kontur die Anzahl",
+       "x-solidcraft-section": "Haltestege",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "tab_width": {
+       "type": "number",
+       "default": 6,
+       "minimum": 0.5,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Stegbreite",
+       "description": "Stehenbleibende Breite",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "work": {
        "type": "string",
@@ -1326,8 +1423,13 @@
        ],
        "default": "Direkt auf Maß",
        "title": "Bearbeitung",
-       "description": "Nur schruppen und Nur schlichten: für zwei Operationen mit verschiedenen Fräsern",
-       "x-solidcraft-section": "Schruppen und Schlichten"
+       "description": "Nur schruppen und Nur schlichten: für zwei Schritte mit verschiedenen Fräsern",
+       "x-solidcraft-section": "Schruppen und Schlichten",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "finish_stock": {
        "type": "number",
@@ -1338,11 +1440,19 @@
        "title": "Schlichtaufmaß",
        "description": "Was ein Schlichtgang an der Wand abnimmt",
        "x-solidcraft-visible-when": {
-        "field": "work",
-        "in": [
-         "Schruppen und schlichten",
-         "Nur schruppen",
-         "Nur schlichten"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "work",
+          "in": [
+           "Schruppen und schlichten",
+           "Nur schruppen",
+           "Nur schlichten"
+          ]
+         }
         ]
        }
       },
@@ -1354,11 +1464,19 @@
        "title": "Schlichtgänge",
        "description": "Bahnen nacheinander zur Wand hin",
        "x-solidcraft-visible-when": {
-        "field": "work",
-        "in": [
-         "Schruppen und schlichten",
-         "Nur schruppen",
-         "Nur schlichten"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "work",
+          "in": [
+           "Schruppen und schlichten",
+           "Nur schruppen",
+           "Nur schlichten"
+          ]
+         }
         ]
        }
       },
@@ -1371,10 +1489,18 @@
        "title": "Schlichtzustellung",
        "description": "Tiefe je Schlichtgang. 0: volle Tiefe in einem Zug",
        "x-solidcraft-visible-when": {
-        "field": "work",
-        "in": [
-         "Schruppen und schlichten",
-         "Nur schlichten"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "work",
+          "in": [
+           "Schruppen und schlichten",
+           "Nur schlichten"
+          ]
+         }
         ]
        }
       },
@@ -1386,10 +1512,18 @@
        "title": "Schlichtvorschub",
        "description": "mm/min. 0: wie beim Schruppen",
        "x-solidcraft-visible-when": {
-        "field": "work",
-        "in": [
-         "Schruppen und schlichten",
-         "Nur schlichten"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "work",
+          "in": [
+           "Schruppen und schlichten",
+           "Nur schlichten"
+          ]
+         }
         ]
        }
       },
@@ -1402,7 +1536,22 @@
        "default": "Gleichlauf",
        "title": "Fräsrichtung",
        "description": "Für eine rechtsdrehende Spindel",
-       "x-solidcraft-section": "Durchgänge"
+       "x-solidcraft-section": "Durchgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "rest": {
+       "type": "boolean",
+       "default": false,
+       "title": "Nur, was noch steht",
+       "description": "Lässt Bahnen weg, wo frühere Schritte schon alles abgetragen haben",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "wall_stock": {
        "type": "number",
@@ -1411,7 +1560,11 @@
        "maximum": 20,
        "unit": "mm",
        "title": "Aufmaß Wand",
-       "description": "Bleibt an der Wand stehen"
+       "description": "Bleibt an der Wand stehen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "offset": {
        "type": "number",
@@ -1420,7 +1573,11 @@
        "maximum": 5,
        "unit": "mm",
        "title": "Manueller Versatz",
-       "description": "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen"
+       "description": "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "through": {
        "type": "number",
@@ -1429,7 +1586,11 @@
        "maximum": 10,
        "unit": "mm",
        "title": "Durchfrästiefe",
-       "description": "Unter das Teil"
+       "description": "Unter das Teil",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "relief": {
        "type": "string",
@@ -1442,7 +1603,11 @@
        "title": "Freifräsen",
        "description": "Fährt an der Ecke schräg hinaus, bis ein scharfkantiges Gegenstück passt",
        "x-solidcraft-section": "Innenecken freifräsen",
-       "x-solidcraft-section-open": false
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "relief_min": {
        "type": "number",
@@ -1452,8 +1617,16 @@
        "title": "Kleinster Winkel",
        "description": "Der Ecke, in Grad",
        "x-solidcraft-visible-when": {
-        "field": "relief",
-        "eq": "Alle Innenecken"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "relief",
+          "eq": "Alle Innenecken"
+         }
+        ]
        }
       },
       "relief_max": {
@@ -1464,8 +1637,16 @@
        "title": "Größter Winkel",
        "description": "Der Ecke, in Grad",
        "x-solidcraft-visible-when": {
-        "field": "relief",
-        "eq": "Alle Innenecken"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "relief",
+          "eq": "Alle Innenecken"
+         }
+        ]
        }
       },
       "relief_at": {
@@ -1480,49 +1661,17 @@
        "title": "Ecken",
        "description": "Senkrechte Kante oder Punkt der Ecke",
        "x-solidcraft-visible-when": {
-        "field": "relief",
-        "eq": "Gewählte Ecken"
-       }
-      },
-      "tabs": {
-       "type": "integer",
-       "default": 4,
-       "minimum": 0,
-       "maximum": 50,
-       "title": "Anzahl",
-       "description": "Je Kontur, gleichmäßig verteilt. 0: keine",
-       "x-solidcraft-section": "Anbindungen (Haltestege)"
-      },
-      "tab_spots": {
-       "type": "array",
-       "x-solidcraft-selection": {
-        "version": 1,
-        "accept": [
-         "vertex",
-         "edge",
-         "face"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "relief",
+          "eq": "Gewählte Ecken"
+         }
         ]
-       },
-       "title": "Stellen",
-       "description": "Punkte, Kanten oder Wände anklicken, wo Stege stehen sollen. Ersetzt an dieser Kontur die Anzahl"
-      },
-      "tab_width": {
-       "type": "number",
-       "default": 6,
-       "minimum": 0.5,
-       "maximum": 100,
-       "unit": "mm",
-       "title": "Breite",
-       "description": "Stehenbleibende Breite"
-      },
-      "tab_height": {
-       "type": "number",
-       "default": 2,
-       "minimum": 0.1,
-       "maximum": 100,
-       "unit": "mm",
-       "title": "Höhe",
-       "description": "Über der Unterseite"
+       }
       },
       "entry": {
        "type": "string",
@@ -1533,7 +1682,12 @@
        "default": "Rampe",
        "title": "Art",
        "description": "Senkrecht nur mit einem Fräser, der über die Mitte schneidet",
-       "x-solidcraft-section": "Eintauchen"
+       "x-solidcraft-section": "Eintauchen",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "ramp": {
        "type": "number",
@@ -1543,8 +1697,16 @@
        "title": "Rampenwinkel",
        "description": "In Grad; flacher schont den Fräser",
        "x-solidcraft-visible-when": {
-        "field": "entry",
-        "eq": "Rampe"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "entry",
+          "eq": "Rampe"
+         }
+        ]
        }
       },
       "starts": {
@@ -1560,7 +1722,11 @@
        "title": "Startpunkt",
        "description": "Punkt, Kante oder Wand an der Kontur, je Kontur einer. Leer: Mitte der längsten Seite",
        "x-solidcraft-section": "An- und Abfahrt",
-       "x-solidcraft-section-open": false
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "lead_in": {
        "type": "string",
@@ -1573,7 +1739,11 @@
        ],
        "default": "Automatisch",
        "title": "Anfahrt",
-       "description": "Automatisch: beim Schlichten ein Bogen, beim Schruppen direkt auf der Kontur"
+       "description": "Automatisch: beim Schlichten ein Bogen, beim Schruppen direkt auf der Kontur",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "lead_in_size": {
        "type": "number",
@@ -1584,10 +1754,18 @@
        "title": "Anfahrt: Radius oder Länge",
        "description": "Kürzer, wo kein Platz ist",
        "x-solidcraft-visible-when": {
-        "field": "lead_in",
-        "in": [
-         "Bogen",
-         "Gerade"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_in",
+          "in": [
+           "Bogen",
+           "Gerade"
+          ]
+         }
         ]
        }
       },
@@ -1599,10 +1777,18 @@
        "title": "Anfahrt: Winkel",
        "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
        "x-solidcraft-visible-when": {
-        "field": "lead_in",
-        "in": [
-         "Bogen",
-         "Gerade"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_in",
+          "in": [
+           "Bogen",
+           "Gerade"
+          ]
+         }
         ]
        }
       },
@@ -1618,8 +1804,16 @@
        "title": "Anfahrt: Punkt",
        "description": "Beginn der geraden Anfahrt",
        "x-solidcraft-visible-when": {
-        "field": "lead_in",
-        "eq": "Punkt"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_in",
+          "eq": "Punkt"
+         }
+        ]
        }
       },
       "lead_out": {
@@ -1633,7 +1827,11 @@
        ],
        "default": "Automatisch",
        "title": "Abfahrt",
-       "description": "Automatisch: beim Schlichten ein Bogen, beim Schruppen direkt auf der Kontur"
+       "description": "Automatisch: beim Schlichten ein Bogen, beim Schruppen direkt auf der Kontur",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "lead_out_size": {
        "type": "number",
@@ -1644,10 +1842,18 @@
        "title": "Abfahrt: Radius oder Länge",
        "description": "Kürzer, wo kein Platz ist",
        "x-solidcraft-visible-when": {
-        "field": "lead_out",
-        "in": [
-         "Bogen",
-         "Gerade"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_out",
+          "in": [
+           "Bogen",
+           "Gerade"
+          ]
+         }
         ]
        }
       },
@@ -1659,10 +1865,18 @@
        "title": "Abfahrt: Winkel",
        "description": "Bogen: überstrichener Winkel. Gerade: zur Wand, 0 tangential, 90 senkrecht",
        "x-solidcraft-visible-when": {
-        "field": "lead_out",
-        "in": [
-         "Bogen",
-         "Gerade"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_out",
+          "in": [
+           "Bogen",
+           "Gerade"
+          ]
+         }
         ]
        }
       },
@@ -1678,8 +1892,16 @@
        "title": "Abfahrt: Punkt",
        "description": "Ende der geraden Abfahrt",
        "x-solidcraft-visible-when": {
-        "field": "lead_out",
-        "eq": "Punkt"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "lead_out",
+          "eq": "Punkt"
+         }
+        ]
        }
       },
       "overlap": {
@@ -1689,7 +1911,11 @@
        "maximum": 50,
        "unit": "mm",
        "title": "Überlappung",
-       "description": "Wie weit die Bahn über ihren Anfang hinausläuft"
+       "description": "Wie weit die Bahn über ihren Anfang hinausläuft",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "lead": {
        "type": "number",
@@ -1698,10 +1924,46 @@
        "maximum": 50,
        "unit": "mm",
        "title": "Automatischer Radius",
-       "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist"
+       "description": "Bogen beim Schlichten; kleiner, wo kein Platz ist",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieses Schritts",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieses Schritts",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       }
      },
-     "title": "2D-Kontur",
+     "title": "Ausschneiden",
      "x-solidcraft-icon": "icons/contour.svg"
     },
     "dialog_hook": true,
@@ -1720,76 +1982,13 @@
        "type": "string",
        "default": "",
        "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
+       "description": "Vom Plugin gesetzt"
       },
       "tool": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Werkzeugbibliothek"
-      },
-      "setup": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Setup",
-       "description": "Wozu die Operation gehört"
-      },
-      "name": {
-       "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: Name der Operation"
-      },
-      "rpm": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Drehzahl",
-       "description": "U/min. 0: Wert des Werkzeugs",
-       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
-       "x-solidcraft-section-open": false
-      },
-      "feed": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Vorschub",
-       "description": "mm/min. 0: Wert des Werkzeugs"
-      },
-      "plunge": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Eintauchvorschub",
-       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
-      },
-      "out1": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
-       "x-solidcraft-section": "Ausgänge",
-       "x-solidcraft-section-open": false
-      },
-      "out2": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+       "title": "Fräser",
+       "description": "Automatisch nimmt den größten deiner Fräser, der nichts stehen lässt"
       },
       "picks": {
        "type": "array",
@@ -1800,9 +1999,68 @@
          "edge"
         ]
        },
-       "title": "Fasen",
-       "description": "Fasenflächen oder ihre Kanten. Leer: alle Fasen und Senkungen",
-       "x-solidcraft-section": "Geometrie"
+       "title": "Kanten",
+       "description": "Fasenflächen oder ihre Kanten im Modell anklicken. Leer: alle Fasen und Senkungen"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu der Schritt gehört"
+      },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: wie der Knopf",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Fräsers",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Fräser)",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "direction": {
        "type": "string",
@@ -1813,7 +2071,12 @@
        "default": "Gleichlauf",
        "title": "Fräsrichtung",
        "description": "Für eine rechtsdrehende Spindel",
-       "x-solidcraft-section": "Durchgänge"
+       "x-solidcraft-section": "Durchgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "tip": {
        "type": "number",
@@ -1822,10 +2085,46 @@
        "maximum": 20,
        "unit": "mm",
        "title": "Spitzenüberstand",
-       "description": "Wie weit die Spitze unter der Fase läuft"
+       "description": "Wie weit die Spitze unter der Fase läuft",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieses Schritts",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieses Schritts",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       }
      },
-     "title": "2D-Fase",
+     "title": "Kante anfasen",
      "x-solidcraft-icon": "icons/chamfer.svg"
     },
     "dialog_hook": true,
@@ -1844,76 +2143,13 @@
        "type": "string",
        "default": "",
        "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
+       "description": "Vom Plugin gesetzt"
       },
       "tool": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Werkzeugbibliothek"
-      },
-      "setup": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Setup",
-       "description": "Wozu die Operation gehört"
-      },
-      "name": {
-       "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: Name der Operation"
-      },
-      "rpm": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Drehzahl",
-       "description": "U/min. 0: Wert des Werkzeugs",
-       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
-       "x-solidcraft-section-open": false
-      },
-      "feed": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Vorschub",
-       "description": "mm/min. 0: Wert des Werkzeugs"
-      },
-      "plunge": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Eintauchvorschub",
-       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
-      },
-      "out1": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
-       "x-solidcraft-section": "Ausgänge",
-       "x-solidcraft-section-open": false
-      },
-      "out2": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+       "title": "Fräser",
+       "description": "Automatisch nimmt den größten deiner Fräser, der nichts stehen lässt"
       },
       "picks": {
        "type": "array",
@@ -1925,8 +2161,7 @@
         ]
        },
        "title": "Löcher",
-       "description": "Lochwände oder Kanten. Leer: alle Löcher mit dem Durchmesser des Bohrers",
-       "x-solidcraft-section": "Geometrie"
+       "description": "Lochwände oder Kanten im Modell anklicken. Leer: alle Löcher mit dem Durchmesser des Bohrers"
       },
       "mode": {
        "type": "string",
@@ -1936,8 +2171,67 @@
        ],
        "default": "Bohren",
        "title": "Art",
-       "description": "Zentrieren bohrt nur an",
-       "x-solidcraft-section": "Zyklus"
+       "description": "Zentrieren bohrt nur an"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu der Schritt gehört"
+      },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: wie der Knopf",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Fräsers",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Fräser)",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "peck": {
        "type": "number",
@@ -1947,9 +2241,42 @@
        "unit": "mm",
        "title": "Spanbruchtiefe",
        "description": "Danach fährt der Bohrer zum Entspanen auf",
+       "x-solidcraft-section": "Bohrtiefe",
+       "x-solidcraft-section-open": false,
        "x-solidcraft-visible-when": {
-        "field": "mode",
-        "eq": "Bohren"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "mode",
+          "eq": "Bohren"
+         }
+        ]
+       }
+      },
+      "spot_depth": {
+       "type": "number",
+       "default": 1,
+       "minimum": 0.1,
+       "maximum": 20,
+       "unit": "mm",
+       "title": "Zentriertiefe",
+       "description": "Unter die Oberseite",
+       "x-solidcraft-section": "Bohrtiefe",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "mode",
+          "eq": "Zentrieren"
+         }
+        ]
        }
       },
       "through": {
@@ -1961,25 +2288,52 @@
        "title": "Durchbohrtiefe",
        "description": "Unter das Teil, zuzüglich Bohrerspitze",
        "x-solidcraft-visible-when": {
-        "field": "mode",
-        "eq": "Bohren"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "mode",
+          "eq": "Bohren"
+         }
+        ]
        }
       },
-      "spot_depth": {
-       "type": "number",
-       "default": 1,
-       "minimum": 0.1,
-       "maximum": 20,
-       "unit": "mm",
-       "title": "Zentriertiefe",
-       "description": "Unter die Oberseite",
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieses Schritts",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false,
        "x-solidcraft-visible-when": {
-        "field": "mode",
-        "eq": "Zentrieren"
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieses Schritts",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
        }
       }
      },
-     "title": "Bohren",
+     "title": "Löcher bohren",
      "x-solidcraft-icon": "icons/drill.svg"
     },
     "dialog_hook": true,
@@ -1998,93 +2352,13 @@
        "type": "string",
        "default": "",
        "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
+       "description": "Vom Plugin gesetzt"
       },
       "tool": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Werkzeugbibliothek"
-      },
-      "setup": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Setup",
-       "description": "Wozu die Operation gehört"
-      },
-      "name": {
-       "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: Name der Operation"
-      },
-      "rpm": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Drehzahl",
-       "description": "U/min. 0: Wert des Werkzeugs",
-       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
-       "x-solidcraft-section-open": false
-      },
-      "feed": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Vorschub",
-       "description": "mm/min. 0: Wert des Werkzeugs"
-      },
-      "plunge": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Eintauchvorschub",
-       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
-      },
-      "step_down": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 200,
-       "unit": "mm",
-       "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
-      },
-      "step_over": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 90,
-       "title": "Bahnabstand",
-       "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
-      },
-      "out1": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
-       "x-solidcraft-section": "Ausgänge",
-       "x-solidcraft-section-open": false
-      },
-      "out2": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+       "title": "Fräser",
+       "description": "Automatisch nimmt den größten deiner Fräser, der nichts stehen lässt"
       },
       "area": {
        "type": "string",
@@ -2094,23 +2368,157 @@
        ],
        "default": "Ganzes Rohteil",
        "title": "Bereich",
-       "description": "Rohteil räumt auch rings um das Teil",
-       "x-solidcraft-section": "Geometrie"
+       "description": "Ganzes Rohteil räumt auch rings um das Teil"
       },
-      "bottom": {
-       "type": "number",
-       "default": 0,
-       "minimum": -500,
-       "maximum": 500,
-       "unit": "mm",
-       "title": "Unterkante verschieben",
-       "description": "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer"
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu der Schritt gehört"
       },
-      "rest": {
+      "more": {
        "type": "boolean",
        "default": false,
-       "title": "Nur Restmaterial",
-       "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: wie der Knopf",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Fräsers",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Fräser)",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "step_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Zustellung",
+       "description": "Größte Tiefe je Durchgang. 0: Wert des Fräsers, bei Schonend das Dreifache",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "step_over": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "way",
+          "eq": "Normal"
+         }
+        ]
+       }
+      },
+      "way": {
+       "type": "string",
+       "enum": [
+        "Normal",
+        "Schonend (adaptiv)"
+       ],
+       "default": "Normal",
+       "title": "Art",
+       "description": "Schonend hält die Schnittbreite klein und fräst dafür tiefer",
+       "x-solidcraft-section": "Räumen",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "load": {
+       "type": "number",
+       "default": 15,
+       "minimum": 2,
+       "maximum": 45,
+       "title": "Schnittbreite",
+       "description": "Höchstens, in Prozent des Durchmessers",
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "way",
+          "eq": "Schonend (adaptiv)"
+         }
+        ]
+       }
+      },
+      "fine_down": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Feine Zustellung",
+       "description": "Stufen an Schrägen, von unten nach oben. 0: Zustellung des Fräsers",
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "way",
+          "eq": "Schonend (adaptiv)"
+         }
+        ]
+       }
       },
       "direction": {
        "type": "string",
@@ -2121,7 +2529,43 @@
        "default": "Gleichlauf",
        "title": "Fräsrichtung",
        "description": "Für eine rechtsdrehende Spindel",
-       "x-solidcraft-section": "Durchgänge"
+       "x-solidcraft-section": "Durchgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "bottom": {
+       "type": "number",
+       "default": 0,
+       "minimum": -500,
+       "maximum": 500,
+       "unit": "mm",
+       "title": "Unterkante verschieben",
+       "description": "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "rest": {
+       "type": "boolean",
+       "default": false,
+       "title": "Nur, was noch steht",
+       "description": "Lässt Bahnen weg, wo frühere Schritte schon alles abgetragen haben",
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "way",
+          "eq": "Normal"
+         }
+        ]
+       }
       },
       "wall_stock": {
        "type": "number",
@@ -2130,7 +2574,11 @@
        "maximum": 20,
        "unit": "mm",
        "title": "Aufmaß Wand",
-       "description": "Bleibt seitlich stehen"
+       "description": "Bleibt seitlich stehen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "floor_stock": {
        "type": "number",
@@ -2139,7 +2587,11 @@
        "maximum": 20,
        "unit": "mm",
        "title": "Aufmaß Boden",
-       "description": "Bleibt nach oben stehen"
+       "description": "Bleibt nach oben stehen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "entry": {
        "type": "string",
@@ -2150,7 +2602,20 @@
        "default": "Rampe",
        "title": "Art",
        "description": "Senkrecht nur mit einem Fräser, der über die Mitte schneidet",
-       "x-solidcraft-section": "Eintauchen"
+       "x-solidcraft-section": "Eintauchen",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "way",
+          "eq": "Normal"
+         }
+        ]
+       }
       },
       "ramp": {
        "type": "number",
@@ -2160,189 +2625,61 @@
        "title": "Rampenwinkel",
        "description": "In Grad; flacher schont den Fräser",
        "x-solidcraft-visible-when": {
-        "field": "entry",
-        "eq": "Rampe"
+        "all": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "any": [
+           {
+            "field": "way",
+            "eq": "Schonend (adaptiv)"
+           },
+           {
+            "field": "entry",
+            "eq": "Rampe"
+           }
+          ]
+         }
+        ]
        }
-      }
-     },
-     "title": "3D-Schruppen",
-     "x-solidcraft-icon": "icons/rough.svg"
-    },
-    "dialog_hook": true,
-    "slots": []
-   },
-   {
-    "name": "adaptive3d",
-    "effect": "edit",
-    "input_schema": {
-     "type": "object",
-     "x-solidcraft-field-order": "declared",
-     "x-solidcraft-sections": "collapsible",
-     "x-solidcraft-submit-label": "OK",
-     "properties": {
-      "op": {
-       "type": "string",
-       "default": "",
-       "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
-      },
-      "tool": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Werkzeugbibliothek"
-      },
-      "setup": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Setup",
-       "description": "Wozu die Operation gehört"
-      },
-      "name": {
-       "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: Name der Operation"
-      },
-      "rpm": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Drehzahl",
-       "description": "U/min. 0: Wert des Werkzeugs",
-       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
-       "x-solidcraft-section-open": false
-      },
-      "feed": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Vorschub",
-       "description": "mm/min. 0: Wert des Werkzeugs"
-      },
-      "plunge": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Eintauchvorschub",
-       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
-      },
-      "step_down": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 200,
-       "unit": "mm",
-       "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang. 0: Wert des Werkzeugs, bei Adaptiv das Dreifache"
       },
       "out1": {
        "type": "string",
        "enum": [
-        "Wie im Setup",
+        "Wie bei der Maschine",
         "An",
         "Aus"
        ],
-       "default": "Wie im Setup",
+       "default": "Wie bei der Maschine",
        "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
+       "description": "M08 schaltet ein, M09 aus. Während dieses Schritts",
        "x-solidcraft-section": "Ausgänge",
-       "x-solidcraft-section-open": false
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "out2": {
        "type": "string",
        "enum": [
-        "Wie im Setup",
+        "Wie bei der Maschine",
         "An",
         "Aus"
        ],
-       "default": "Wie im Setup",
+       "default": "Wie bei der Maschine",
        "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
-      },
-      "area": {
-       "type": "string",
-       "enum": [
-        "Ganzes Rohteil",
-        "Nur über dem Modell"
-       ],
-       "default": "Ganzes Rohteil",
-       "title": "Bereich",
-       "description": "Rohteil räumt auch rings um das Teil",
-       "x-solidcraft-section": "Geometrie"
-      },
-      "bottom": {
-       "type": "number",
-       "default": 0,
-       "minimum": -500,
-       "maximum": 500,
-       "unit": "mm",
-       "title": "Unterkante verschieben",
-       "description": "Gegenüber der tiefsten Tasche oder Schräge; negativ: tiefer"
-      },
-      "direction": {
-       "type": "string",
-       "enum": [
-        "Gleichlauf",
-        "Gegenlauf"
-       ],
-       "default": "Gleichlauf",
-       "title": "Fräsrichtung",
-       "description": "Für eine rechtsdrehende Spindel",
-       "x-solidcraft-section": "Durchgänge"
-      },
-      "load": {
-       "type": "number",
-       "default": 15,
-       "minimum": 2,
-       "maximum": 45,
-       "title": "Optimale Last",
-       "description": "Größte Schnittbreite in Prozent des Durchmessers"
-      },
-      "fine_down": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 200,
-       "unit": "mm",
-       "title": "Feine Zustellung",
-       "description": "Stufen an Schrägen, von unten nach oben. 0: Zustellung des Werkzeugs"
-      },
-      "wall_stock": {
-       "type": "number",
-       "default": 0.5,
-       "minimum": 0,
-       "maximum": 20,
-       "unit": "mm",
-       "title": "Aufmaß Wand",
-       "description": "Bleibt seitlich stehen"
-      },
-      "floor_stock": {
-       "type": "number",
-       "default": 0.3,
-       "minimum": 0,
-       "maximum": 20,
-       "unit": "mm",
-       "title": "Aufmaß Boden",
-       "description": "Bleibt nach oben stehen"
-      },
-      "ramp": {
-       "type": "number",
-       "default": 3,
-       "minimum": 0.5,
-       "maximum": 45,
-       "title": "Rampenwinkel",
-       "description": "Der Helix beim Eintauchen, in Grad",
-       "x-solidcraft-section": "Eintauchen",
-       "x-solidcraft-section-open": false
+       "description": "M10 schaltet ein, M11 aus. Während dieses Schritts",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       }
      },
-     "title": "3D-Adaptiv",
-     "x-solidcraft-icon": "icons/adaptive3d.svg"
+     "title": "Form grob fräsen",
+     "x-solidcraft-icon": "icons/rough.svg"
     },
     "dialog_hook": true,
     "slots": []
@@ -2360,84 +2697,13 @@
        "type": "string",
        "default": "",
        "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
+       "description": "Vom Plugin gesetzt"
       },
       "tool": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Werkzeugbibliothek"
-      },
-      "setup": {
-       "type": "string",
-       "x-solidcraft-choices": "hook",
-       "title": "Setup",
-       "description": "Wozu die Operation gehört"
-      },
-      "name": {
-       "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: Name der Operation"
-      },
-      "rpm": {
-       "type": "integer",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 100000,
-       "title": "Drehzahl",
-       "description": "U/min. 0: Wert des Werkzeugs",
-       "x-solidcraft-section": "Schnittwerte (0 = vom Werkzeug)",
-       "x-solidcraft-section-open": false
-      },
-      "feed": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Vorschub",
-       "description": "mm/min. 0: Wert des Werkzeugs"
-      },
-      "plunge": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 50000,
-       "title": "Eintauchvorschub",
-       "description": "mm/min nach unten. 0: Wert des Werkzeugs"
-      },
-      "step_over": {
-       "type": "number",
-       "default": 0,
-       "minimum": 0,
-       "maximum": 90,
-       "title": "Bahnabstand",
-       "description": "Prozent des Durchmessers. 0: Wert des Werkzeugs"
-      },
-      "out1": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 1",
-       "description": "M08 schaltet ein, M09 aus. Während dieser Operation",
-       "x-solidcraft-section": "Ausgänge",
-       "x-solidcraft-section-open": false
-      },
-      "out2": {
-       "type": "string",
-       "enum": [
-        "Wie im Setup",
-        "An",
-        "Aus"
-       ],
-       "default": "Wie im Setup",
-       "title": "Ausgang 2",
-       "description": "M10 schaltet ein, M11 aus. Während dieser Operation"
+       "title": "Fräser",
+       "description": "Automatisch nimmt den größten deiner Fräser, der nichts stehen lässt"
       },
       "area": {
        "type": "string",
@@ -2447,14 +2713,91 @@
        ],
        "default": "Geneigte Flächen",
        "title": "Bereich",
-       "description": "Wo geschlichtet wird",
-       "x-solidcraft-section": "Geometrie"
+       "description": "Wo fein gefräst wird"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu der Schritt gehört"
+      },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: wie der Knopf",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Fräsers",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Fräser)",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "step_over": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "rest": {
        "type": "boolean",
        "default": false,
-       "title": "Nur Restmaterial",
-       "description": "Lässt Bahnen weg, wo frühere Operationen des Setups schon alles abgetragen haben"
+       "title": "Nur, was noch steht",
+       "description": "Lässt Bahnen weg, wo frühere Schritte schon alles abgetragen haben",
+       "x-solidcraft-section": "Durchgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "angle": {
        "type": "number",
@@ -2463,7 +2806,10 @@
        "maximum": 180,
        "title": "Bahnwinkel",
        "description": "Gegen die X-Achse, in Grad",
-       "x-solidcraft-section": "Durchgänge"
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "floor_stock": {
        "type": "number",
@@ -2472,10 +2818,46 @@
        "maximum": 20,
        "unit": "mm",
        "title": "Aufmaß",
-       "description": "Bleibt nach oben stehen"
+       "description": "Bleibt nach oben stehen",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieses Schritts",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieses Schritts",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       }
      },
-     "title": "3D-Parallel",
+     "title": "Form fein fräsen",
      "x-solidcraft-icon": "icons/parallel.svg"
     },
     "dialog_hook": true,
@@ -2494,16 +2876,7 @@
        "type": "string",
        "x-solidcraft-choices": "hook",
        "title": "Setup",
-       "description": "Was simuliert wird",
-       "x-solidcraft-section": "Simulation"
-      },
-      "progress": {
-       "type": "number",
-       "default": 100,
-       "minimum": 0,
-       "maximum": 100,
-       "title": "Fortschritt",
-       "description": "Anteil der Laufzeit in Prozent"
+       "description": "Was gezeigt wird"
       },
       "show": {
        "type": "string",
@@ -2513,7 +2886,15 @@
        ],
        "default": "Werkstück",
        "title": "Anzeige",
-       "description": "Werkstück bei 100 %: Orange steht noch auf dem Teil, Rot ist zu tief gefräst. Oder alle Bahnen mit einer Farbe je Werkzeug"
+       "description": "Das fertige Teil, Orange steht noch, Rot ist zu tief gefräst. Oder alle Bahnen mit einer Farbe je Fräser"
+      },
+      "progress": {
+       "type": "number",
+       "default": 100,
+       "minimum": 0,
+       "maximum": 100,
+       "title": "Fortschritt",
+       "description": "Anteil der Laufzeit in Prozent"
       },
       "place": {
        "type": "string",
@@ -2530,7 +2911,7 @@
        }
       }
      },
-     "title": "Simulation",
+     "title": "Ansehen",
      "x-solidcraft-icon": "icons/simulate.svg"
     },
     "dialog_hook": true,
@@ -2543,14 +2924,13 @@
      "type": "object",
      "x-solidcraft-field-order": "declared",
      "x-solidcraft-sections": "collapsible",
-     "x-solidcraft-submit-label": "G-Code schreiben",
+     "x-solidcraft-submit-label": "Speichern",
      "properties": {
       "setup": {
        "type": "string",
        "x-solidcraft-choices": "hook",
        "title": "Setup",
-       "description": "Was ausgegeben wird",
-       "x-solidcraft-section": "Ausgabe"
+       "description": "Was gespeichert wird"
       },
       "file": {
        "type": "string",
@@ -2568,22 +2948,131 @@
        "title": "Dateien",
        "description": "Je Werkzeug eine Datei braucht keinen Werkzeugwechsel im Programm"
       },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
       "replace": {
        "type": "boolean",
        "default": false,
        "title": "Vorhandene ersetzen",
-       "description": "Auch Dateien, die ein anderer Entwurf oder ein anderes Setup geschrieben hat"
+       "description": "Auch Dateien, die ein anderer Entwurf oder ein anderes Setup geschrieben hat",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "sheet": {
        "type": "boolean",
        "default": true,
        "title": "Einrichteblatt",
-       "description": "Schreibt zusätzlich eine HTML-Seite mit Werkzeugen, Zeiten und Nullpunkt"
+       "description": "Schreibt zusätzlich eine HTML-Seite mit Werkzeugen, Zeiten und Nullpunkt",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       }
      },
-     "title": "Postprozessor (Estlcam)",
+     "title": "Programm speichern",
      "x-solidcraft-icon": "icons/post.svg",
      "x-solidcraft-preview": false
+    },
+    "dialog_hook": true,
+    "job": true,
+    "slots": []
+   },
+   {
+    "name": "machine",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "Speichern",
+     "properties": {
+      "feed_unit": {
+       "type": "string",
+       "enum": [
+        "mm/min",
+        "mm/s"
+       ],
+       "default": "mm/min",
+       "title": "Vorschubeinheit",
+       "description": "Muss zu Estlcam passen: Einstellungen, Vorschubeinheit für CNC-Programme. Falsch heißt 60-mal zu schnell oder zu langsam"
+      },
+      "change": {
+       "type": "string",
+       "enum": [
+        "M06",
+        "M00"
+       ],
+       "default": "M06",
+       "title": "Werkzeugwechsel",
+       "description": "M06: Estlcam leitet den Wechsel ein. M00: Das Programm hält nur an"
+      },
+      "rpm_min": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Kleinste Drehzahl",
+       "description": "U/min, die die Spindel sicher durchzieht. Langsamere Werkzeuge laufen dann so, der Vorschub wächst mit. 0: keine Angabe"
+      },
+      "rpm_max": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Größte Drehzahl",
+       "description": "U/min. Schnellere Werkzeuge laufen dann so, der Vorschub sinkt mit. 0: keine Angabe"
+      },
+      "safe": {
+       "type": "number",
+       "default": 5,
+       "minimum": 0.5,
+       "maximum": 200,
+       "unit": "mm",
+       "title": "Sicherheitshöhe",
+       "description": "Über dem Rohteil, für Eilgänge",
+       "x-solidcraft-section": "Mehr Einstellungen",
+       "x-solidcraft-section-open": false
+      },
+      "change_z": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 500,
+       "unit": "mm",
+       "title": "Wechselhöhe",
+       "description": "Über dem Rohteil, vor und nach dem Wechsel. Höher als ein Längensensor. 0: Sicherheitshöhe"
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Aus",
+        "Beim Fräsen"
+       ],
+       "default": "Aus",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Etwa für Absaugung oder Kühlung; jeder Schritt kann abweichen"
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Aus",
+        "Beim Fräsen"
+       ],
+       "default": "Aus",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Etwa für Absaugung oder Kühlung; jeder Schritt kann abweichen"
+      }
+     },
+     "title": "Meine Maschine",
+     "x-solidcraft-icon": "icons/machine.svg",
+     "x-solidcraft-preview": false,
+     "additionalProperties": true
     },
     "dialog_hook": true,
     "job": true,
@@ -2602,8 +3091,7 @@
        "type": "string",
        "default": "",
        "title": "Kennung",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug"
+       "description": "Vom Plugin gesetzt"
       },
       "number": {
        "type": "integer",
@@ -2611,13 +3099,7 @@
        "minimum": 1,
        "maximum": 999,
        "title": "Nummer",
-       "description": "Im Werkzeugwechsel M06 T"
-      },
-      "name": {
-       "type": "string",
-       "default": "",
-       "title": "Name",
-       "description": "Leer: der Typ"
+       "description": "T-Nummer im Programm, wie an der Maschine"
       },
       "kind": {
        "type": "string",
@@ -2674,8 +3156,7 @@
        "maximum": 100,
        "unit": "mm",
        "title": "Durchmesser",
-       "description": "Größter Schneidendurchmesser",
-       "x-solidcraft-section": "Geometrie"
+       "description": "Größter Schneidendurchmesser"
       },
       "corner": {
        "type": "number",
@@ -2731,6 +3212,22 @@
        "title": "Schneiden",
        "description": "Anzahl"
       },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten übliche Längen und vorsichtige Schnittwerte"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: der Typ",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
       "flute_length": {
        "type": "number",
        "default": 20,
@@ -2738,7 +3235,12 @@
        "maximum": 1000,
        "unit": "mm",
        "title": "Schneidenlänge",
-       "description": "Bis zum Schaft"
+       "description": "Bis zum Schaft",
+       "x-solidcraft-section": "Maße",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "shank": {
        "type": "number",
@@ -2747,7 +3249,11 @@
        "maximum": 100,
        "unit": "mm",
        "title": "Schaftdurchmesser",
-       "description": "Über der Schneide; wird gegen das Teil geprüft"
+       "description": "Über der Schneide; wird gegen das Teil geprüft",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "reach": {
        "type": "number",
@@ -2756,7 +3262,11 @@
        "maximum": 1000,
        "unit": "mm",
        "title": "Ausspannlänge",
-       "description": "Von der Spitze bis zur Spannzange"
+       "description": "Von der Spitze bis zur Spannzange",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "rpm": {
        "type": "integer",
@@ -2765,7 +3275,12 @@
        "maximum": 100000,
        "title": "Drehzahl",
        "description": "U/min",
-       "x-solidcraft-section": "Schnittwerte ohne Materialwahl"
+       "x-solidcraft-section": "Schnittwerte ohne Materialwahl",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "feed": {
        "type": "number",
@@ -2773,7 +3288,11 @@
        "minimum": 1,
        "maximum": 50000,
        "title": "Vorschub",
-       "description": "mm/min"
+       "description": "mm/min",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "plunge": {
        "type": "number",
@@ -2781,7 +3300,11 @@
        "minimum": 1,
        "maximum": 50000,
        "title": "Eintauchvorschub",
-       "description": "mm/min nach unten, beim Bohrer der Bohrvorschub"
+       "description": "mm/min nach unten, beim Bohrer der Bohrvorschub",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "step_down": {
        "type": "number",
@@ -2790,7 +3313,11 @@
        "maximum": 200,
        "unit": "mm",
        "title": "Zustellung",
-       "description": "Größte Tiefe je Durchgang"
+       "description": "Größte Tiefe je Durchgang",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "step_over": {
        "type": "number",
@@ -2798,7 +3325,11 @@
        "minimum": 1,
        "maximum": 90,
        "title": "Bahnabstand",
-       "description": "Prozent des Durchmessers"
+       "description": "Prozent des Durchmessers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "maker": {
        "type": "string",
@@ -2806,22 +3337,34 @@
        "title": "Hersteller",
        "description": "Freier Text",
        "x-solidcraft-section": "Angaben",
-       "x-solidcraft-section-open": false
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "article": {
        "type": "string",
        "default": "",
        "title": "Artikelnummer",
-       "description": "Freier Text"
+       "description": "Freier Text",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       },
       "note": {
        "type": "string",
        "default": "",
        "title": "Bemerkung",
-       "description": "Freier Text"
+       "description": "Freier Text",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
       }
      },
-     "title": "Werkzeug",
+     "title": "Fräser",
      "x-solidcraft-icon": "icons/tool.svg",
      "x-solidcraft-preview": false
     },
@@ -2835,29 +3378,28 @@
      "type": "object",
      "x-solidcraft-field-order": "declared",
      "x-solidcraft-sections": "collapsible",
-     "x-solidcraft-submit-label": "Zuordnen",
+     "x-solidcraft-submit-label": "Tauschen",
      "properties": {
       "rows": {
        "type": "string",
        "default": "",
        "title": "Auswahl",
-       "description": "Vom Plugin gesetzt",
-       "x-solidcraft-section": "Werkzeug zuordnen"
+       "description": "Vom Plugin gesetzt"
       },
       "which": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Operationen",
-       "description": "Welche Fräsbahnen das Werkzeug bekommen"
+       "title": "Schritte",
+       "description": "Welche den anderen Fräser bekommen"
       },
       "tool": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Neues Werkzeug",
-       "description": "Automatisch nimmt je Operation das größte, das nichts stehen lässt"
+       "title": "Neuer Fräser",
+       "description": "Automatisch nimmt je Schritt den größten, der nichts stehen lässt"
       }
      },
-     "title": "Werkzeug zuordnen",
+     "title": "Fräser tauschen",
      "x-solidcraft-icon": "icons/assign.svg",
      "x-solidcraft-preview": false
     },
@@ -2919,8 +3461,7 @@
        ],
        "default": "Schaftfräser",
        "title": "Typ",
-       "description": "Form der Schneide",
-       "x-solidcraft-section": "Normkatalog"
+       "description": "Form der Schneide"
       },
       "size": {
        "type": "string",
@@ -2929,7 +3470,7 @@
        "description": "Schnittwerte sind vorsichtig gerechnete Startwerte, keine Herstellerangaben"
       }
      },
-     "title": "Werkzeuge aus dem Katalog",
+     "title": "Aus dem Katalog",
      "x-solidcraft-icon": "icons/catalog.svg",
      "x-solidcraft-preview": false
     },
@@ -2948,9 +3489,8 @@
       "tool": {
        "type": "string",
        "x-solidcraft-choices": "hook",
-       "title": "Werkzeug",
-       "description": "Aus der Bibliothek",
-       "x-solidcraft-section": "Werkzeug"
+       "title": "Fräser",
+       "description": "Aus \"Meine Fräser\""
       },
       "material": {
        "type": "string",
@@ -2974,8 +3514,7 @@
        "minimum": 1,
        "maximum": 100000,
        "title": "Drehzahl",
-       "description": "U/min",
-       "x-solidcraft-section": "Schnittwerte"
+       "description": "U/min"
       },
       "feed": {
        "type": "number",
@@ -3019,12 +3558,37 @@
     "slots": []
    },
    {
+    "name": "tool-file",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "what": {
+       "type": "string",
+       "enum": [
+        "Liste speichern",
+        "Liste laden"
+       ],
+       "default": "Liste speichern",
+       "title": "Was",
+       "description": "Die Datei werkzeuge.csv im freigegebenen Ordner. Beim Laden ersetzt sie Werkzeuge mit gleicher Nummer, die anderen bleiben"
+      }
+     },
+     "title": "Fräserliste als CSV-Datei",
+     "x-solidcraft-preview": false
+    },
+    "slots": []
+   },
+   {
     "name": "tool-new",
     "effect": "edit",
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Neues Werkzeug",
+     "title": "Neuer Fräser",
      "x-solidcraft-icon": "icons/tool-new.svg",
      "x-solidcraft-dialog": false
     },
@@ -3060,7 +3624,7 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Werkzeug zuordnen ...",
+     "title": "Fräser tauschen ...",
      "x-solidcraft-icon": "icons/assign.svg",
      "x-solidcraft-dialog": false
     },
@@ -3072,32 +3636,23 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Werkzeugbibliothek",
+     "title": "Meine Fräser",
      "x-solidcraft-icon": "icons/tools.svg",
      "x-solidcraft-dialog": false
     },
     "slots": []
    },
    {
-    "name": "tool-import",
+    "name": "finish",
     "effect": "edit",
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Werkzeuge importieren",
+     "title": "Reste fräsen",
+     "x-solidcraft-icon": "icons/finish.svg",
      "x-solidcraft-dialog": false
     },
-    "slots": []
-   },
-   {
-    "name": "tool-export",
-    "effect": "edit",
-    "input_schema": {
-     "type": "object",
-     "properties": {},
-     "title": "Werkzeuge exportieren",
-     "x-solidcraft-dialog": false
-    },
+    "job": true,
     "slots": []
    },
    {
@@ -3163,7 +3718,7 @@
     "input_schema": {
      "type": "object",
      "properties": {},
-     "title": "Unterdrücken",
+     "title": "Ein / Aus",
      "x-solidcraft-dialog": false
     },
     "slots": []
@@ -3191,7 +3746,7 @@
        "title": "Arbeitsbereich"
       }
      },
-     "title": "CAM-Browser auffrischen",
+     "title": "Arbeitsschritte auffrischen",
      "x-solidcraft-dialog": false
     },
     "slots": []
@@ -3259,7 +3814,7 @@
    "panels": [
     {
      "id": "browser",
-     "title": "CAM-Browser",
+     "title": "Arbeitsschritte",
      "zones": [
       "left",
       "right",
@@ -3275,7 +3830,8 @@
           2,
           3,
           4,
-          5
+          5,
+          6
          ]
         }
        },
@@ -3288,9 +3844,9 @@
            "entry": "edit"
           },
           {
-           "label": "Duplizieren",
-           "icon": "copy",
-           "entry": "copy"
+           "label": "Löschen",
+           "icon": "delete",
+           "entry": "delete"
           }
          ]
         }
@@ -3299,14 +3855,14 @@
         "widget": {
          "toolbar": [
           {
-           "label": "Löschen",
-           "icon": "delete",
-           "entry": "delete"
-          },
-          {
-           "label": "Unterdrücken",
+           "label": "Ein / Aus",
            "icon": "suppress",
            "entry": "toggle"
+          },
+          {
+           "label": "Neu berechnen",
+           "icon": "refresh",
+           "entry": "recalc"
           }
          ]
         }
@@ -3331,14 +3887,25 @@
         "widget": {
          "toolbar": [
           {
-           "label": "Werkzeug",
-           "icon": "icons/assign.svg",
-           "entry": "assign-open"
+           "label": "Duplizieren",
+           "icon": "copy",
+           "entry": "copy"
           },
           {
-           "label": "Neu berechnen",
-           "icon": "refresh",
-           "entry": "recalc"
+           "label": "Reste fräsen",
+           "icon": "icons/finish.svg",
+           "entry": "finish"
+          }
+         ]
+        }
+       },
+       {
+        "widget": {
+         "toolbar": [
+          {
+           "label": "Fräser tauschen",
+           "icon": "icons/assign.svg",
+           "entry": "assign-open"
           }
          ]
         }
@@ -3351,12 +3918,12 @@
           "columns": [
            {
             "key": "name",
-            "label": "Operation",
+            "label": "Schritt",
             "unit": null
            },
            {
             "key": "info",
-            "label": "Werkzeug, Zeit, Status",
+            "label": "Fräser, Zeit, Hinweise",
             "unit": null
            }
           ],
@@ -3373,7 +3940,7 @@
     },
     {
      "id": "tools",
-     "title": "Werkzeugbibliothek",
+     "title": "Meine Fräser",
      "zones": [
       "bottom",
       "right",
@@ -3393,6 +3960,11 @@
        {
         "widget": {
          "toolbar": [
+          {
+           "label": "Habe ich / nicht",
+           "icon": "suppress",
+           "entry": "toggle"
+          },
           {
            "label": "Neu",
            "icon": "icons/tool-new.svg",
@@ -3424,14 +3996,14 @@
            "entry": "delete"
           },
           {
-           "label": "Import CSV",
-           "icon": "import",
-           "entry": "tool-import"
+           "label": "CSV-Datei",
+           "icon": "export",
+           "entry": "tool-file"
           },
           {
-           "label": "Export CSV",
-           "icon": "export",
-           "entry": "tool-export"
+           "label": "Meine Maschine",
+           "icon": "icons/machine.svg",
+           "entry": "machine"
           }
          ]
         }
@@ -3442,6 +4014,11 @@
           "bind": "/tools",
           "row_id": "id",
           "columns": [
+           {
+            "key": "have",
+            "label": "Habe ich",
+            "unit": null
+           },
            {
             "key": "number",
             "label": "Nr.",
@@ -3523,16 +4100,34 @@
        "name": "Fräsen",
        "groups": [
         {
-         "name": "Setup",
+         "name": "Teil",
+         "entries": [
+          "part",
+          "simulate",
+          "post"
+         ]
+        },
+        {
+         "name": "Fräser",
+         "entries": [
+          "tools"
+         ]
+        }
+       ]
+      },
+      {
+       "name": "Profi",
+       "groups": [
+        {
+         "name": "Rohteil",
          "entries": [
           "setup"
          ]
         },
         {
-         "name": "2D",
+         "name": "Fräsen",
          "entries": [
           "face",
-          "adaptive2d",
           "pocket",
           "contour",
           "chamfer"
@@ -3545,27 +4140,26 @@
          ]
         },
         {
-         "name": "3D",
+         "name": "3D-Form",
          "entries": [
-          "adaptive3d",
           "rough",
           "parallel"
          ]
         },
         {
-         "name": "Aktionen",
+         "name": "Nacharbeiten",
          "entries": [
-          "simulate",
-          "post"
+          "finish",
+          "assign"
          ]
         },
         {
-         "name": "Verwalten",
+         "name": "Einrichten",
          "entries": [
-          "assign",
-          "tools",
+          "machine",
           "catalog",
-          "tool-new"
+          "tool-new",
+          "tool-file"
          ]
         }
        ]

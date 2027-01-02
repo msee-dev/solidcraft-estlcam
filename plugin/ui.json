@@ -3,7 +3,7 @@
  "panels": [
   {
    "id": "browser",
-   "title": "CAM-Browser",
+   "title": "Arbeitsschritte",
    "zones": [
     "left",
     "right",
@@ -19,7 +19,8 @@
         2,
         3,
         4,
-        5
+        5,
+        6
        ]
       }
      },
@@ -32,9 +33,9 @@
          "entry": "edit"
         },
         {
-         "label": "Duplizieren",
-         "icon": "copy",
-         "entry": "copy"
+         "label": "Löschen",
+         "icon": "delete",
+         "entry": "delete"
         }
        ]
       }
@@ -43,14 +44,14 @@
       "widget": {
        "toolbar": [
         {
-         "label": "Löschen",
-         "icon": "delete",
-         "entry": "delete"
-        },
-        {
-         "label": "Unterdrücken",
+         "label": "Ein / Aus",
          "icon": "suppress",
          "entry": "toggle"
+        },
+        {
+         "label": "Neu berechnen",
+         "icon": "refresh",
+         "entry": "recalc"
         }
        ]
       }
@@ -75,14 +76,25 @@
       "widget": {
        "toolbar": [
         {
-         "label": "Werkzeug",
-         "icon": "icons/assign.svg",
-         "entry": "assign-open"
+         "label": "Duplizieren",
+         "icon": "copy",
+         "entry": "copy"
         },
         {
-         "label": "Neu berechnen",
-         "icon": "refresh",
-         "entry": "recalc"
+         "label": "Reste fräsen",
+         "icon": "icons/finish.svg",
+         "entry": "finish"
+        }
+       ]
+      }
+     },
+     {
+      "widget": {
+       "toolbar": [
+        {
+         "label": "Fräser tauschen",
+         "icon": "icons/assign.svg",
+         "entry": "assign-open"
         }
        ]
       }
@@ -95,12 +107,12 @@
         "columns": [
          {
           "key": "name",
-          "label": "Operation",
+          "label": "Schritt",
           "unit": null
          },
          {
           "key": "info",
-          "label": "Werkzeug, Zeit, Status",
+          "label": "Fräser, Zeit, Hinweise",
           "unit": null
          }
         ],
@@ -117,7 +129,7 @@
   },
   {
    "id": "tools",
-   "title": "Werkzeugbibliothek",
+   "title": "Meine Fräser",
    "zones": [
     "bottom",
     "right",
@@ -137,6 +149,11 @@
      {
       "widget": {
        "toolbar": [
+        {
+         "label": "Habe ich / nicht",
+         "icon": "suppress",
+         "entry": "toggle"
+        },
         {
          "label": "Neu",
          "icon": "icons/tool-new.svg",
@@ -168,14 +185,14 @@
          "entry": "delete"
         },
         {
-         "label": "Import CSV",
-         "icon": "import",
-         "entry": "tool-import"
+         "label": "CSV-Datei",
+         "icon": "export",
+         "entry": "tool-file"
         },
         {
-         "label": "Export CSV",
-         "icon": "export",
-         "entry": "tool-export"
+         "label": "Meine Maschine",
+         "icon": "icons/machine.svg",
+         "entry": "machine"
         }
        ]
       }
@@ -186,6 +203,11 @@
         "bind": "/tools",
         "row_id": "id",
         "columns": [
+         {
+          "key": "have",
+          "label": "Habe ich",
+          "unit": null
+         },
          {
           "key": "number",
           "label": "Nr.",
@@ -267,16 +289,34 @@
      "name": "Fräsen",
      "groups": [
       {
-       "name": "Setup",
+       "name": "Teil",
+       "entries": [
+        "part",
+        "simulate",
+        "post"
+       ]
+      },
+      {
+       "name": "Fräser",
+       "entries": [
+        "tools"
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Profi",
+     "groups": [
+      {
+       "name": "Rohteil",
        "entries": [
         "setup"
        ]
       },
       {
-       "name": "2D",
+       "name": "Fräsen",
        "entries": [
         "face",
-        "adaptive2d",
         "pocket",
         "contour",
         "chamfer"
@@ -289,27 +329,26 @@
        ]
       },
       {
-       "name": "3D",
+       "name": "3D-Form",
        "entries": [
-        "adaptive3d",
         "rough",
         "parallel"
        ]
       },
       {
-       "name": "Aktionen",
+       "name": "Nacharbeiten",
        "entries": [
-        "simulate",
-        "post"
+        "finish",
+        "assign"
        ]
       },
       {
-       "name": "Verwalten",
+       "name": "Einrichten",
        "entries": [
-        "assign",
-        "tools",
+        "machine",
         "catalog",
-        "tool-new"
+        "tool-new",
+        "tool-file"
        ]
       }
      ]

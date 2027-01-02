@@ -59,7 +59,7 @@ pub fn write(name: &str, made: &str, s: &Setup, zero: (&str, &str), files: &[Str
     }
     // Names may repeat, so the outputs stand beside each operation too.
     let switched = paths.iter().any(|p| p.outputs.contains(&true));
-    h += "</table>\n<h2>Operationen</h2>\n<table><tr><th>Operation</th><th>Werkzeug</th><th>Drehzahl</th>";
+    h += "</table>\n<h2>Arbeitsschritte</h2>\n<table><tr><th>Schritt</th><th>Werkzeug</th><th>Drehzahl</th>";
     h += if switched { "<th>Ausgänge</th>" } else { "" };
     h += "<th>Zeit</th><th>Hinweise</th></tr>\n";
     for p in paths {

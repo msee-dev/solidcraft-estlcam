@@ -10,6 +10,12 @@ pub fn array_of(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
 
+/// The form of an entry, as the host has it.
+pub fn schema(entry: &str) -> Value {
+    let all: Value = serde_json::from_str(include_str!("../../../package/estlcam-cam/plugin.json")).unwrap();
+    array_of(&all["runtime"]["entries"]).iter().find(|e| e["name"] == entry).unwrap()["input_schema"].clone()
+}
+
 pub struct Fake {
     pub answers: Value,
     pub doc: Value,
@@ -73,6 +79,10 @@ impl Host for Fake {
         Ok(())
     }
     fn open_form(&mut self, entry: &str, params: Value) -> Result<(), String> {
+        // The host refuses a form with a value it has no field for.
+        let schema = schema(entry);
+        let unknown: Vec<&String> = params.as_object().unwrap().keys().filter(|k| schema["properties"][k.as_str()].is_null()).collect();
+        assert!(unknown.is_empty() || schema["additionalProperties"] == true, "{unknown:?} is not an input of {entry}");
         self.forms.push((entry.into(), params));
         Ok(())
     }

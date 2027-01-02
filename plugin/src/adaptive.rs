@@ -276,7 +276,7 @@ pub fn clear(out: &mut Out, stock: &mut Stock, borders: &[Loop], keep: f64, from
     }
     let h = (load / 3.0).clamp(0.05, 0.4).max((w * d / MAX_NODES).sqrt());
     if h > 0.7 * load {
-        return Err("die Fläche ist zu groß für diese optimale Last, bitte einen größeren Fräser oder mehr Last wählen".into());
+        return Err("die Fläche ist zu groß für diese Schnittbreite, bitte einen größeren Fräser oder eine größere Schnittbreite wählen".into());
     }
     let g = Raster { origin: [b[0] - h, b[1] - h], h, nx: (w / h).ceil() as usize + 3, ny: (d / h).ceil() as usize + 3 };
     let depth = inside_depth(&g, borders, r + keep, 2.0 * h);
@@ -286,7 +286,7 @@ pub fn clear(out: &mut Out, stock: &mut Stock, borders: &[Loop], keep: f64, from
     let left = (0..depth.len()).filter(|k| depth[*k] >= 0.0 && free[*k] < 0.0).count() as f64 * h * h / load;
     let so_far: f64 = out.moves.windows(2).map(|w| (w[0].to(), w[1].to())).map(|(a, b)| dist([a[0], a[1]], [b[0], b[1]])).sum();
     if so_far + left > MAX_LENGTH {
-        return Err(format!("der Fräsweg wäre länger als {:.0} m und lässt sich nicht berechnen. Bitte einen größeren Fräser, mehr Last oder eine größere Zustellung wählen, oder den Bereich verkleinern", MAX_LENGTH / 1000.0));
+        return Err(format!("der Fräsweg wäre länger als {:.0} m und lässt sich nicht berechnen. Bitte einen größeren Fräser, eine größere Schnittbreite oder eine größere Zustellung wählen, oder den Bereich verkleinern", MAX_LENGTH / 1000.0));
     }
     // How much room there is around each allowed point, for a helix.
     let walls: Vec<bool> = depth.iter().map(|d| *d < 0.0).collect();

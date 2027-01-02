@@ -1024,13 +1024,13 @@ fn read_body(run: &mut Run, body: &str, frame: Frame, placements: &mut Option<Ve
         for border in missing {
             let contour = follow(border, &known, tolerance);
             let outer = contour.area() > 0.0;
-            issue(if outer { "das Teil ist unten schmaler als weiter oben (Fase, Rundung, Absatz oder Hinterschnitt). Die 2D-Kontur folgt dem größten Umriss, was darunter zurücksteht, wird von dieser Seite nicht gefräst" } else { WIDER_BELOW }.into());
+            issue(if outer { "das Teil ist unten schmaler als weiter oben (Fase, Rundung, Absatz oder Hinterschnitt). \"Ausschneiden\" folgt dem größten Umriss, was darunter zurücksteht, wird von dieser Seite nicht gefräst" } else { WIDER_BELOW }.into());
             let contour = if outer { contour } else { contour.reversed() };
             let feature = Feature { kind: if outer { Kind::Outline } else { Kind::Cutout }, open: vec![false; contour.0.len()], islands: vec![], from: top, to: bottom, contour };
             features.insert(if outer { place } else { features.len() }, feature);
         }
     } else {
-        issue("der größte Umriss ist nicht lesbar. Die 2D-Kontur folgt der Unterseite".into());
+        issue("der größte Umriss ist nicht lesbar. \"Ausschneiden\" folgt der Unterseite".into());
     }
     if !features.iter().any(|f| f.kind == Kind::Outline) {
         issue("eine Außenkontur ist nicht lesbar".into());

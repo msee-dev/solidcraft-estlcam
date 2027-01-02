@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <title>Werkzeugbibliothek</title>
+  <title>Meine Fräser</title>
   <path d="M4.5 5L18.5 5L18.5 29.3L4.5 29.3Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
   <path d="M4.5 29.3L18.5 29.3L18.5 59L4.5 59Z" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
   <path d="M4.5 43.15L18.5 29.3" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>

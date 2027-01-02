@@ -49,6 +49,7 @@ pub fn block(size: [f64; 3], pockets: Vec<Feature>) -> job::Setup {
     let whole = [0.0, 0.0, size[0], size[1]];
     let safe = size[2] + 5.0;
     job::Setup {
+        cut_out: false,
         part: Part::new(triangles.iter().copied()),
         frame: Frame::facing("+Z").unwrap(),
         size: whole,

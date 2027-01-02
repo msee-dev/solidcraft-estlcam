@@ -2,6 +2,7 @@
 
 pub mod adaptive;
 pub mod app;
+pub mod auto;
 pub mod cam;
 pub mod drop;
 pub mod geom;

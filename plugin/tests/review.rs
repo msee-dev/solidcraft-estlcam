@@ -26,10 +26,10 @@ fn a_finished_part_gets_no_remark_and_a_forgotten_area_is_named() {
     whole_plate(&mut h);
     // Only the D7 hole, which the 6 mm cutter reaches, and everything else are done.
     assert_eq!(found(&mut h), Vec::<String>::new());
-    assert_eq!(h.said.last().unwrap().0, false, "{:?}", h.said);
+    assert!(h.said.len() == 1 && h.said[0].1.contains("Das Teil wird fertig"), "{:?}", h.said);
     let done = h.go("post", json!({"file": "a"}));
     assert_eq!(done["warnings"], json!([]));
-    assert_eq!(h.said.last().unwrap(), &(false, "Geschrieben: a.nc".to_string()));
+    assert_eq!(h.said.last().unwrap(), &(true, "Gespeichert: a.nc · \"Meine Maschine\" ist noch nicht ausgefüllt. Das Programm hat Vorschübe in mm/min und wechselt mit M06".to_string()));
     // Without the big cut-out, then without the pockets, then without the outline.
     for (row, words) in [("o3", "D40.00"), ("o2", "50.0 x 40.0"), ("o4", "Außenkontur")] {
         h.go("toggle", json!({"row": row}));
@@ -139,20 +139,17 @@ fn slow_tools_turn_as_slowly_as_the_spindle_can() {
 }
 
 #[test]
-fn a_new_setup_starts_with_the_machine_s_last_values() {
+fn the_machine_s_form_starts_with_its_last_values() {
     let mut h = open("plate");
-    let form = app::choices(&mut h, "setup", &json!({})).unwrap();
+    let form = app::choices(&mut h, "machine", &json!({})).unwrap();
     assert!(form["feed_unit"].is_null());
-    h.go("setup", json!({"feed_unit": "mm/s", "change": "M00", "change_z": 40, "out1": "Beim Fräsen", "rpm_min": 9000, "stock_side": 12, "material": "Messing"}));
-    let form = app::choices(&mut h, "setup", &json!({})).unwrap();
+    h.go("machine", json!({"feed_unit": "mm/s", "change": "M00", "change_z": 40, "out1": "Beim Fräsen", "rpm_min": 9000}));
+    let form = app::choices(&mut h, "machine", &json!({})).unwrap();
     let default = |k: &str| form[k]["default"].clone();
     assert_eq!((default("feed_unit"), default("change"), default("change_z"), default("out1"), default("rpm_min")), (json!("mm/s"), json!("M00"), json!(40), json!("Beim Fräsen"), json!(9000)));
-    // Not what belongs to the part; and an old setup keeps its own.
-    assert!(form["stock_side"].is_null() && form["material"].is_null());
-    assert!(app::choices(&mut h, "setup", &json!({"op": "s1"})).unwrap()["feed_unit"].is_null());
     // One bad value would make the app ignore them all.
     h.user.insert("machine".into(), json!({"feed_unit": "m/s", "change_z": 9000, "safe": 7}));
-    let form = app::choices(&mut h, "setup", &json!({})).unwrap();
+    let form = app::choices(&mut h, "machine", &json!({})).unwrap();
     assert!(form["feed_unit"].is_null() && form["change_z"].is_null() && form["safe"]["default"] == 7, "{form}");
 }
 
@@ -256,7 +253,7 @@ fn long_runs_tell_how_far_they_are() {
     h.go("delete", json!({"row": "1"}));
     h.said.clear();
     h.go("recalc", json!({}));
-    assert!(h.said.iter().any(|s| s.1.contains("Nicht mehr in der Bibliothek")), "{:?}", h.said);
+    assert!(h.said.iter().any(|s| s.1.contains("Nicht mehr unter")), "{:?}", h.said);
 }
 
 #[test]
@@ -390,7 +387,7 @@ fn a_full_library_stops_nothing() {
     h.go("setup", json!({}));
     h.go("contour", json!({"tool": "1"}));
     let post = h.go("post", json!({"file": "a"}));
-    assert!(h.files.contains_key("a.nc") && post["warnings"].to_string().contains("Werkzeugbibliothek ist so voll"), "{post}");
+    assert!(h.files.contains_key("a.nc") && post["warnings"].to_string().contains("\\\"Meine Fräser\\\" ist so voll"), "{post}");
     assert!(h.refuse("tool", json!({"number": 900, "kind": "Schaftfräser", "diameter": 4, "flute_length": 12, "shank": 4, "reach": 30})).contains("voll"));
     h.go("delete", json!({"row": "2"}));
     // A library of the promised size leaves room for all of the list.

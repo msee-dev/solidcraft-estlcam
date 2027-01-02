@@ -13,10 +13,9 @@
   text.append(...document.body.childNodes); document.body.append(text);
 
   // Chapters: each starts a page, but the short ones follow the one before.
-  const follows = ['Was das Plugin prüft', 'Grenzen'], icon = {
-    'Setup': 'setup', 'Werkzeuge': 'tools', 'Simulation': 'simulate', 'Programm ausgeben': 'post', 'Restmaterial': 'pocket', 'Planfräsen': 'face',
-    '2D-Tasche': 'pocket', '2D-Adaptiv': 'adaptive2d', '2D-Kontur': 'contour', '2D-Fase': 'chamfer', 'Bohren und Zentrieren': 'drill',
-    '3D-Schruppen und 3D-Adaptiv': 'adaptive3d', '3D-Parallel': 'parallel', 'Fräser zuordnen': 'assign', 'Import und Export': 'catalog' };
+  const follows = ['Grenzen'], icon = {
+    'Teil fräsen': 'part', 'Ansehen': 'simulate', 'Programm speichern': 'post', 'Meine Fräser': 'tools', 'Meine Maschine': 'machine',
+    'Schonend räumen': 'pocket', 'Reste und Haltestege': 'contour' };
   const chapters = [], css = [];
   let section = make('section'), page = 'start';
   const nodes = [...text.childNodes]; text.append(section);
@@ -71,14 +70,14 @@
   for (const p of text.querySelectorAll('p')) if (/:$/.test(p.textContent.trim())) p.classList.add('leads');
 
   // Pictures: dialogs and small drawings stand beside the text they belong to.
-  const beside = { 'gui-setup': ['56mm', 'after', 1], 'gui-operation': ['70mm', 'after', 1], 'gui-browser': ['58mm', 'after', 1], 'gui-post': ['62mm', 'after'], 'gui-zuordnen': ['76mm', 'after'],
-    'gui-werkzeug': ['54mm', 'both'], 'werkzeugmasse': ['66mm', 'after'], 'planen': ['86mm', 'both'], 'tasche': ['86mm', 'both'], 'adaptiv2d': ['86mm', 'both'], 'kontur': ['82mm', 'both'], 'parallel': ['86mm', 'both'], 'fase': ['80mm', 'both'], 'bohren': ['80mm', 'both'] };
+  const beside = { 'gui-teil': ['62mm', 'after', 3], 'gui-simulation': ['62mm', 'after', 2], 'gui-maschine': ['62mm', 'after'], 'gui-operation': ['62mm', 'after', 1], 'gui-browser': ['58mm', 'after', 1], 'gui-post': ['62mm', 'after', 2],
+    'gui-werkzeug': ['54mm', 'both'], 'kontur': ['82mm', 'both'] };
   for (const f of text.querySelectorAll('figure')) {
     if (!f.querySelector('img') || f.closest('.pair')) continue;
-    const n = file(f), high = { setup: 42, freifraesen: 46, ecken: 54, einrichteblatt: 112, anfahrt: 62 }[n];
+    const n = file(f), high = { freifraesen: 46, ecken: 54, anfahrt: 62, rest: 70, werkzeugmasse: 62 }[n];
     if (high) f.querySelector('img').style.maxHeight = high + 'mm';
-    if (/^gui-(start|band|werkzeuge|simulation)$/.test(n)) f.classList.add('window'); else if (n.startsWith('gui-')) f.classList.add('dialog');
-    if (n === 'einrichteblatt') f.classList.add('sheet');
+    if (n === 'gui-band') f.style.width = '84mm';
+    if (/^gui-(start|band|werkzeuge|profi)$/.test(n)) f.classList.add('window'); else if (n.startsWith('gui-')) f.classList.add('dialog');
     const how = beside[n]; if (!how) continue;
     const stop = e => !e || /^(H2|H3|FIGURE|PRE)$/.test(e.tagName) || e.className === 'side' || e.className === 'pair';
     const words = make('div'), side = make('div', 'side'); side.style.setProperty('--w', how[0]);
@@ -95,7 +94,7 @@
     .replace(/\([^)\n]*\)|\bG0\d\b|\bM0\d\b/g, x => `<span class="${x[0] === '(' ? 'c' : x[0].toLowerCase()}">${x}</span>`);
 
   const cover = make('div', '', `<div class="top"><p class="kind">Handbuch</p><h1>${title.replace(' für ', '<br>für ')}</h1><p class="sub">${subtitle.replace(/^Handbuch zu /, '')}</p></div>
-    <img class="model" src="bilder/titel.png" alt=""><div class="icons">` + [['face', 'Planen'], ['adaptive2d', 'Räumen'], ['contour', 'Ausschneiden'], ['drill', 'Bohren'], ['adaptive3d', '3D schruppen'], ['parallel', '3D schlichten'], ['post', 'G-Code']]
+    <img class="model" src="bilder/titel.png" alt=""><div class="icons">` + [['part', 'Teil fräsen'], ['simulate', 'Ansehen'], ['post', 'Programm speichern']]
       .map(([i, l]) => `<div>${img(i)}${l}</div>`).join('') + '</div>');
   cover.id = 'cover';
   const entry = x => `<a href="#${x.id}"><b>${x.no}</b><span>${x.name}</span><i></i><span>${numbers[x.id] ?? ''}</span></a>`;

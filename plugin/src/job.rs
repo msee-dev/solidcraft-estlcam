@@ -37,6 +37,8 @@ pub struct Setup {
     pub slopes: Vec<([P2; 3], P2)>,
     pub lowest_slope: f64,
     pub material: String,
+    /// Whether another setup has cut the part out of its sheet.
+    pub cut_out: bool,
 }
 
 pub fn read_setup(run: &mut Run, p: &Value) -> Result<Setup, String> {
@@ -91,13 +93,21 @@ pub fn read_setup(run: &mut Run, p: &Value) -> Result<Setup, String> {
         _ => stock_top,
     };
     let part = Part::new(model.triangles.iter().copied());
-    Ok(Setup { part, frame, size, stock, stock_top, safe, change, stop, seconds, spindle: [slowest, fastest], outputs, zero: [xy[0], xy[1], z], slopes, lowest_slope, material: text(p, "material", "").into(), model })
+    Ok(Setup { part, frame, size, stock, stock_top, safe, change, stop, seconds, spindle: [slowest, fastest], outputs, zero: [xy[0], xy[1], z], slopes, lowest_slope, material: text(p, "material", "").into(), cut_out: flag(p, "cut_out", false), model })
 }
 
 fn rect(b: [f64; 4]) -> Loop {
     let p = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
     Loop((0..4).map(|i| Seg { a: p[i], b: p[(i + 1) % 4], bulge: 0.0 }).collect())
 }
+
+/// How high material may stand over a finishing cutter: the steps that roughing leaves.
+pub fn bite(step_down: f64, r: f64) -> f64 {
+    (1.5 * step_down).max(r).max(2.8) + 0.2
+}
+
+/// Says that finishing came before roughing.
+pub const SOLID: &str = "in volles Material";
 
 /// A calculated operation.
 pub struct Path {
@@ -142,6 +152,12 @@ fn points(s: &Setup, p: &Value, key: &str) -> Vec<[f64; 3]> {
         Some(s.frame.map([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]))
     };
     p[key].as_array().map(|a| a.iter().filter_map(point).collect()).unwrap_or_default()
+}
+
+/// The chosen places for tabs that lie on such a contour.
+pub fn tabs_on(s: &Setup, p: &Value, of: &dyn Fn(&Feature) -> bool) -> Vec<Value> {
+    let on = |v: &&Value| points(s, &serde_json::json!({"at": [v]}), "at").iter().any(|q| s.model.features.iter().any(|f| of(f) && f.contour.nearest([q[0], q[1]]).0 < cam::ON_CONTOUR));
+    p["tab_spots"].as_array().map(|a| a.iter().filter(on).cloned().collect()).unwrap_or_default()
 }
 
 fn picks(s: &Setup, p: &Value) -> Vec<[f64; 3]> {
@@ -221,6 +237,28 @@ fn under(s: &Setup, q: [f64; 3], off: f64) -> Option<usize> {
     };
     let inside = |z: f64| z.clamp(m.bottom + 0.01, m.top - 0.01);
     near(inside(q[2] + 0.01)).or_else(|| near(inside(q[2] - 0.01)))
+}
+
+/// What "contour" cuts out. Designs from before only have the picks; without any it is the outline.
+/// Starts the message that nothing is left to cut.
+pub const GONE: &str = "Es ist kein Material mehr da";
+
+pub const EVERYTHING: &str = "Alles";
+pub const OUTSIDE: &str = "Nur außen";
+pub const INSIDE: &str = "Nur Ausschnitte";
+pub const PICKED: &str = "Ausgewählte Konturen";
+
+fn what(p: &Value) -> Option<&str> {
+    p["what"].as_str().filter(|_| p["picks"].as_array().is_none_or(Vec::is_empty))
+}
+
+/// Whether a cut-out is cut through along its wall, apart from a corner or a narrow place.
+fn cut_through(s: &Setup, f: &Feature, stock: &Stock) -> bool {
+    let b = f.contour.bbox();
+    let by = (1.5 * stock.cell).max(0.6).min(0.45 * (b[2] - b[0]).min(b[3] - b[1]));
+    let points = crate::review::beside(&f.contour, by);
+    let open = points.iter().filter(|p| stock.highest(**p, 0.75 * stock.cell) > s.model.bottom + 0.05).count();
+    open * 10 <= points.len()
 }
 
 /// The features that `wanted` takes, or with geometry picked, those the picks lie on. With
@@ -304,7 +342,8 @@ fn fit_spindle(s: &Setup, p: &Value, cut: &mut Cut) -> Option<String> {
 }
 
 /// Reads how an operation cuts; 0 takes the tool's value for the setup's material.
-fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Result<Cut, String> {
+fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, kind: &str) -> Result<Cut, String> {
+    let adaptive = kind.starts_with("adaptive");
     let own = |key: &str, max: f64, default: f64| -> Result<f64, String> {
         let v = number(p, key, 0.0, 0.0, max)?;
         let v = if v > 0.0 { v } else { library::value(tool, &s.material, key).unwrap_or(default).min(max) };
@@ -317,7 +356,9 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Res
     let mut t = library::read(tool)?;
     t.rpm = own("rpm", 100000.0, 18000.0)? as u32;
     let work = work(p);
-    let wall_stock = number(p, "wall_stock", 0.0, 0.0, 20.0)? + number(p, "offset", 0.0, -5.0, 5.0)?;
+    // Roughing leaves something for the cutter that finishes, unless it is told not to.
+    let (beside, above) = if matches!(kind, "rough" | "adaptive3d") { (0.5, 0.3) } else { (0.0, 0.0) };
+    let wall_stock = number(p, "wall_stock", beside, 0.0, 20.0)? + number(p, "offset", 0.0, -5.0, 5.0)?;
     if wall_stock < -0.8 * t.diameter / 2.0 {
         return Err(format!("Der Versatz ins Teil darf höchstens {:.2} mm betragen, 80 % des Fräserradius", 0.4 * t.diameter));
     }
@@ -341,7 +382,7 @@ fn read_cut(s: &Setup, p: &Value, tool: &Value, top: f64, adaptive: bool) -> Res
         step_over: own("step_over", 90.0, 40.0)? / 100.0 * t.diameter,
         climb: text(p, "direction", "Gleichlauf") != "Gegenlauf",
         wall_stock,
-        floor_stock: number(p, "floor_stock", 0.0, 0.0, 20.0)?,
+        floor_stock: number(p, "floor_stock", above, 0.0, 20.0)?,
         roughs: work != FINISH,
         finishes: work == BOTH || work == FINISH,
         finish_stock,
@@ -383,14 +424,46 @@ pub fn uses_stock(s: &Setup, op: &Value) -> bool {
     let deep = |f: &Feature| f.kind != Kind::Outline && f.from < s.model.top - 1e-3 && f.contour.circle().is_some();
     // What starts on a pocket's floor starts higher while the pocket, or some of it, still stands.
     let lower = s.model.features.iter().any(|f| f.kind != Kind::Outline && f.from < s.model.top - 1e-3);
+    // It leaves out the cut-outs that are cut already.
+    let skips = op["kind"] == "contour" && !matches!(what(&op["p"]), None | Some(OUTSIDE)) && s.model.features.iter().any(|f| f.kind == Kind::Cutout);
     let clears = op["kind"] == "pocket" || op["kind"] == "contour" && op["p"]["picks"].as_array().is_some_and(|a| !a.is_empty());
     // Both go to their full depth at once, wherever something still stands.
     let whole = op["kind"] == "parallel" || op["kind"] == "chamfer";
-    whole || clears && lower || op["kind"] == "drill" && s.model.features.iter().any(deep) || text(op, "kind", "").starts_with("adaptive") || flag(&op["p"], "rest", false) || work(&op["p"]) == FINISH
+    whole || skips || clears && lower || op["kind"] == "drill" && s.model.features.iter().any(deep) || text(op, "kind", "").starts_with("adaptive") || flag(&op["p"], "rest", false) || work(&op["p"]) == FINISH
 }
 
 pub fn whole_stock(s: &Setup) -> Stock {
-    Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 1000)
+    raw(s, 1000)
+}
+
+/// The material before the first operation, in about so many cells each way.
+pub fn raw(s: &Setup, cells: usize) -> Stock {
+    let mut stock = Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, cells);
+    if s.cut_out {
+        // The other setup has left the part's outline, and open what goes through.
+        let mut stands = vec![false; stock.heights.len()];
+        for (kind, inside) in [(Kind::Outline, true), (Kind::Cutout, false)] {
+            for f in s.model.features.iter().filter(|f| f.kind == kind) {
+                fill(&stock, &f.contour, &mut |k| stands[k] = inside);
+            }
+        }
+        stock.heights.iter_mut().zip(stands).filter(|h| !h.1).for_each(|h| *h.0 = s.model.bottom);
+    }
+    stock
+}
+
+/// Calls `hit` for each cell with its middle inside a contour.
+fn fill(stock: &Stock, contour: &Loop, hit: &mut dyn FnMut(usize)) {
+    let p = contour.points(0.01);
+    for j in 0..stock.ny {
+        let y = stock.center(0, j)[1];
+        let sides = (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).filter(|(a, b)| (a[1] > y) != (b[1] > y));
+        let mut at: Vec<f64> = sides.map(|(a, b)| a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])).collect();
+        at.sort_by(f64::total_cmp);
+        for w in at.chunks_exact(2) {
+            (0..stock.nx).filter(|i| (w[0]..w[1]).contains(&stock.center(*i, j)[0])).for_each(|i| hit(j * stock.nx + i));
+        }
+    }
 }
 
 /// What the active ones of `before` leave for `op`.
@@ -411,6 +484,15 @@ pub fn start(s: &Setup, before: &[Value], op: &Value) -> Start {
 }
 
 impl Start {
+    /// Notes what an operation has done.
+    pub fn after(&mut self, s: &Setup, op: &Value, path: &Path) {
+        self.face(s, op);
+        self.freed.extend(path.freed.iter().map(|k| (*k, path.tool.diameter / 2.0)));
+        if let Some(stock) = &mut self.stock {
+            // Rapid moves into material are reported before the program is written.
+            let _ = stock.cut(&path.tool, &path.moves);
+        }
+    }
     /// Notes how far down an operation takes the whole sheet.
     fn face(&mut self, s: &Setup, op: &Value) {
         if op["kind"] == "face" {
@@ -425,10 +507,10 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
     let p = &op["p"];
     let kind = op["kind"].as_str().unwrap_or_default();
     let top = start.faced.unwrap_or(s.stock_top);
-    let mut cut = read_cut(s, p, &op["tool"], top, kind.starts_with("adaptive"))?;
+    let mut cut = read_cut(s, p, &op["tool"], top, kind)?;
     let mut notes: Vec<String> = fit_spindle(s, p, &mut cut).into_iter().collect();
     let (bottom, tool) = (s.model.bottom, &cut.tool);
-    let needs = |kinds: &[&str]| if kinds.contains(&tool.kind.as_str()) { Ok(()) } else { Err(format!("Diese Operation braucht: {}", kinds.join(" oder "))) };
+    let needs = |kinds: &[&str]| if kinds.contains(&tool.kind.as_str()) { Ok(()) } else { Err(format!("Dieser Schritt braucht: {}", kinds.join(" oder "))) };
     // Features that begin at the part's top begin at the stock's.
     let from = |f: &Feature| if f.from >= s.model.top - 1e-3 { top } else { f.from };
     let mut warnings: Vec<String> = Vec::new();
@@ -463,13 +545,17 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
         let above = every.map(|p| stock.highest(p, (r - 1.5 * stock.cell).max(stock.cell))).fold(f64::MIN, f64::max);
         if above > low + 0.02 { above.min(top) } else { low }
     };
+    // "Teil fräsen" gives each cutter what it can do, and something else to another. What is left in
+    // the end, `review` tells.
+    let auto = flag(p, "auto", false);
+    let deep_enough = |f: &Feature| crate::auto::reaches(&op["tool"], top - if f.kind == Kind::Cutout { bottom - cut.through } else { f.to });
     // Open sides reach past the sheet when it is no larger than the part.
     let open_by = if s.stock[0] > s.size[0] - 0.5 { tool.diameter + 1.0 } else { 0.0 };
     match kind {
         "face" => {
             needs(&[END, FACE, BULL])?;
             if s.stock_top - s.model.top < 1e-3 {
-                return Err("Im Setup ist kein Aufmaß oben eingetragen, es gibt nichts plan zu fräsen".into());
+                return Err("Über dem Teil ist nichts abzutragen. Ist das Rohteil dicker, bei den Arbeitsschritten das Setup anklicken, \"Bearbeiten\" drücken und \"Oben abtragen\" eintragen".into());
             }
             // Over a faced sheet once more, from where it is now.
             let to = s.model.top + cut.floor_stock;
@@ -483,7 +569,10 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             };
             let mut list = chosen(s, p, false, &|f| f.kind == Kind::Pocket || f.kind == Kind::Cutout && small(f))?;
             if list.iter().any(|f| f.kind == Kind::Outline) {
-                return Err("Die Außenkontur ist keine Tasche. Dafür gibt es \"2D-Kontur\"".into());
+                return Err("Die Außenkontur ist keine Tasche. Dafür gibt es \"Ausschneiden\"".into());
+            }
+            if auto {
+                list.retain(|f| !(s.cut_out && f.kind == Kind::Cutout) && cam::reach(f, tool.diameter).is_some() && deep_enough(f));
             }
             // Floors that others start from come first; then the nearest.
             while !list.is_empty() {
@@ -499,6 +588,7 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
                     cam::adaptive_pocket(&mut out, &mut stock, f, high, bottom, open_by)
                 };
                 match done {
+                    _ if auto => {}
                     Ok(w) => warnings.extend(w.into_iter().map(|w| format!("{}: {w}", title(f, s.model.top)))),
                     Err(e) => warnings.push(format!("{}: {e}", title(f, s.model.top))),
                 }
@@ -509,7 +599,20 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             if (cut.tabs > 0 || !cut.tab_spots.is_empty()) && cut.tab_height >= s.model.top - bottom {
                 return Err("Die Haltestege müssen niedriger sein als das Teil".into());
             }
-            let mut list = chosen(s, p, true, &|f| f.kind == Kind::Outline)?;
+            let scope = what(p);
+            if scope == Some(PICKED) {
+                return Err("Es ist noch keine Kontur gewählt. Im Modell eine Wand oder untere Kante anklicken".into());
+            }
+            // Then it is about what the larger cutter has left in there.
+            let rests = flag(p, "rest", false);
+            let cutout = |f: &Feature| f.kind == Kind::Cutout && matches!(scope, Some(EVERYTHING | INSIDE)) && (rests || !cut_through(s, f, &stock));
+            let mut list = chosen(s, p, true, &|f| f.kind == Kind::Outline && scope != Some(INSIDE) || cutout(f))?;
+            if auto {
+                list.retain(|f| f.kind == Kind::Outline || cam::reach(f, tool.diameter).is_some() && deep_enough(f));
+            }
+            if list.is_empty() && scope == Some(INSIDE) {
+                return Err("Es ist kein Ausschnitt übrig, den frühere Schritte nicht schon gefräst haben".into());
+            }
             if list.is_empty() {
                 return Err("Das Teil hat unten keine ebene Fläche, von der eine Außenkontur ausgeht".into());
             }
@@ -517,7 +620,7 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
                 let far = |q: &&[f64; 3]| list.iter().all(|f| f.contour.nearest([q[0], q[1]]).0 >= cam::ON_CONTOUR);
                 let lost = points(s, p, key).iter().filter(far).count();
                 if lost > 0 {
-                    return Err(format!("{name}: {lost} gewählte Stelle(n) liegen an keiner Kontur dieser Operation"));
+                    return Err(format!("{name}: {lost} gewählte Stelle(n) liegen an keiner Kontur dieses Schritts"));
                 }
             }
             // Inside before outside, while the part is still held.
@@ -525,6 +628,8 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             for f in &list {
                 let high = standing(f, &own);
                 match cam::contour(&mut out, &mut own, f, high, bottom, &s.part) {
+                    Ok(w) if auto => warnings.extend(w.into_iter().filter(|w| !w.contains("Engstellen")).map(|w| format!("{}: {w}", title(f, s.model.top)))),
+                    Err(_) if auto => {}
                     Ok(w) => warnings.extend(w.into_iter().map(|w| format!("{}: {w}", title(f, s.model.top)))),
                     Err(e) => warnings.push(format!("{}: {e}", title(f, s.model.top))),
                 }
@@ -536,6 +641,9 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             let round = |f: &Feature| f.kind != Kind::Outline && f.islands.is_empty() && !f.open.contains(&true) && f.contour.circle().is_some();
             let fits = |f: &Feature| round(f) && (spot || f.contour.circle().is_some_and(|(_, r)| (2.0 * r - tool.diameter).abs() < 0.051));
             let mut list = chosen(s, p, false, &fits)?;
+            if auto && !spot {
+                list.retain(|f| !(s.cut_out && f.kind == Kind::Cutout) && crate::auto::suits(s, f, &op["tool"]) != crate::auto::Fit::Stubby);
+            }
             if list.iter().any(|f| !round(f)) {
                 return Err("Eine gewählte Kontur ist kein rundes Loch".into());
             }
@@ -588,7 +696,9 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             let below = number(p, "tip", 0.5, 0.0, 20.0)?;
             for c in s.model.chamfers.iter().filter(on) {
                 if let Err(e) = cam::chamfer(&mut out, c, below) {
-                    warnings.push(e);
+                    if !auto {
+                        warnings.push(e);
+                    }
                 }
             }
         }
@@ -607,7 +717,10 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             let border = if around { rect(s.stock) } else { rect([s.size[0] - 0.05, s.size[1] - 0.05, s.size[2] + 0.05, s.size[3] + 0.05]) };
             let body = cam::Body::new(&s.model.triangles, bottom, s.model.tolerance);
             if kind == "rough" {
-                warnings.extend(cam::rough(&mut out, &body, &border, around, top, to, &floors)?);
+                // Beside a slope that ends at the sheet's edge the whole cutter needs room, or a strip stays there.
+                let margin = [s.size[0] - s.stock[0], s.size[1] - s.stock[1], s.stock[2] - s.size[2], s.stock[3] - s.size[3]].into_iter().fold(f64::MAX, f64::min);
+                let beyond = (tool.diameter + cut.wall_stock + 1.0 - margin).max(tool.diameter / 2.0 + 0.5);
+                warnings.extend(cam::rough(&mut out, &body, &border, around.then_some(beyond), top, to, &floors)?);
             } else {
                 warnings.extend(cam::adaptive_rough(&mut out, &mut stock, &body, &border, around, top, to, &floors)?);
             }
@@ -658,7 +771,7 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
             let angle = number(p, "angle", 0.0, -180.0, 180.0)?.to_radians();
             cam::parallel(&mut out, &s.part, area, angle, &wanted, floor)?;
         }
-        k => return Err(format!("Unbekannte Operation {k}")),
+        k => return Err(format!("Unbekannter Schritt {k}")),
     }
     let missed = out.met.iter().filter(|m| !**m).count();
     if missed > 0 {
@@ -687,7 +800,7 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
     }
     if matches!(kind, "parallel" | "chamfer") {
         // After roughing, its steps are left.
-        let steps = (1.5 * cut.step_down).max(tool.diameter / 2.0).max(2.8) + 0.2;
+        let steps = bite(cut.step_down, tool.diameter / 2.0);
         // The upper edge of the chamfer being cut: the nearest of those with their lower edge as
         // far above the tip as this operation holds it.
         let below = number(p, "tip", 0.5, 0.0, 20.0)?;
@@ -698,37 +811,38 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
         };
         let most = |at: P2, z: f64| if kind == "chamfer" { above_slopes(at, z) } else { z + steps };
         let deep = crate::review::plunges_in(&moves, &stock, tool.diameter / 2.0, &most);
-        let first = if kind == "chamfer" { "Zuerst wegfräsen, was über der Fase steht" } else { "Zuerst schruppen, etwa mit 3D-Adaptiv. Sind es dessen Stufen, die Feine Zustellung verkleinern" };
+        let first = if kind == "chamfer" { "Zuerst wegfräsen, was über der Fase steht" } else { "Davor \"Form grob fräsen\" ergänzen. Sind es dessen Stufen, dort unter \"Mehr Einstellungen\" die Zustellung verkleinern, bei \"Schonend (adaptiv)\" die feine" };
         if deep > tool.flute_length + 0.05 {
-            return Err(format!("Der Fräser müsste {deep:.1} mm tief in volles Material, seine Schneide ist nur {:.1} mm lang. {first}", tool.flute_length));
+            return Err(format!("Der Fräser müsste {deep:.1} mm tief {SOLID}, seine Schneide ist nur {:.1} mm lang. {first}", tool.flute_length));
         }
         if deep > 0.0 {
-            notes.push(format!("fräst bis {deep:.1} mm tief in volles Material. {first}"));
+            notes.push(format!("fräst bis {deep:.1} mm tief {SOLID}. {first}"));
         }
     }
     if flag(p, "rest", false) && !kind.starts_with("adaptive") {
         moves = crate::adaptive::rest(&moves, &freed, &mut stock, tool, s.safe, cut.plunge);
     }
     if moves.is_empty() && (cut_before || kind.starts_with("adaptive") && warnings.is_empty()) {
-        return Err("Es ist kein Material mehr da, das dieser Fräser erreicht. Die Operationen davor haben es schon abgetragen".into());
+        return Err(format!("{GONE}, das dieser Fräser erreicht. Die Schritte davor haben es schon abgetragen"));
     }
     if moves.is_empty() {
         let why = if warnings.is_empty() { "Es wurde keine passende Geometrie gefunden".into() } else { warnings.join("; ") };
         return Err(why);
     }
     let lowest = moves.iter().map(|m| m.to()[2]).fold(f64::MAX, f64::min);
-    if top - lowest > tool.reach {
-        return Err(format!("{:.1} mm tief, aber das Werkzeug ist nur {:.1} mm ausgespannt", top - lowest, tool.reach));
+    if top - lowest > tool.reach + crate::auto::NOISE {
+        let deep = top - lowest;
+        return Err(format!("Hier geht es {deep:.1} mm tief, T{} ragt aber nur {:.1} mm aus der Spannmutter. Spann ihn weiter aus und trag das unter \"Meine Fräser\" bei Ausspannlänge ein, oder nimm einen Fräser mit mindestens {:.0} mm", tool.number, tool.reach, deep.ceil()));
     }
     if cut.step_down.min(top - lowest) > tool.flute_length + 1e-6 && tool.kind != DRILL {
-        return Err(format!("Die Zustellung ({:.2} mm) ist größer als die Schneidenlänge ({:.2} mm)", cut.step_down, tool.flute_length));
+        return Err(format!("Die Zustellung ({:.2} mm) ist größer als die Schneidenlänge ({:.2} mm). Trag unter \"Mehr Einstellungen\" höchstens {:.1} mm Zustellung ein, oder 0 für den Wert des Fräsers", cut.step_down, tool.flute_length, tool.flute_length));
     }
     if top - lowest > tool.flute_length + 1e-6 {
         warnings.push(format!("{:.1} mm tief bei {:.1} mm Schneidenlänge", top - lowest, tool.flute_length));
     }
     let name = op["name"].as_str().unwrap_or(kind).to_string();
     cam::check(&name, tool, &moves, &s.part, s.model.top, s.model.tolerance, (-cut.wall_stock).max(0.0), &freed)?;
-    let outputs = [0, 1].map(|k| match text(p, OUTPUTS[k], "Wie im Setup") {
+    let outputs = [0, 1].map(|k| match text(p, OUTPUTS[k], "") {
         "An" => true,
         "Aus" => false,
         _ => s.outputs[k],
@@ -803,13 +917,11 @@ fn run_telling(s: &Setup, ops: &[Value], follow: bool, start: &mut Start, tell: 
     for (i, op) in active.into_iter().enumerate() {
         tell(i as f64 / count, text(op, "name", ""));
         let done = plan(s, op, start);
-        if let Ok(path) = &done {
-            start.face(s, op);
-            start.freed.extend(path.freed.iter().map(|k| (*k, path.tool.diameter / 2.0)));
+        if i >= last {
+            start.stock = None;
         }
-        if let (Ok(path), Some(stock), true) = (&done, &mut start.stock, i < last) {
-            // Rapid moves into material are reported before the program is written.
-            let _ = stock.cut(&path.tool, &path.moves);
+        if let Ok(path) = &done {
+            start.after(s, op, path);
         }
         out.push((op["id"].as_str().unwrap_or_default().to_string(), done));
     }

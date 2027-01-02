@@ -4,7 +4,7 @@ use crate::cam::Move;
 use crate::job::{self, Path, Setup};
 use crate::library::{self, BALL, BULL, DRILL, END, ENGRAVER, FACE, SPOT, V};
 use crate::model::Run;
-use crate::{flag, number, post, review, sheet, sim, text};
+use crate::{auto, flag, number, post, review, sheet, sim, text};
 use serde_json::{json, Value};
 
 /// Most movements in one file: the app writes at most 1 MiB, a movement takes up to 50 bytes.
@@ -12,18 +12,87 @@ const MAX_MOVES: usize = 20_000;
 /// Most path bars drawn for one operation.
 const MAX_BARS: usize = 10_000;
 
-/// The operations: entry, name, and the tool types it takes.
+/// The operations: kind, name, and the tool types it takes.
 pub const KINDS: [(&str, &str, &[&str]); 9] = [
-    ("face", "Planfräsen", &[FACE, END, BULL]),
-    ("pocket", "2D-Tasche", &[END, BULL]),
-    ("adaptive2d", "2D-Adaptiv", &[END, BULL]),
-    ("contour", "2D-Kontur", &[END, BULL]),
-    ("drill", "Bohren", &[DRILL, SPOT, V]),
-    ("chamfer", "2D-Fase", &[V, ENGRAVER, SPOT]),
-    ("rough", "3D-Schruppen", &[END, BULL]),
-    ("adaptive3d", "3D-Adaptiv", &[END, BULL]),
-    ("parallel", "3D-Parallel", &[BALL, BULL]),
+    ("face", "Oberfläche fräsen", &[FACE, END, BULL]),
+    ("pocket", "Tasche fräsen", &[END, BULL]),
+    ("adaptive2d", "Tasche fräsen", &[END, BULL]),
+    ("contour", "Ausschneiden", &[END, BULL]),
+    ("drill", "Löcher bohren", &[DRILL, SPOT, V]),
+    ("chamfer", "Kante anfasen", &[V, ENGRAVER, SPOT]),
+    ("rough", "Form grob fräsen", &[END, BULL]),
+    ("adaptive3d", "Form grob fräsen", &[END, BULL]),
+    ("parallel", "Form fein fräsen", &[BALL, BULL]),
 ];
+
+/// The form of an operation: two kinds share one where only the way of clearing differs.
+fn form_of(kind: &str) -> &str {
+    match kind {
+        "adaptive2d" => "pocket",
+        "adaptive3d" => "rough",
+        k => k,
+    }
+}
+
+/// How "pocket" and "rough" clear.
+const GENTLE: &str = "Schonend (adaptiv)";
+
+/// The kind that a form asks for.
+fn kind_of<'a>(entry: &'a str, p: &Value) -> &'a str {
+    match (entry, text(p, "way", "") == GENTLE) {
+        ("pocket", true) => "adaptive2d",
+        ("rough", true) => "adaptive3d",
+        _ => entry,
+    }
+}
+
+/// What a form shows at once; the rest is under "Mehr Einstellungen".
+fn shown(entry: &str) -> &'static [&'static str] {
+    match entry {
+        "pocket" => &["tool", "picks", "rest"],
+        "contour" => &["tool", "what", "picks", "tabs", "tab_height"],
+        "drill" => &["tool", "picks", "mode"],
+        "chamfer" => &["tool", "picks"],
+        "rough" | "parallel" => &["tool", "area"],
+        "setup" => &["material", "stock_side", "stock_top", "zero", "zero_z"],
+        "part" => &["material", "stock_side", "stock_top", "origin", "tool"],
+        _ => &["tool"],
+    }
+}
+
+/// An operation's setting that follows "Meine Maschine".
+const AS_MACHINE: &str = "Wie bei der Maschine";
+
+/// What a form opens with for a stored operation or setup.
+fn form_values(entry: &str, kind: &str, mut p: Value) -> Value {
+    let picked = p["picks"].as_array().is_some_and(|a| !a.is_empty());
+    let Some(o) = p.as_object_mut() else { return p };
+    if let Some(f) = o.remove("finish") {
+        // From the first version, where it was a switch.
+        let both = if f == true { job::BOTH } else { job::TO_SIZE };
+        o.entry("work").or_insert(json!(both));
+    }
+    for k in ["out1", "out2"] {
+        if o.get(k).is_some_and(|v| v != "An" && v != "Aus") {
+            o.insert(k.into(), json!(AS_MACHINE));
+        }
+    }
+    if entry == "contour" && (picked || !o.contains_key("what")) {
+        o.insert("what".into(), json!(if picked { job::PICKED } else { job::OUTSIDE }));
+    }
+    if kind.starts_with("adaptive") {
+        o.insert("way".into(), json!(GENTLE));
+    }
+    if entry == "setup" {
+        MACHINE.iter().filter(|k| **k != "safe").for_each(|k| drop(o.remove(*k)));
+    }
+    // No field shows these, and the host refuses a form with something it does not know.
+    ["auto", "by_hand", "made_by", "cut_out"].iter().for_each(|k| drop(o.remove(*k)));
+    // Settings that are not shown at once must be seen where there are any.
+    let more = o.keys().any(|k| !shown(entry).contains(&k.as_str()) && !["op", "name", "setup"].contains(&k.as_str()));
+    o.insert("more".into(), json!(more));
+    p
+}
 
 /// One per tool in the view.
 const COLORS: [[f64; 3]; 8] = [
@@ -112,7 +181,7 @@ fn pick_setup(doc: &Value, p: &Value) -> Result<usize, String> {
     let list = array(&doc["setups"]);
     let id = text(p, "setup", "");
     let at = if id.is_empty() { list.len().checked_sub(1) } else { list.iter().position(|s| s["id"] == id) };
-    at.ok_or_else(|| "Zuerst ein Setup anlegen (Teil, Rohteil und Nullpunkt)".into())
+    at.ok_or_else(|| "Zuerst \"Teil fräsen\" drücken. Wer alles selbst einstellt, beginnt mit \"Rohteil und Nullpunkt\"".into())
 }
 
 fn clock(minutes: f64) -> String {
@@ -205,6 +274,7 @@ fn show_tools(h: &mut dyn Host, list: &Value, show: bool) -> Result<(), String> 
         for k in ["name", "kind"] {
             put(k, text(t, k, "").into());
         }
+        put("have", if library::is_owned(t) { "ja" } else { library::NOT_OWNED }.into());
         for k in ["diameter", "flutes", "flute_length", "rpm", "feed", "plunge", "step_down"] {
             put(k, t[k].as_f64().map(|v| v.to_string()).unwrap_or_default());
         }
@@ -228,6 +298,14 @@ fn store(h: &mut dyn Host, doc: &Value) -> Result<(), String> {
     show_tools(h, &list, false)
 }
 
+/// Writes what there is to say about a calculated operation into its row.
+fn describe(op: &mut Value, minutes: f64, remarks: &[String]) {
+    op["minutes"] = json!((minutes * 100.0).round() / 100.0);
+    if !remarks.is_empty() {
+        op["warning"] = json!(remarks.join("; "));
+    }
+}
+
 /// Writes what calculating an operation gave into its row.
 fn note(op: &mut Value, done: &Result<Path, String>) {
     let Some(o) = op.as_object_mut() else { return };
@@ -235,13 +313,7 @@ fn note(op: &mut Value, done: &Result<Path, String>) {
         o.remove(*k);
     });
     match done {
-        Ok(path) => {
-            o.insert("minutes".into(), json!((post::minutes(&path.moves) * 100.0).round() / 100.0));
-            let remarks = path.remarks();
-            if !remarks.is_empty() {
-                o.insert("warning".into(), json!(remarks.join("; ")));
-            }
-        }
+        Ok(path) => describe(op, post::minutes(&path.moves), &path.remarks()),
         Err(e) => {
             o.insert("error".into(), json!(e));
         }
@@ -258,12 +330,70 @@ fn say_all(h: &mut dyn Host, list: &[String]) {
     }
 }
 
-/// What a machine always needs, whatever is cut: a new setup starts with the values used last.
+/// Ends a run: each of `list` as a message, then `line`. The host's closing status line shows the last message with a warning's
+/// level and no other, so that is the level of what the user has to see.
+fn close(h: &mut dyn Host, line: &str, list: &[String]) {
+    const MOST: usize = 30;
+    list.iter().take(MOST).for_each(|t| h.say(true, t));
+    let line = match list {
+        [] => line.to_string(),
+        [one] => format!("{line} · {one}"),
+        more => format!("{line} · {} Hinweise, siehe Meldungen", more.len()),
+    };
+    h.say(true, &line);
+}
+
+/// What a machine always needs, whatever is cut: set once, in "Meine Maschine".
 const MACHINE: [&str; 8] = ["safe", "change", "change_z", "out1", "out2", "feed_unit", "rpm_min", "rpm_max"];
 
+/// How they are called in the form.
+const MACHINE_NAMES: [&str; 8] = ["Sicherheitshöhe", "Werkzeugwechsel", "Wechselhöhe", "Ausgang 1", "Ausgang 2", "Vorschubeinheit", "kleinste Drehzahl", "größte Drehzahl"];
+
+/// A setup's settings without those of the machine that no longer hold. Setups of earlier versions
+/// have all of them, until the user has filled in "Meine Maschine". In those the safe height was
+/// there unasked, so the higher one holds; in others it was entered for this setup.
+fn settled(h: &mut dyn Host, p: &Value) -> Value {
+    let machine = h.load("machine").unwrap_or(Value::Null);
+    let mut p = p.clone();
+    let earlier = MACHINE.iter().any(|k| *k != "safe" && !p[*k].is_null());
+    if machine["own"] != true || !earlier {
+        return p;
+    }
+    let higher = p["safe"].as_f64() > machine["safe"].as_f64();
+    if let Some(o) = p.as_object_mut() {
+        MACHINE.iter().filter(|k| !machine[**k].is_null() && (**k != "safe" || !higher)).for_each(|k| drop(o.remove(*k)));
+    }
+    p
+}
+
+/// A setup's settings with those of the machine.
+fn with_machine(h: &mut dyn Host, p: &Value) -> Value {
+    let machine = h.load("machine").unwrap_or(Value::Null);
+    let mut p = settled(h, p);
+    if p["safe"] == json!(0) || p["safe"] == json!(0.0) {
+        p["safe"] = Value::Null;
+    }
+    for k in MACHINE {
+        if p[k].is_null() && !machine[k].is_null() {
+            p[k] = machine[k].clone();
+        }
+    }
+    p
+}
+
+/// Takes over from a setup's settings `old` what its form did not ask and `keys` name.
+fn carry(new: &mut Value, old: &Value, keys: &[&str]) {
+    for k in keys.iter().filter(|k| !old[**k].is_null()) {
+        if new[*k].is_null() {
+            new[*k] = old[*k].clone();
+        }
+    }
+}
+
 fn setup_of(h: &mut dyn Host, params: &Value) -> Result<Setup, String> {
+    let params = with_machine(h, params);
     let run: &mut Run = &mut |c: &str, a: Value| h.run(c, a);
-    job::read_setup(run, params)
+    job::read_setup(run, &params)
 }
 
 fn draw(h: &mut dyn Host, s: &Setup, meshes: Vec<sim::Mesh>) -> Result<(), String> {
@@ -301,25 +431,30 @@ fn is_preview(h: &mut dyn Host) -> Result<bool, String> {
     Ok(h.run("plugin.preview", json!({}))?["preview"] == true)
 }
 
+/// The stock see-through, and the zero as three bars: X red, Y green, Z blue.
+fn draw_setup(h: &mut dyn Host, s: &Setup) -> Result<(), String> {
+    let l = ((s.size[2] - s.size[0]).min(s.size[3] - s.size[1]) * 0.25).clamp(5.0, 40.0);
+    let (z, w) = (s.zero, l * 0.06);
+    let axis = |name: &str, color: [f64; 3], k: usize| {
+        let (mut lo, mut hi) = ([z[0] - w, z[1] - w, z[2] - w], [z[0] + w, z[1] + w, z[2] + w]);
+        hi[k] = z[k] + l;
+        lo[k] = z[k];
+        box_mesh(name, color, [lo[0], lo[1], hi[0], hi[1]], lo[2], hi[2])
+    };
+    let axes = vec![axis("X", [0.9, 0.1, 0.1], 0), axis("Y", [0.1, 0.7, 0.1], 1), axis("Z", [0.1, 0.3, 0.95], 2)];
+    draw(h, s, axes)?;
+    draw(h, s, vec![box_mesh("Rohteil", [0.80, 0.62, 0.40], s.stock, s.model.bottom, s.stock_top)])?;
+    h.run("appearance.assign", json!({"bodies": ["Vorschau Rohteil"], "color": "#cc9e66", "opacity": 0.25}))?;
+    Ok(())
+}
+
+/// A name that no setup has yet.
+fn free_name(doc: &Value) -> String {
+    let taken = |n: &str| array(&doc["setups"]).iter().any(|s| s["name"] == n);
+    (1..).map(|n| format!("Setup {n}")).find(|n| !taken(n)).unwrap_or_default()
+}
+
 fn do_setup(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
-    let s = setup_of(h, p)?;
-    if is_preview(h)? {
-        // The stock see-through, and the zero as three bars: X red, Y green, Z blue.
-        let l = ((s.size[2] - s.size[0]).min(s.size[3] - s.size[1]) * 0.25).clamp(5.0, 40.0);
-        let (z, w) = (s.zero, l * 0.06);
-        let axis = |name: &str, color: [f64; 3], k: usize| {
-            let (mut lo, mut hi) = ([z[0] - w, z[1] - w, z[2] - w], [z[0] + w, z[1] + w, z[2] + w]);
-            hi[k] = z[k] + l;
-            lo[k] = z[k];
-            box_mesh(name, color, [lo[0], lo[1], hi[0], hi[1]], lo[2], hi[2])
-        };
-        let axes = vec![axis("X", [0.9, 0.1, 0.1], 0), axis("Y", [0.1, 0.7, 0.1], 1), axis("Z", [0.1, 0.3, 0.95], 2)];
-        draw(h, &s, axes)?;
-        draw(h, &s, vec![box_mesh("Rohteil", [0.80, 0.62, 0.40], s.stock, s.model.bottom, s.stock_top)])?;
-        h.run("appearance.assign", json!({"bodies": ["Vorschau Rohteil"], "color": "#cc9e66", "opacity": 0.25}))?;
-        h.run("view.fit", json!({}))?;
-        return Ok(json!({"preview": true}));
-    }
     let mut doc = read_doc(h)?;
     let id = text(p, "op", "").to_string();
     if !id.is_empty() && !matches!(place(&doc, &id), Some((_, None))) {
@@ -327,11 +462,26 @@ fn do_setup(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     }
     let mut params = p.clone();
     if let Some(o) = params.as_object_mut() {
-        o.remove("op");
+        ["op", "more"].iter().for_each(|k| drop(o.remove(*k)));
     }
-    let taken = |n: &str| array(&doc["setups"]).iter().any(|s| s["name"] == n);
-    let free = (1..).map(|n| format!("Setup {n}")).find(|n| !taken(n)).unwrap_or_default();
-    let name = Some(text(p, "name", "").trim()).filter(|n| !n.is_empty()).map_or(free, String::from);
+    if let Some((i, None)) = place(&doc, &id) {
+        let old = settled(h, &doc["setups"][i]["p"]);
+        carry(&mut params, &old, &["made_by"]);
+        if params["stock_side"].as_f64() == Some(0.0) {
+            carry(&mut params, &old, &["cut_out"]);
+        }
+        // The form does not have these. A script that gives some of them means it.
+        if MACHINE[1..].iter().all(|k| p[*k].is_null()) {
+            carry(&mut params, &old, &MACHINE[1..]);
+        }
+    }
+    let s = setup_of(h, &params)?;
+    if is_preview(h)? {
+        draw_setup(h, &s)?;
+        h.run("view.fit", json!({}))?;
+        return Ok(json!({"preview": true}));
+    }
+    let name = Some(text(p, "name", "").trim()).filter(|n| !n.is_empty()).map_or_else(|| free_name(&doc), String::from);
     let id = if let Some((i, None)) = place(&doc, &id) {
         doc["setups"][i]["p"] = params;
         if !text(p, "name", "").trim().is_empty() {
@@ -353,12 +503,271 @@ fn do_setup(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         doc["made"] = json!(h.now());
     }
     store(h, &doc)?;
-    let machine: serde_json::Map<String, Value> = MACHINE.iter().filter(|k| !p[**k].is_null()).map(|k| (k.to_string(), p[*k].clone())).collect();
-    if !machine.is_empty() {
-        keep_if_room(h, "machine", &Value::Object(machine))?;
-    }
     say_all(h, &s.model.issues);
     Ok(json!({"setup": id, "issues": s.model.issues, "chamfers": s.model.chamfers.len(), "features": s.model.features.len()}))
+}
+
+/// Where "Teil fräsen" puts the zero: its name, and the two settings of a setup it stands for.
+const ORIGINS: [(&str, &str, &str); 4] = [
+    ("Vorne links, Oberseite", "Rohteil links vorne", "Rohteil Oberseite"),
+    ("Vorne links, Unterseite", "Rohteil links vorne", "Unterseite"),
+    ("Mitte, Oberseite", "Modell Mitte", "Rohteil Oberseite"),
+    ("Mitte, Unterseite", "Modell Mitte", "Unterseite"),
+];
+
+/// Which of them a setup has; none where somebody chose another zero by hand.
+fn origin_of(p: &Value) -> Option<&'static str> {
+    let has = (text(p, "zero", ORIGINS[0].1), text(p, "zero_z", ORIGINS[0].2));
+    ORIGINS.iter().find(|o| (o.1, o.2) == has).map(|o| o.0)
+}
+
+/// The step that cuts a setup's part out, or else what is inside it. Chosen walls are neither.
+fn cutting_out(setup: &Value) -> Option<&Value> {
+    let steps = || array(&setup["ops"]).iter().filter(|o| o["kind"] == "contour" && o["on"] != false && array(&o["p"]["picks"]).is_empty());
+    let what = |o: &Value| text(&o["p"], "what", job::OUTSIDE).to_string();
+    steps().rfind(|o| [job::OUTSIDE, job::EVERYTHING].contains(&what(o).as_str())).or_else(|| steps().rfind(|o| what(o) == job::INSIDE))
+}
+
+/// How many tabs a setup's part is held by.
+fn tabs_of(setup: &Value) -> Option<u64> {
+    cutting_out(setup).and_then(|o| o["p"]["tabs"].as_f64()).map(|n| n as u64)
+}
+
+/// The setup before that cuts the same part out of its sheet, when this one starts from the bare part.
+fn cut_out_by(doc: &Value, this: Option<usize>, p: &Value) -> Option<String> {
+    let bare = p["stock_side"].as_f64() == Some(0.0);
+    let same = |s: &Value| array(&s["p"]["parts"]) == array(&p["parts"]) && text(&s["p"], "side", "+Z") != text(p, "side", "+Z");
+    let frees = |s: &Value| cutting_out(s).is_some_and(|o| o["p"]["what"] != job::INSIDE);
+    let mut before = array(&doc["setups"]).iter().take(this.unwrap_or(usize::MAX));
+    before.find(|s| bare && same(s) && frees(s)).map(|s| text(s, "name", "Setup").to_string())
+}
+
+/// "Teil fräsen": a setup with all the operations the part needs, by the cutters the user has.
+fn do_part(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
+    let mut doc = read_doc(h)?;
+    let old = match text(p, "setup", "") {
+        "" | "new" => None,
+        id => Some(place(&doc, id).filter(|a| a.1.is_none()).ok_or("Dieses Setup gibt es nicht mehr")?.0),
+    };
+    let before = old.map_or(Value::Null, |i| doc["setups"][i]["p"].clone());
+    let before = settled(h, &before);
+    // Then the form's field is hidden, and what it holds means nothing.
+    let own_zero = old.is_some() && origin_of(&before).is_none();
+    let origin = text(p, "origin", ORIGINS[0].0);
+    let (_, zero, zero_z) = ORIGINS.iter().find(|o| o.0 == origin).ok_or("Unbekannter Nullpunkt")?;
+    let mut params = json!({"zero": zero, "zero_z": zero_z, "made_by": "part"});
+    for k in ["material", "stock_side", "stock_top", "parts", "side", "name"] {
+        if !p[k].is_null() {
+            params[k] = p[k].clone();
+        }
+    }
+    if old.is_some() {
+        // What the form does not show stays as it is: the other side, a safe height above the clamps.
+        if array(&params["parts"]).is_empty() {
+            params["parts"] = Value::Null;
+        }
+        carry(&mut params, &before, &["side", "parts"]);
+        carry(&mut params, &before, &MACHINE);
+        if own_zero {
+            (params["zero"], params["zero_z"]) = (json!(text(&before, "zero", zero)), json!(text(&before, "zero_z", zero_z)));
+        }
+    }
+    let freed = cut_out_by(&doc, old, &params);
+    if freed.is_some() {
+        params["cut_out"] = json!(true);
+    }
+    let last = h.load("part").unwrap_or(Value::Null);
+    let had = old.and_then(|i| tabs_of(&doc["setups"][i])).or(last["tabs"].as_u64()).filter(|n| *n <= 50).unwrap_or(4);
+    let library = tools(h);
+    let own = match text(p, "tool", "auto") {
+        "" | "auto" => library::owned(&library),
+        n => vec![find_tool(&library, n).ok_or_else(|| format!("T{n} ist nicht mehr unter \"Meine Fräser\""))?],
+    };
+    let tabs = number(p, "tabs", had as f64, 0.0, 50.0)? as usize;
+    let s = setup_of(h, &params)?;
+    let began = h.now();
+    let plan = auto::plan(&s, &own, tabs, &mut || h.now() > began + 8).map_err(|e| match &freed {
+        Some(n) => format!("{e}. Ausgeschnitten wird es schon in \"{n}\""),
+        None => e,
+    })?;
+    let minutes: f64 = plan.paths.iter().map(|q| post::minutes(&q.moves)).sum();
+    let preview = is_preview(h)?;
+    let mut stock = if preview { job::raw(&s, 240) } else { fine_stock(&s) };
+    for q in &plan.paths {
+        stock.cut(&q.tool, &q.moves).map_err(|e| format!("{}: {e}", q.name))?;
+    }
+    if preview {
+        // The part as it will be, beside the model in its sheet.
+        draw_setup(h, &s)?;
+        let mut done = stock.picture("Fertiges Teil");
+        let aside = s.stock[2] - s.stock[0] + 10.0;
+        done.points.iter_mut().for_each(|q| q[0] += aside);
+        draw(h, &s, vec![done])?;
+        h.run("view.fit", json!({}))?;
+        return Ok(json!({"preview": true, "minutes": (minutes * 100.0).round() / 100.0}));
+    }
+    let wanted = text(p, "name", "").trim();
+    let name = match old {
+        _ if !wanted.is_empty() => wanted.to_string(),
+        Some(i) => text(&doc["setups"][i], "name", "Setup").into(),
+        None => free_name(&doc),
+    };
+    let mut ops = Vec::new();
+    let mut paths = plan.paths.iter();
+    for (k, mut op) in plan.ops.iter().cloned().enumerate() {
+        op["id"] = json!(new_id(&mut doc, 'o'));
+        if plan.later.contains(&k) {
+            op["warning"] = json!(auto::LATER);
+        } else if let Some(path) = paths.next() {
+            describe(&mut op, post::minutes(&path.moves), &path.remarks());
+        }
+        ops.push(op);
+    }
+    let count = ops.len();
+    let id = match old {
+        Some(i) => {
+            let at = &mut doc["setups"][i];
+            (at["name"], at["p"], at["ops"]) = (json!(name), params, json!(ops));
+            at["id"].clone()
+        }
+        None => {
+            let id = json!(new_id(&mut doc, 's'));
+            if let Some(list) = doc["setups"].as_array_mut() {
+                list.push(json!({"id": id, "name": name, "p": params, "ops": ops}));
+            }
+            id
+        }
+    };
+    if let Some((i, _)) = id.as_str().and_then(|id| place(&doc, id)) {
+        doc["setups"][i]["note"] = json!(remarks(&s));
+    }
+    if doc["made"].is_null() {
+        doc["made"] = json!(h.now());
+    }
+    store(h, &doc)?;
+    // The next part starts with the same answers.
+    let answers = ["material", "stock_side", "stock_top", "origin", "tabs"].iter();
+    let kept: serde_json::Map<String, Value> = answers.map(|k| (k.to_string(), if p[*k].is_null() || own_zero && *k == "origin" { &last[*k] } else { &p[*k] }.clone())).filter(|k| !k.1.is_null()).collect();
+    keep_if_room(h, "part", &Value::Object(kept))?;
+    let mut used: Vec<String> = Vec::new();
+    for q in &plan.paths {
+        let t = format!("T{} {}", q.tool.number, q.tool.name);
+        if !used.contains(&t) {
+            used.push(t);
+        }
+    }
+    let mut found = plan.problems;
+    found.extend(plan.later.iter().map(|k| format!("{}: {}", text(&plan.ops[*k], "name", ""), auto::LATER)));
+    let mut left = review::left(&s, &plan.paths, &stock);
+    if !plan.later.is_empty() {
+        left.slopes = None;
+        left.chamfers.clear();
+    }
+    // Whatever was chosen for this time, these are the ones the user has.
+    let single = own.len() == 1 && !matches!(text(p, "tool", "auto"), "" | "auto");
+    let own = library::owned(&library);
+    if single && own.iter().any(|t| [BALL, BULL].contains(&text(t, "kind", ""))) {
+        found.retain(|t| !t.contains("fehlt dir ein Kugelfräser"));
+    }
+    found.extend(review::told(&s, &plan.paths, &left, &own));
+    found.extend(s.model.issues.iter().cloned());
+    found.dedup();
+    let hint = review::rounded(&s, &plan.paths, &own);
+    let hint = freed.map(|n| format!("Ausgeschnitten wird hier nicht, das macht schon \"{n}\"")).into_iter().chain(hint).reduce(|a, b| format!("{a}. {b}"));
+    let told: Vec<String> = found.iter().chain(&hint).cloned().collect();
+    let steps = if count == 1 { "Schritt" } else { "Schritte" };
+    let loose = if tabs == 0 && plan.ops.iter().any(|o| o["kind"] == "contour") { ", ohne Haltestege" } else { "" };
+    close(h, &format!("{name}: {count} {steps}, {} min, mit {}{loose}", clock(minutes), used.join(", ")), &told);
+    Ok(json!({"setup": id, "steps": plan.ops.iter().map(|o| o["name"].clone()).collect::<Vec<_>>(), "tools": used, "minutes": (minutes * 100.0).round() / 100.0, "found": found, "hint": hint}))
+}
+
+/// "Reste fräsen": adds operations for what the program leaves.
+fn do_finish(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
+    let mut doc = read_doc(h)?;
+    let rows = text(p, "row", "").to_string();
+    let i = match rows.split(',').next().and_then(|id| place(&doc, id)) {
+        Some((i, _)) => i,
+        None => pick_setup(&doc, p)?,
+    };
+    let s = setup_of(h, &doc["setups"][i]["p"])?;
+    let ops = array(&doc["setups"][i]["ops"]).to_vec();
+    let mut paths = Vec::new();
+    let mut stock = fine_stock(&s);
+    for (_, d) in job::plan_all(&s, &ops) {
+        let q = d.map_err(|e| format!("Zuerst beheben: {e}"))?;
+        stock.cut(&q.tool, &q.moves).map_err(|e| format!("{}: {e}", q.name))?;
+        paths.push(q);
+    }
+    let own = library::owned(&tools(h));
+    let steps = auto::rework(&s, &ops, &paths, &review::left(&s, &paths, &stock), &own)?;
+    let mut all = ops;
+    let (mut added, mut why): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    // From the end, so that the places before stay as they are.
+    for (at, op) in steps.into_iter().rev() {
+        let start = job::start(&s, &all[..at], &op);
+        let name = format!("{} mit T{}", text(&op, "name", ""), op["tool"]["number"]);
+        let path = match job::plan(&s, &op, &start) {
+            Ok(path) => path,
+            Err(e) => {
+                why.push(format!("{name} geht nicht: {e}"));
+                continue;
+            }
+        };
+        let mut op = op;
+        op["id"] = json!(new_id(&mut doc, 'o'));
+        describe(&mut op, post::minutes(&path.moves), &path.remarks());
+        // It must not take from a later step all that this one does.
+        let mut trial = all.clone();
+        trial.insert(at, op.clone());
+        if let Some((_, Err(e))) = job::plan_all(&s, &trial).into_iter().find(|d| d.1.is_err()) {
+            why.push(format!("{name} geht nicht: Ein späterer Schritt meldet dann \"{e}\""));
+            continue;
+        }
+        added.push(name);
+        all.insert(at, op);
+    }
+    if added.is_empty() {
+        // Nothing went wrong: the list stays as it is.
+        let mut open = review::unfinished(&s, &paths, &stock, &own);
+        open.extend(why);
+        let line = if open.is_empty() { "Nichts zu tun, es ist alles gefräst" } else { "Mit deinen Fräsern geht nichts mehr weg" };
+        close(h, line, &open);
+        return Ok(json!({"added": []}));
+    }
+    added.reverse();
+    doc["setups"][i]["ops"] = json!(all);
+    recalculate(h, &mut doc, i)?;
+    store(h, &doc)?;
+    close(h, &format!("Ergänzt: {}", added.join(", ")), &why);
+    Ok(json!({"added": added}))
+}
+
+/// "Meine Maschine": the values for every part, then the open design with them.
+fn do_machine(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
+    for (k, min, max) in [("safe", 0.5, 200.0), ("change_z", 0.0, 500.0), ("rpm_min", 0.0, 100_000.0), ("rpm_max", 0.0, 100_000.0)] {
+        number(p, k, min, min, max)?;
+    }
+    let (slowest, fastest) = (p["rpm_min"].as_f64().unwrap_or(0.0), p["rpm_max"].as_f64().unwrap_or(0.0));
+    if fastest > 0.0 && slowest > fastest {
+        return Err(format!("Spindel: Die kleinste Drehzahl ({slowest}) ist größer als die größte ({fastest})"));
+    }
+    let mut machine = json!({"own": true});
+    for k in MACHINE.iter().filter(|k| !p[**k].is_null()) {
+        machine[*k] = p[*k].clone();
+    }
+    if !keep_if_room(h, "machine", &machine)? {
+        return Err("Die Liste \"Meine Fräser\" ist so voll, dass kein Platz bleibt. Einige Werkzeuge löschen".into());
+    }
+    let mut doc = read_doc(h)?;
+    let count = array(&doc["setups"]).len();
+    for i in 0..count {
+        recalculate_part(h, &mut doc, i, Some((i as f64 / count as f64, (i + 1) as f64 / count as f64)))?;
+    }
+    if count > 0 {
+        store(h, &doc)?;
+        say_all(h, &broken(&doc));
+    }
+    Ok(json!({"machine": machine}))
 }
 
 fn remarks(s: &Setup) -> String {
@@ -397,20 +806,23 @@ fn recalculate_part(h: &mut dyn Host, doc: &mut Value, i: usize, part: Option<(f
     Ok(done)
 }
 
-/// The largest tool of the library that leaves nothing standing, or the one that leaves least.
+/// The largest tool the user has that leaves nothing standing, or the one that leaves least.
 fn best_tool(s: &Setup, op: &Value, types: &[&str], library: &Value, start: &job::Start) -> Result<Value, String> {
+    let library = library::owned(library);
     // A twist drill wanders off where a hole is only marked.
     let types = if text(&op["p"], "mode", "") == "Zentrieren" { &[SPOT, V, DRILL] } else { types };
-    let mut fits: Vec<&Value> = array(library).iter().filter(|t| types.contains(&text(t, "kind", ""))).collect();
+    let mut fits: Vec<&Value> = library.iter().filter(|t| types.contains(&text(t, "kind", ""))).collect();
     // The operation's own type before its stand-ins, large before small.
     let rank = |t: &Value| types.iter().position(|k| *k == text(t, "kind", ""));
     let size = |t: &Value| t["diameter"].as_f64().unwrap_or(0.0);
     fits.sort_by(|a, b| rank(a).cmp(&rank(b)).then(size(b).total_cmp(&size(a))));
     let mut fallback: Option<(f64, usize, Value)> = None;
-    let mut why = String::from("In der Werkzeugbibliothek fehlt ein passendes Werkzeug");
+    let mut why = format!("Dafür fehlt dir ein {}. Unter \"Meine Fräser\" anlegen oder als vorhanden markieren", types.join(" oder "));
     for t in fits {
         let mut trial = op.clone();
         trial["tool"] = t.clone();
+        // Asked openly, a tool names what it leaves to others.
+        trial["p"]["auto"] = json!(false);
         match job::plan(s, &trial, start) {
             Ok(path) if path.warnings.is_empty() => return Ok(t.clone()),
             Ok(path) => {
@@ -419,17 +831,56 @@ fn best_tool(s: &Setup, op: &Value, types: &[&str], library: &Value, start: &job
                     fallback = Some((path.left, path.warnings.len(), t.clone()));
                 }
             }
-            Err(e) => why = format!("Kein Werkzeug der Bibliothek passt. Zuletzt {}: {e}", library::title(t)),
+            Err(e) => why = format!("Keiner deiner Fräser passt. Zuletzt {}: {e}", library::title(t)),
         }
     }
     fallback.map(|f| f.2).ok_or(why)
 }
 
-fn do_operation(h: &mut dyn Host, kind: &str, title: &str, types: &[&str], p: &Value) -> Result<Value, String> {
+/// What does a planned step instead of a tool that is gone: the next smaller one the user has, else
+/// the next larger one, and for holes a drill of the same size.
+fn stand_in(s: &Setup, op: &Value, types: &[&str], library: &Value, start: &job::Start) -> Result<Value, String> {
+    let size = |t: &Value| t["diameter"].as_f64().unwrap_or(0.0);
+    let d = size(&op["tool"]);
+    let mut fits: Vec<Value> = library::owned(library).into_iter().filter(|t| types.contains(&text(t, "kind", ""))).collect();
+    if op["kind"] == "drill" {
+        fits.retain(|t| (size(t) - d).abs() < 0.051 && t["kind"] == op["tool"]["kind"]);
+    }
+    let order = |t: &Value| (size(t) > d + 0.051, (size(t) - d).abs());
+    fits.sort_by(|a, b| order(a).partial_cmp(&order(b)).unwrap_or(std::cmp::Ordering::Equal));
+    let mut why = format!("Dafür fehlt dir ein {} mit {d} mm", text(&op["tool"], "kind", END));
+    for t in fits {
+        let mut trial = op.clone();
+        trial["tool"] = t.clone();
+        match job::plan(s, &trial, start) {
+            Ok(_) => return Ok(t),
+            Err(e) => why = format!("Keiner deiner Fräser passt. Zuletzt {}: {e}", library::title(&t)),
+        }
+    }
+    Err(why)
+}
+
+/// Switches steps for leftovers off that have nothing left to do, and says so.
+fn rest_done(doc: &mut Value, i: usize) -> Vec<String> {
+    let mut said = Vec::new();
+    for o in doc["setups"][i]["ops"].as_array_mut().into_iter().flatten() {
+        let spare = o["on"] != false && o["p"]["auto"] == true && o["p"]["rest"] == true && text(o, "error", "").contains(job::GONE);
+        if let (true, Some(o)) = (spare, o.as_object_mut()) {
+            o.remove("error");
+            o.insert("on".into(), json!(false));
+            said.push(format!("\"{}\" ist ausgeschaltet: Die Schritte davor lassen dafür nichts mehr übrig", o["name"].as_str().unwrap_or_default()));
+        }
+    }
+    said
+}
+
+fn do_operation(h: &mut dyn Host, entry: &str, p: &Value) -> Result<Value, String> {
+    let kind = kind_of(entry, p);
+    let (_, title, types) = *KINDS.iter().find(|k| k.0 == kind).ok_or("Unbekannter Schritt")?;
     let mut doc = read_doc(h)?;
     let old = match text(p, "op", "") {
         "" => None,
-        id => Some(place(&doc, id).and_then(|(i, j)| Some((i, j?))).filter(|(i, j)| doc["setups"][*i]["ops"][*j]["kind"] == kind).ok_or("Diese Operation gibt es nicht mehr")?),
+        id => Some(place(&doc, id).and_then(|(i, j)| Some((i, j?))).filter(|(i, j)| form_of(text(&doc["setups"][*i]["ops"][*j], "kind", "")) == form_of(kind)).ok_or("Diesen Schritt gibt es nicht mehr")?),
     };
     let i = match old {
         Some((i, _)) => i,
@@ -442,16 +893,21 @@ fn do_operation(h: &mut dyn Host, kind: &str, title: &str, types: &[&str], p: &V
     };
     // The design's own copy stands in for a tool the library does not have.
     let copy = old.map(|(i, j)| doc["setups"][i]["ops"][j]["tool"].clone()).filter(|t| t["number"].to_string() == wanted);
-    let tool = if wanted == "auto" { None } else { Some(find_tool(&library, wanted).or(copy).ok_or_else(|| format!("Werkzeug T{wanted} ist nicht in der Bibliothek"))?) };
+    let tool = if wanted == "auto" { None } else { Some(find_tool(&library, wanted).or(copy).ok_or_else(|| format!("T{wanted} ist nicht unter \"Meine Fräser\""))?) };
     let mut params = p.clone();
     if let Some(o) = params.as_object_mut() {
-        ["op", "setup"].iter().for_each(|k| {
+        ["op", "setup", "more", "way"].iter().for_each(|k| {
             o.remove(*k);
         });
         o.insert("tool".into(), json!(wanted));
     }
-    let name = text(p, "name", "").trim();
-    let name = if name.is_empty() { title } else { name };
+    let was = old.map_or(&Value::Null, |(i, j)| &doc["setups"][i]["ops"][j]);
+    // Planned with others, it goes on leaving to them what it cannot do.
+    if was["p"]["auto"] == true && array(&p["picks"]).is_empty() && was["tool"]["number"].to_string() == wanted {
+        params["auto"] = json!(true);
+    }
+    // An empty name asks for the usual one; a form that does not show it keeps what it was.
+    let name = if p["name"].is_null() { text(was, "name", title) } else { Some(text(p, "name", "").trim()).filter(|n| !n.is_empty()).unwrap_or(title) }.to_string();
     let mut op = json!({"id": "", "kind": kind, "name": name, "on": true, "p": params, "tool": tool});
     let s = setup_of(h, &doc["setups"][i]["p"])?;
     let before = old.map_or(usize::MAX, |(_, j)| j);
@@ -501,8 +957,8 @@ fn do_assign(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     let from = target.strip_prefix("tool:");
     let wanted = text(p, "tool", "auto");
     let library = tools(h);
-    let tool = if wanted == "auto" { None } else { Some(find_tool(&library, wanted).ok_or_else(|| format!("Werkzeug T{wanted} ist nicht in der Bibliothek"))?) };
-    let mut changed: Vec<Value> = Vec::new();
+    let tool = if wanted == "auto" { None } else { Some(find_tool(&library, wanted).ok_or_else(|| format!("T{wanted} ist nicht unter \"Meine Fräser\""))?) };
+    let (mut changed, mut lost): (Vec<Value>, Vec<String>) = (Vec::new(), Vec::new());
     for i in 0..array(&doc["setups"]).len() {
         let ops = array(&doc["setups"][i]["ops"]).to_vec();
         let whole = rows.iter().any(|r| doc["setups"][i]["id"] == **r);
@@ -515,32 +971,73 @@ fn do_assign(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         }
         let s = setup_of(h, &doc["setups"][i]["p"])?;
         for (j, o) in ops.iter().enumerate().filter(|(_, o)| hit(o)) {
-            let kind = KINDS.iter().find(|k| o["kind"] == k.0).ok_or("Unbekannte Operation")?;
+            let kind = KINDS.iter().find(|k| o["kind"] == k.0).ok_or("Unbekannter Schritt")?;
             let name = text(o, "name", "");
             // With the tools that earlier ones just got.
             let start = job::start(&s, &array(&doc["setups"][i]["ops"])[..j], o);
             let mut op = o.clone();
+            let (planned, rest) = (o["p"]["auto"] == true, o["p"]["rest"] == true);
+            let there = find_tool(&library, &o["tool"]["number"].to_string()).filter(library::is_owned);
             op["tool"] = match &tool {
                 Some(t) => t.clone(),
+                // "Teil fräsen" has chosen it with the other steps in mind.
+                None if planned && there.is_some() && (rest || o["p"]["by_hand"] != true) => there.unwrap_or_default(),
+                None if planned && (rest || o["kind"] == "drill") => stand_in(&s, o, kind.2, &library, &start).map_err(|e| format!("\"{name}\": {e}. Den Schritt löschen oder mit \"Teil fräsen\" neu planen"))?,
                 None => best_tool(&s, o, kind.2, &library, &start).map_err(|e| format!("\"{name}\": {e}"))?,
             };
-            op["p"]["tool"] = json!(wanted);
-            let path = job::plan(&s, &op, &start).map_err(|e| format!("\"{name}\" mit {}: {e}. Es wurde nichts geändert", library::title(&op["tool"])))?;
-            changed.push(json!({"operation": o["id"], "tool": path.tool.number, "warnings": path.remarks()}));
-            note(&mut op, &Ok(path));
+            op["p"]["tool"] = if planned { json!(op["tool"]["number"].to_string()) } else { json!(wanted) };
+            if planned {
+                let p = op["p"].as_object_mut().ok_or("Unbekannter Schritt")?;
+                p.remove("by_hand");
+                if tool.is_some() {
+                    p.insert("by_hand".into(), json!(true));
+                }
+            }
+            if planned && op["tool"]["number"] != o["tool"]["number"] {
+                // What the one before did and this one does not would be missing without a word.
+                let open = |t: &Value| {
+                    let mut q = op.clone();
+                    (q["tool"], q["p"]["auto"]) = (t.clone(), json!(false));
+                    job::plan(&s, &q, &start).map_or_else(|e| vec![e], |q| q.warnings)
+                };
+                let before = open(&o["tool"]);
+                if op["kind"] == "drill" && op["tool"]["diameter"].as_f64() != o["tool"]["diameter"].as_f64() {
+                    lost.push(format!("{name}: {} bohrt andere Löcher als {}. Was fehlt, zeigt \"Ansehen\"", library::title(&op["tool"]), library::title(&o["tool"])));
+                }
+                lost.extend(open(&op["tool"]).into_iter().filter(|w| !before.contains(w)).map(|w| format!("{name}: {w}")));
+            }
+            let done = job::plan(&s, &op, &start);
+            if let Err(e) = &done {
+                // With smaller cutters before it, there may be nothing left.
+                if !(planned && rest && e.contains(job::GONE)) {
+                    return Err(format!("\"{name}\" mit {}: {e}. Es wurde nichts geändert", library::title(&op["tool"])));
+                }
+            }
+            changed.push(json!({"operation": o["id"], "tool": op["tool"]["number"], "warnings": done.as_ref().map_or(vec![], Path::remarks)}));
+            note(&mut op, &done);
             doc["setups"][i]["ops"][j] = op;
         }
         if array(&doc["setups"][i]["ops"]).iter().any(|o| job::uses_stock(&s, o)) {
             recalculate(h, &mut doc, i)?;
         }
+        lost.extend(rest_done(&mut doc, i));
     }
     if changed.is_empty() {
-        return Err("Keine Operation gewählt".into());
+        return Err("Es ist kein Arbeitsschritt gewählt".into());
     }
     if !is_preview(h)? {
         store(h, &doc)?;
+        say_all(h, &lost);
     }
-    Ok(json!({"changed": changed}))
+    Ok(json!({"changed": changed, "lost": lost}))
+}
+
+/// The steps that use a tool the user has marked as not there.
+fn lent(library: &Value, ops: &[Value]) -> Option<String> {
+    let gone = |o: &&Value| o["on"] != false && find_tool(library, &o["tool"]["number"].to_string()).is_some_and(|t| !library::is_owned(&t));
+    let mut list: Vec<String> = ops.iter().filter(gone).map(|o| format!("{} mit T{}", text(o, "name", ""), o["tool"]["number"])).collect();
+    list.dedup();
+    (!list.is_empty()).then(|| format!("Nicht als vorhanden markiert: {}. Mit \"Fräser tauschen\" einen anderen wählen", list.join(", ")))
 }
 
 /// The operations that could not be calculated.
@@ -585,8 +1082,10 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
         store(h, &doc)?;
         let mut said = swapped.clone();
         if !missing.is_empty() {
-            said.push(format!("Nicht mehr in der Bibliothek, es gilt die Kopie im Entwurf: {}", missing.join(", ")));
+            said.push(format!("Nicht mehr unter \"Meine Fräser\", es gilt die Kopie im Entwurf: {}", missing.join(", ")));
         }
+        let all: Vec<Value> = array(&doc["setups"]).iter().flat_map(|s| array(&s["ops"]).to_vec()).collect();
+        said.extend(lent(&library, &all));
         said.extend(broken(&doc));
         say_all(h, &said);
         return Ok(json!({"recalculated": true, "tools": swapped, "missing_tools": missing}));
@@ -613,7 +1112,7 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
         return Ok(json!({"done": action}));
     }
     if several.len() > 1 {
-        return Err("Bitte nur eine Zeile wählen".into());
+        return Err("Bitte nur eine Zeile wählen. Ein zweiter Klick auf eine Zeile hebt ihre Auswahl auf".into());
     }
     let (i, j) = place(&doc, &id).ok_or("Diese Zeile gibt es nicht mehr")?;
     if action == "edit" {
@@ -621,15 +1120,12 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
             Some(j) => &doc["setups"][i]["ops"][j],
             None => &doc["setups"][i],
         };
-        let mut params = item["p"].clone();
+        let kind = item["kind"].as_str().unwrap_or("setup");
+        let entry = form_of(kind).to_string();
+        let stored = if entry == "setup" { settled(h, &item["p"]) } else { item["p"].clone() };
+        let mut params = form_values(&entry, kind, stored);
         params["op"] = json!(id);
         params["name"] = item["name"].clone();
-        if !params["finish"].is_null() {
-            // From the first version, where it was a switch.
-            params["work"] = json!(job::work(&params));
-            params.as_object_mut().map(|o| o.remove("finish"));
-        }
-        let entry = item["kind"].as_str().unwrap_or("setup").to_string();
         h.open_form(&entry, params)?;
         return Ok(json!({"edit": id}));
     }
@@ -659,7 +1155,7 @@ fn do_browser(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String
         "up" if at > 0 => list.swap(at, at - 1),
         "down" if at + 1 < list.len() => list.swap(at, at + 1),
         "toggle" if j.is_some() => list[at]["on"] = json!(list[at]["on"] == false),
-        "toggle" => return Err("Nur Operationen lassen sich unterdrücken".into()),
+        "toggle" => return Err("Nur Arbeitsschritte lassen sich ausschalten, kein ganzes Setup".into()),
         _ => {}
     }
     // The order and what is faced before it change what an operation starts from.
@@ -689,7 +1185,7 @@ fn keep_tools(h: &mut dyn Host, list: &mut Value) -> Result<(), String> {
     let long = list.to_string().len();
     // One that an earlier version let grow longer may at least become shorter.
     if long + OTHER_SETTINGS > SETTINGS && long >= before {
-        return Err("Die Bibliothek ist voll (Platz für etwa 100 Werkzeuge). Es wurde nichts geändert".into());
+        return Err("Die Liste ist voll (Platz für etwa 100 Werkzeuge). Es wurde nichts geändert".into());
     }
     h.keep("tools", list)
 }
@@ -699,6 +1195,16 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
     let doc = read_doc(h)?;
     match action {
         "tool-new" => h.open_form("tool", json!({"number": free_number(&doc, &list)}))?,
+        "tool-toggle" => {
+            for id in text(p, "row", "").split(',') {
+                if let Some(t) = list.as_array_mut().and_then(|l| l.iter_mut().find(|t| t["number"].to_string() == id)).and_then(Value::as_object_mut) {
+                    if t.remove("have").is_none_or(|v| v != library::NOT_OWNED) {
+                        t.insert("have".into(), json!(library::NOT_OWNED));
+                    }
+                }
+            }
+            keep_tools(h, &mut list)?;
+        }
         "catalog-open" => h.open_form("catalog", json!({}))?,
         "tool-data-open" => {
             let id = row(p)?;
@@ -708,9 +1214,11 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
             let id = row(p)?;
             let mut t = find_tool(&list, &id).ok_or("Dieses Werkzeug gibt es nicht mehr")?;
             if let Some(o) = t.as_object_mut() {
-                o.remove("presets");
+                // Neither is in the form; "tool" takes them over.
+                ["presets", "have"].iter().for_each(|k| drop(o.remove(*k)));
             }
             t["old"] = json!(id);
+            t["more"] = json!(true);
             h.open_form("tool", t)?;
         }
         "tool-delete" => {
@@ -727,6 +1235,18 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
             let before = find_tool(&list, &old);
             if let Some(o) = t.as_object_mut() {
                 o.remove("old");
+                let short = o.remove("more") == Some(json!(false));
+                // What the short form does not ask stays as it was, or is what is usual.
+                let same = before.as_ref().is_some_and(|b| b["kind"] == p["kind"] && b["diameter"].as_f64() == p["diameter"].as_f64());
+                for (k, v) in before.iter().filter(|_| short && same).flat_map(|b| b.as_object()).flatten().filter(|(k, _)| *k != "presets") {
+                    o.entry(k.clone()).or_insert(v.clone());
+                }
+                if let Some(v) = before.as_ref().map(|b| &b["have"]).filter(|v| !v.is_null()) {
+                    o.insert("have".into(), v.clone());
+                }
+                if short {
+                    library::complete(&mut t);
+                }
             }
             if let (Some(b), true) = (&before, t["presets"].is_null()) {
                 let same = b["kind"] == t["kind"] && ["diameter", "flutes"].iter().all(|k| b[*k].as_f64() == t[*k].as_f64());
@@ -734,13 +1254,13 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
             }
             let made = library::read(&t)?;
             for (k, v) in [("rpm", 18000.0), ("feed", 1000.0), ("plunge", 200.0), ("step_down", 1.0), ("step_over", 40.0)] {
-                t[k] = json!(number(p, k, v, 0.001, 100000.0)?);
+                t[k] = json!(number(&t, k, v, 0.001, 100000.0)?);
             }
             t["number"] = json!(made.number);
             t["name"] = json!(made.name);
             t["diameter"] = json!(made.diameter);
             let id = made.number.to_string();
-            let l = list.as_array_mut().ok_or("Die Werkzeugbibliothek ist beschädigt")?;
+            let l = list.as_array_mut().ok_or("Die Liste \"Meine Fräser\" ist beschädigt")?;
             if old != id && l.iter().any(|t| t["number"].to_string() == id) {
                 return Err(format!("Die Nummer T{id} ist schon vergeben"));
             }
@@ -775,7 +1295,7 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
                 }
             }
             if added == 0 {
-                return Err("Diese Werkzeuge sind schon in der Bibliothek".into());
+                return Err("Diese Werkzeuge hast du schon in der Liste".into());
             }
             keep_tools(h, &mut list)?;
         }
@@ -798,11 +1318,19 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
                 keep_tools(h, &mut list)?;
             }
         }
-        "tool-export" => h.write_tools(library::to_csv(&list).as_bytes())?,
-        "tool-import" => {
+        "tool-file" if text(p, "what", "") != LOAD => h.write_tools(library::to_csv(&list).as_bytes())?,
+        "tool-file" => {
             let data = h.read_tools().map_err(|e| format!("werkzeuge.csv ließ sich nicht aus dem Werkzeugordner lesen: {e}"))?;
             let data = String::from_utf8(data).map_err(|_| "Die Datei muss als CSV UTF-8 gespeichert sein")?;
-            let fresh = library::from_csv(&data)?;
+            let mut fresh = library::from_csv(&data)?;
+            if !data.lines().next().unwrap_or_default().contains("Vorhanden") {
+                // A list of an earlier version does not say which ones are there.
+                for t in &mut fresh {
+                    if let Some(v) = find_tool(&list, &t["number"].to_string()).map(|t| t["have"].clone()).filter(|v| !v.is_null()) {
+                        t["have"] = v;
+                    }
+                }
+            }
             // A tool with the same number is replaced, the others stay.
             if let Some(l) = list.as_array_mut() {
                 l.retain(|t| !fresh.iter().any(|f| f["number"].as_f64() == t["number"].as_f64()));
@@ -816,10 +1344,13 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
     Ok(json!({"tools": array(&list).len()}))
 }
 
+/// What "tool-file" does with werkzeuge.csv.
+const LOAD: &str = "Liste laden";
+
 /// The raw sheet in cells small enough to see what a small cutter does on a large one too.
 fn fine_stock(s: &Setup) -> sim::Stock {
     let cells = ((s.stock[2] - s.stock[0]).max(s.stock[3] - s.stock[1]) / 0.8).clamp(400.0, 1000.0) as usize;
-    sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, cells)
+    job::raw(s, cells)
 }
 
 fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
@@ -831,14 +1362,14 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         paths.push(d?);
     }
     if paths.is_empty() {
-        return Err("Das Setup hat keine aktive Operation".into());
+        return Err("Dieses Setup hat noch keinen Arbeitsschritt. \"Teil fräsen\" legt alle an".into());
     }
     let total: f64 = paths.iter().map(|q| post::minutes(&q.moves)).sum();
     // Up to a share of the running time.
     let share = number(p, "progress", 100.0, 0.0, 100.0)?;
     let mut left = total * share / 100.0;
     let whole = !is_preview(h)? && share >= 100.0;
-    let mut stock = if whole { fine_stock(&s) } else { sim::Stock::new(s.stock, 0.0, s.stock_top, s.model.bottom, 240) };
+    let mut stock = if whole { fine_stock(&s) } else { job::raw(&s, 240) };
     let (mut hits, mut tool, mut now) = (Vec::new(), None, String::new());
     for q in &paths {
         let mut n = 0;
@@ -950,11 +1481,16 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         found.push(format!("An {under:.0} mm² schneidet das Programm ins Teil, bis {most:.2} mm tief"));
     }
     if whole {
-        found.extend(review::unfinished(&s, &paths, &stock));
-        if over >= 1.0 {
-            h.say(false, &format!("Simulation: Auf dem Teil stehen noch {over:.0} mm³, zum Beispiel in Innenecken oder als Aufmaß. In der Vorschau sind sie orange"));
+        let own = library::owned(&tools(h));
+        found.extend(review::unfinished(&s, &paths, &stock, &own));
+        if let Some(t) = review::rounded(&s, &paths, &own) {
+            h.say(false, &t);
+        }
+        // Less than that is the grid's edge along the walls.
+        if over >= 100.0 {
+            h.say(found.is_empty(), &format!("Auf dem Teil stehen noch {over:.0} mm³, zum Beispiel in Innenecken oder als Aufmaß. In der Vorschau sind sie orange"));
         } else if found.is_empty() {
-            h.say(false, "Simulation: Es bleibt nichts stehen, und nichts wird zu tief gefräst");
+            h.say(true, "Das Teil wird fertig, und nichts wird zu tief gefräst");
         }
     }
     if !is_preview(h)? {
@@ -1027,12 +1563,12 @@ fn date(now: u64) -> Option<String> {
 /// The host's limit for all of a plugin's user settings together, less a little to be safe.
 const SETTINGS: usize = 65_536 - 100;
 /// What the settings other than the tools may need of it.
-const OTHER_SETTINGS: usize = Ledger::MOST + 600;
+const OTHER_SETTINGS: usize = Ledger::MOST + 1000;
 
 /// Keeps a user setting if there is room for it. The host would end the run and take everything
 /// back, the written program too, when all of them together become too long.
 fn keep_if_room(h: &mut dyn Host, key: &str, value: &Value) -> Result<bool, String> {
-    let others: usize = ["tools", "browser", "machine", "files"].iter().filter(|k| **k != key).filter_map(|k| Some(k.len() + 4 + h.load(k)?.to_string().len())).sum();
+    let others: usize = ["tools", "browser", "machine", "part", "files"].iter().filter(|k| **k != key).filter_map(|k| Some(k.len() + 4 + h.load(k)?.to_string().len())).sum();
     let fits = others + key.len() + 4 + value.to_string().len() <= SETTINGS;
     if fits {
         h.keep(key, value)?;
@@ -1125,12 +1661,17 @@ impl Ledger {
 fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     let mut doc = read_doc(h)?;
     let i = pick_setup(&doc, p)?;
+    let moved = machine_differs(h, &doc["setups"][i]["p"]);
+    if !moved.is_empty() {
+        // Told once: from now on the design has none of its own.
+        doc["setups"][i]["p"] = settled(h, &doc["setups"][i]["p"]);
+    }
     let at = doc["setups"][i].clone();
     let s = setup_of(h, &at["p"])?;
     // Planning takes nearly all of the time.
     let done = job::plan_telling(&s, array(&at["ops"]), &mut |k, name| h.progress(0.8 * k, name));
     if done.is_empty() {
-        return Err("Das Setup hat keine aktive Operation".into());
+        return Err("Dieses Setup hat noch keinen Arbeitsschritt. \"Teil fräsen\" legt alle an".into());
     }
     for (id, d) in &done {
         if let Some((_, Some(j))) = place(&doc, id) {
@@ -1140,7 +1681,7 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     let mut paths = Vec::new();
     for (id, d) in done {
         let name = place(&doc, &id).and_then(|(i, j)| Some(format!("{}. \"{}\"", j? + 1, text(&doc["setups"][i]["ops"][j?], "name", "")))).unwrap_or(id);
-        paths.push(d.map_err(|e| format!("Operation {name}: {e}. Es wurde kein G-Code geschrieben"))?);
+        paths.push(d.map_err(|e| format!("Schritt {name}: {e}. Es wurde kein Programm gespeichert"))?);
     }
     // Each operation has its own copy of its tool. One number for two tools would leave out a change.
     let library = tools(h);
@@ -1148,12 +1689,12 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         if let Some(o) = paths[..k].iter().find(|o| o.tool.number == q.tool.number && !o.tool.same_as(&q.tool)) {
             if find_tool(&library, &q.tool.number.to_string()).is_none() {
                 return Err(format!(
-                    "T{} steht in \"{}\" und \"{}\" für zwei verschiedene Werkzeuge und fehlt in der Bibliothek. Mit \"Werkzeug zuordnen\" ein anderes wählen. Es wurde kein G-Code geschrieben",
+                    "T{} steht in \"{}\" und \"{}\" für zwei verschiedene Werkzeuge und fehlt unter \"Meine Fräser\". Mit \"Fräser tauschen\" einen anderen wählen. Es wurde kein Programm gespeichert",
                     q.tool.number, o.name, q.name
                 ));
             }
             return Err(format!(
-                "T{} ist in \"{}\" und \"{}\" nicht dasselbe Werkzeug, weil es in der Bibliothek geändert wurde. Im CAM-Browser \"Neu berechnen\" drücken. Es wurde kein G-Code geschrieben",
+                "T{} ist in \"{}\" und \"{}\" nicht dasselbe Werkzeug, weil es unter \"Meine Fräser\" geändert wurde. Bei den Arbeitsschritten \"Neu berechnen\" drücken. Es wurde kein Programm gespeichert",
                 q.tool.number, o.name, q.name
             ));
         }
@@ -1161,11 +1702,15 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     h.progress(0.8, "Eilgänge und Restmaterial prüfen");
     let mut stock = fine_stock(&s);
     let mut hints = Vec::new();
+    if !moved.is_empty() {
+        hints.push(format!("Dieser Entwurf hatte eigene Werte für die Maschine ({}). Jetzt gelten die aus \"Meine Maschine\"", moved.join(", ")));
+    }
+    hints.extend(lent(&library, array(&at["ops"])));
     for (k, q) in paths.iter().enumerate() {
         let changed = k > 0 && paths[k - 1].tool.number != q.tool.number;
         if changed && s.zero[2] > s.model.bottom && !stock.offers(s.zero[2]) {
             hints.push(format!(
-                "Wechsel auf T{} vor \"{}\": Auf Höhe Z0 ist dann keine Fläche zum Antasten. Länge mit dem Längensensor messen oder im Setup den Nullpunkt Z auf die Unterseite legen",
+                "Wechsel auf T{} vor \"{}\": Auf Höhe Z0 ist dann keine Fläche zum Antasten. Länge mit dem Längensensor messen oder den Nullpunkt auf die Unterseite legen",
                 q.tool.number, q.name
             ));
         }
@@ -1176,21 +1721,21 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
                 q.tool.number, q.name, s.stock_top - s.zero[2]
             ));
         }
-        stock.cut(&q.tool, &q.moves).map_err(|e| format!("\"{}\": {e}. Es wurde kein G-Code geschrieben", q.name))?;
+        stock.cut(&q.tool, &q.moves).map_err(|e| format!("\"{}\": {e}. Es wurde kein Programm gespeichert", q.name))?;
     }
-    hints.extend(review::unfinished(&s, &paths, &stock));
+    hints.extend(review::unfinished(&s, &paths, &stock, &library::owned(&library)));
     if s.spindle[0] == 0.0 {
         let mut slow: Vec<String> = paths.iter().filter(|q| q.tool.rpm < SLOW).map(|q| format!("T{} mit {} U/min", q.tool.number, q.tool.rpm)).collect();
         slow.dedup();
         if !slow.is_empty() {
-            hints.push(format!("{}: Kann die Spindel nicht so langsam drehen, im Setup ihre kleinste Drehzahl eintragen. Drehzahl und Vorschub werden dann angepasst", slow.join(", ")));
+            hints.push(format!("{}: Kann die Spindel nicht so langsam drehen, unter \"Meine Maschine\" ihre kleinste Drehzahl eintragen. Drehzahl und Vorschub werden dann angepasst", slow.join(", ")));
         }
     }
     let wanted = text(p, "file", "");
     // Another setup's program must not be replaced unasked.
     let stem_of = |s: &Value| file_stem(text(s, "name", "Setup")).unwrap_or_default().to_lowercase();
     if wanted.trim().is_empty() && array(&doc["setups"]).iter().filter(|s| stem_of(s) == stem_of(&at)).count() > 1 {
-        return Err(format!("Mehrere Setups heißen \"{}\". Bitte einen Dateinamen eingeben. Es wurde kein G-Code geschrieben", text(&at, "name", "Setup")));
+        return Err(format!("Mehrere Setups heißen \"{}\". Bitte einen Dateinamen eingeben. Es wurde kein Programm gespeichert", text(&at, "name", "Setup")));
     }
     let design = h.run("document.inspect", json!({"timeline": false}))?;
     let design_name = text(&design, "name", "").trim().to_string();
@@ -1251,7 +1796,7 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         let of_file = written.iter().find_map(|f| Some((f.clone(), ledger.foreign(f)?)));
         // Its other files would be emptied.
         if let Some((what, whose)) = of_file.or_else(|| Some((format!("Das Programm \"{stem}\""), ledger.foreign_program(&stem)?))) {
-            return Err(format!("{what} gehört zu {whose}. Einen anderen Dateinamen eingeben oder \"Vorhandene ersetzen\" einschalten. Es wurde kein G-Code geschrieben"));
+            return Err(format!("{what} gehört zu {whose}. Einen anderen Dateinamen eingeben oder unter \"Mehr Einstellungen\" \"Vorhandene ersetzen\" einschalten. Es wurde kein Programm gespeichert"));
         }
     }
     let old = ledger.left_over(&stem, &written);
@@ -1273,21 +1818,43 @@ fn do_post(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         hints.push(format!("Von einer früheren Ausgabe übrig und jetzt leer: {}. Diese Dateien löschen", old.join(", ")));
     }
     if !ledger.keep(h, &stem, run, &written)? {
-        hints.push("Die Werkzeugbibliothek ist so voll, dass sich das Plugin die geschriebenen Dateien nicht merken kann. Einige Werkzeuge löschen".into());
+        hints.push("Die Liste \"Meine Fräser\" ist so voll, dass sich das Plugin die gespeicherten Programme nicht merken kann. Einige Werkzeuge löschen".into());
     }
     store(h, &doc)?;
     let warnings: Vec<String> = paths.iter().flat_map(|q| q.remarks().into_iter().map(|w| format!("{}: {w}", q.name)).collect::<Vec<_>>()).chain(hints).collect();
-    h.say(false, &format!("Geschrieben: {}", files.join(", ")));
-    say_all(h, &warnings);
+    let mut told = warnings.clone();
+    if h.load("machine").is_none_or(|m| m["own"] != true) {
+        let word = |v: bool, a: &'static str, b: &'static str| if v { a } else { b };
+        told.insert(0, format!("\"Meine Maschine\" ist noch nicht ausgefüllt. Das Programm hat Vorschübe in {} und wechselt mit {}", word(s.seconds, "mm/s", "mm/min"), word(s.stop, "M00", "M06")));
+    }
+    close(h, &format!("Gespeichert: {}", files.join(", ")), &told);
     let minutes: f64 = paths.iter().map(|q| post::minutes(&q.moves)).sum();
     Ok(json!({"files": files, "minutes": (minutes * 100.0).round() / 100.0, "warnings": warnings, "issues": s.model.issues}))
 }
 
+/// The settings of the machine that a setup of an earlier version has otherwise.
+fn machine_differs(h: &mut dyn Host, p: &Value) -> Vec<String> {
+    let now = with_machine(h, p);
+    let word = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
+    let same = |a: &Value, b: &Value| a == b || a.as_f64().is_some() && a.as_f64() == b.as_f64();
+    // A safe height of 0 stands for the machine's.
+    let own = |k: &str| !p[k].is_null() && !(k == "safe" && p[k].as_f64() == Some(0.0));
+    MACHINE.iter().zip(MACHINE_NAMES).filter(|(k, _)| own(k) && !same(&p[**k], &now[**k])).map(|(k, name)| format!("{name} {}", word(&p[*k]))).collect()
+}
+
 pub fn execute(h: &mut dyn Host, entry: &str, p: &Value) -> Result<Value, String> {
-    if let Some((kind, title, types)) = KINDS.iter().find(|k| k.0 == entry) {
-        return do_operation(h, kind, title, types, p);
+    if KINDS.iter().any(|k| k.0 == entry) {
+        return do_operation(h, entry, p);
     }
     match entry {
+        // A panel's button: the form.
+        "machine" | "tool-file" if !text(p, "panel", "").is_empty() => {
+            h.open_form(entry, json!({}))?;
+            Ok(json!({}))
+        }
+        "part" => do_part(h, p),
+        "finish" => do_finish(h, p),
+        "machine" => do_machine(h, p),
         "setup" => do_setup(h, p),
         "assign" => do_assign(h, p),
         "assign-open" => {
@@ -1299,9 +1866,9 @@ pub fn execute(h: &mut dyn Host, entry: &str, p: &Value) -> Result<Value, String
         }
         "simulate" => do_simulate(h, p),
         "post" => do_post(h, p),
-        "tool" | "tool-new" | "catalog-open" | "tool-data-open" | "tool-data" | "tool-export" | "tool-import" | "catalog" | "tools" => do_tools(h, entry, p),
+        "tool" | "tool-new" | "catalog-open" | "tool-data-open" | "tool-data" | "tool-file" | "catalog" | "tools" => do_tools(h, entry, p),
         // Both lists have these buttons. A tool's row is its number; other rows begin with a letter.
-        "edit" | "delete" | "copy" if text(p, "row", "").starts_with(|c: char| c.is_ascii_digit()) => do_tools(h, &format!("tool-{entry}"), p),
+        "edit" | "delete" | "copy" | "toggle" if text(p, "row", "").starts_with(|c: char| c.is_ascii_digit()) => do_tools(h, &format!("tool-{entry}"), p),
         "edit" | "delete" | "copy" | "up" | "down" | "toggle" | "recalc" => do_browser(h, entry, p),
         // Leaving the workspace, which has no entry of its own: the host allows only 32.
         "refresh" if !text(p, "workspace", "").is_empty() => {
@@ -1354,7 +1921,7 @@ fn lists(h: &mut dyn Host, entry: &str, values: &Value) -> Result<Value, String>
     if entry == "tool-data" {
         let list = tools(h);
         let all: Vec<Value> = array(&list).iter().map(|t| json!({"const": t["number"].to_string(), "title": library::title(t)})).collect();
-        let Some(first) = all.first() else { return Ok(json!({"tool": {"hint": "Die Werkzeugbibliothek ist leer"}})) };
+        let Some(first) = all.first() else { return Ok(json!({"tool": {"hint": "Unter \"Meine Fräser\" ist noch keiner"}})) };
         let id = Some(text(values, "tool", "")).filter(|t| !t.is_empty()).unwrap_or(text(first, "const", "")).to_string();
         out["tool"] = json!({"default": first["const"].clone(), "choices": all});
         if let Some(t) = find_tool(&list, &id) {
@@ -1366,7 +1933,7 @@ fn lists(h: &mut dyn Host, entry: &str, values: &Value) -> Result<Value, String>
         }
         return Ok(out);
     }
-    if entry == "setup" && text(values, "op", "").is_empty() {
+    if entry == "machine" {
         // Only what the form still takes: a reply with one wrong value is ignored whole.
         let last = h.load("machine").unwrap_or(Value::Null);
         let within = |k: &str, v: &Value| match (k, v) {
@@ -1382,7 +1949,7 @@ fn lists(h: &mut dyn Host, entry: &str, values: &Value) -> Result<Value, String>
             out[*k] = json!({"default": last[*k]});
         }
     }
-    if entry == "tool" || entry == "setup" {
+    if ["tool", "setup", "machine", "tool-file"].contains(&entry) {
         return Ok(out);
     }
     let doc = read_doc(h)?;
@@ -1392,7 +1959,7 @@ fn lists(h: &mut dyn Host, entry: &str, values: &Value) -> Result<Value, String>
         if !rows.is_empty() {
             targets.push(json!({"const": "rows", "title": format!("Auswahl in der Liste ({})", rows.split(',').count())}));
         }
-        targets.push(json!({"const": "all", "title": "Alle Operationen"}));
+        targets.push(json!({"const": "all", "title": "Alle Arbeitsschritte"}));
         let ops: Vec<&Value> = array(&doc["setups"]).iter().flat_map(|s| array(&s["ops"])).collect();
         let mut seen: Vec<&Value> = Vec::new();
         for o in &ops {
@@ -1412,34 +1979,104 @@ fn lists(h: &mut dyn Host, entry: &str, values: &Value) -> Result<Value, String>
         let list = tools(h);
         let mut fits = vec![json!({"const": "auto", "title": "Automatisch (größtes, das alles schafft)"})];
         let takes = |t: &&Value| kinds.iter().all(|k| k.contains(&text(t, "kind", "")));
-        fits.extend(array(&list).iter().filter(takes).map(|t| json!({"const": t["number"].to_string(), "title": library::title(t)})));
+        fits.extend(array(&list).iter().filter(|t| library::is_owned(t)).filter(takes).map(|t| json!({"const": t["number"].to_string(), "title": library::title(t)})));
         return Ok(json!({"which": {"default": targets[0]["const"].clone(), "choices": targets}, "tool": {"default": "auto", "choices": fits}}));
+    }
+    if entry == "part" {
+        return part_lists(h, &doc, values);
     }
     if let Some((_, _, types)) = KINDS.iter().find(|k| k.0 == entry) {
         let mut list = tools(h);
         let old = place(&doc, text(values, "op", "")).and_then(|(i, j)| j.map(|j| doc["setups"][i]["ops"][j]["tool"].clone()));
-        if let (Some(old), Some(l)) = (old, list.as_array_mut()) {
+        if let (Some(old), Some(l)) = (old.clone(), list.as_array_mut()) {
             if !l.iter().any(|t| t["number"] == old["number"]) {
                 l.push(old);
             }
         }
-        let fits: Vec<Value> = array(&list).iter().filter(|t| types.contains(&text(t, "kind", ""))).map(|t| json!({"const": t["number"].to_string(), "title": library::title(t)})).collect();
+        let now = old.as_ref().map(|t| t["number"].clone());
+        let fits: Vec<Value> = array(&list).iter().filter(|t| types.contains(&text(t, "kind", "")) && (library::is_owned(t) || now.as_ref() == Some(&t["number"]))).map(|t| json!({"const": t["number"].to_string(), "title": library::title(t)})).collect();
         if fits.is_empty() {
-            return Ok(json!({"tool": {"hint": "In der Werkzeugbibliothek fehlt ein passendes Werkzeug"}}));
+            return Ok(json!({"tool": {"hint": format!("Dafür fehlt dir ein {}. Unter \"Meine Fräser\" anlegen oder als vorhanden markieren", types.join(" oder "))}}));
         }
         let mut all = vec![json!({"const": "auto", "title": "Automatisch (größtes, das alles schafft)"})];
         all.extend(fits);
-        out["tool"] = json!({"default": all[1]["const"].clone(), "choices": all});
+        out["tool"] = json!({"default": "auto", "choices": all});
     }
     if KINDS.iter().any(|k| k.0 == entry) || entry == "simulate" || entry == "post" {
         let list: Vec<Value> = array(&doc["setups"]).iter().map(|s| json!({"const": s["id"], "title": s["name"]})).collect();
         out["setup"] = match list.last() {
             Some(last) => json!({"default": last["const"].clone(), "choices": list}),
-            None => json!({"hint": "Zuerst ein Setup anlegen"}),
+            None => json!({"hint": "Zuerst \"Teil fräsen\" drücken"}),
         };
+        // Nothing to choose.
         if !text(values, "op", "").is_empty() {
             out["setup"] = json!({"visible": false});
+        } else if array(&doc["setups"]).len() == 1 {
+            out["setup"]["visible"] = json!(false);
         }
     }
+    Ok(out)
+}
+
+/// The form of "Teil fräsen": the answers of last time, and the cutters there are.
+fn part_lists(h: &mut dyn Host, doc: &Value, values: &Value) -> Result<Value, String> {
+    let mut out = json!({});
+    let mut last = h.load("part").unwrap_or(Value::Null);
+    let setups = array(&doc["setups"]);
+    // One that "Teil fräsen" has made is made anew; what somebody set up by hand stays.
+    let usual = setups.last().filter(|s| s["p"]["made_by"] == "part").map_or("new", |s| text(s, "id", "new")).to_string();
+    let chosen = Some(text(values, "setup", "")).filter(|t| !t.is_empty()).unwrap_or(&usual);
+    let again = setups.iter().find(|s| s["id"] == chosen);
+    let mut plan = "Neu planen ersetzt alle Schritte dieses Setups".to_string();
+    if let Some(s) = again {
+        let p = &s["p"];
+        for (k, other) in [("material", json!("Werte des Werkzeugs")), ("stock_side", json!(5)), ("stock_top", json!(0)), ("side", json!("+Z"))] {
+            last[k] = if p[k].is_null() { other } else { p[k].clone() };
+        }
+        if let Some(n) = tabs_of(s) {
+            last["tabs"] = json!(n);
+        }
+        match origin_of(p) {
+            Some(o) => last["origin"] = json!(o),
+            None => {
+                out["origin"] = json!({"visible": false});
+                plan = format!("{plan}. Sein Nullpunkt bleibt: {}, {}", text(p, "zero", ORIGINS[0].1), text(p, "zero_z", ORIGINS[0].2));
+            }
+        }
+        if !array(&p["parts"]).is_empty() {
+            out["parts"] = json!({"hint": "Leer: dieselben wie bisher"});
+        }
+    } else if !setups.is_empty() {
+        // The sheet was faced for the one before, as when the part is turned over.
+        last["stock_top"] = json!(0);
+    }
+    let within = |k: &str, v: &Value| match k {
+        "material" => v.as_str().is_some_and(|m| library::is_material(m) || m == "Werte des Werkzeugs"),
+        "stock_side" => v.as_f64().is_some_and(|v| (0.0..=500.0).contains(&v)),
+        "stock_top" => v.as_f64().is_some_and(|v| (0.0..=200.0).contains(&v)),
+        "origin" => ORIGINS.iter().any(|o| v == o.0),
+        "tabs" => v.as_u64().is_some_and(|v| v <= 50),
+        "side" => ["+Z", "-Z", "+X", "-X", "+Y", "-Y"].iter().any(|s| v == s),
+        _ => false,
+    };
+    for k in ["material", "stock_side", "stock_top", "origin", "tabs", "side"] {
+        if within(k, &last[k]) && out[k].is_null() {
+            out[k] = json!({"default": last[k]});
+        }
+    }
+    let own = library::owned(&tools(h));
+    let mills = auto::mills(&own);
+    let mut all = vec![json!({"const": "auto", "title": "Automatisch aus \"Meine Fräser\""})];
+    all.extend(mills.iter().map(|t| json!({"const": t["number"].to_string(), "title": format!("Nur {}", library::title(t))})));
+    let hint = if mills.is_empty() {
+        "Es fehlt ein Schaftfräser. Unter \"Meine Fräser\" einen anlegen oder als vorhanden markieren".into()
+    } else {
+        let names = own.iter().map(|t| text(t, "name", "?")).collect::<Vec<_>>().join(", ");
+        format!("Vorhanden: {}. Was du nicht hast, unter \"Meine Fräser\" abwählen", crate::clipped(&names, 800))
+    };
+    out["tool"] = json!({"default": "auto", "choices": all, "hint": hint});
+    let mut list: Vec<Value> = setups.iter().rev().map(|s| json!({"const": s["id"], "title": format!("\"{}\" neu planen", text(s, "name", "Setup"))})).collect();
+    list.push(json!({"const": "new", "title": "Neues Setup, das bisherige bleibt"}));
+    out["setup"] = json!({"default": usual, "choices": list, "visible": !setups.is_empty(), "hint": plan});
     Ok(out)
 }

@@ -37,7 +37,7 @@ fn sections_have_the_material_on_their_left() {
 #[test]
 fn the_automatic_choice_takes_the_largest_tool_that_does_everything() {
     let mut h = open("plate");
-    assert!(h.refuse("pocket", json!({})).contains("Setup"));
+    assert!(h.refuse("pocket", json!({})).contains("Teil fräsen"));
     h.go("setup", json!({}));
     // D8 fits the pocket but not the D7 hole; D6 does it all.
     h.go("pocket", json!({"tool": "auto"}));
@@ -48,7 +48,7 @@ fn the_automatic_choice_takes_the_largest_tool_that_does_everything() {
     h.go("drill", json!({"tool": "auto"}));
     assert_eq!(h.tool_of(2), 9);
     let why = h.refuse("chamfer", json!({"tool": "auto"}));
-    assert!(why.contains("Kein Werkzeug"), "{why}");
+    assert!(why.contains("Keiner deiner Fräser passt"), "{why}");
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn tools_are_assigned_to_paths_all_or_none() {
     let offered: Vec<&str> = form["tool"]["choices"].as_array().unwrap().iter().map(|c| c["const"].as_str().unwrap()).collect();
     assert_eq!(offered, ["auto", "1", "2", "3"]);
     h.go("tools", json!({}));
-    assert_eq!(h.cells["tools/tools/0/used"], "2D-Tasche");
+    assert_eq!(h.cells["tools/tools/0/used"], "Tasche fräsen");
     // The panel's button carries its rows into the form.
     h.go("assign-open", json!({"row": "o2,o3", "panel": "browser"}));
     assert_eq!(h.forms, [("assign".to_string(), json!({"rows": "o2,o3", "which": "rows"}))]);
@@ -169,7 +169,7 @@ fn the_program_uses_only_what_estlcam_reads() {
     assert_eq!(tools.len(), 3, "{tools:?}");
     assert!(text.ends_with("M05\r\n"));
     let page = &h.files["Täst (1).html"];
-    assert!(page.contains("Einrichteblatt Täst (1)") && page.contains("T9") && page.contains("Planfräsen"));
+    assert!(page.contains("Einrichteblatt Täst (1)") && page.contains("T9") && page.contains("Oberfläche fräsen"));
     // One file per tool: a tool change starts each.
     h.go("post", json!({"file": "k", "split": "Je Werkzeug eine Datei"}));
     for f in ["k_1_T1.nc", "k_2_T9.nc", "k_3_T1.nc"] {
@@ -416,10 +416,10 @@ fn the_library_is_edited() {
     let t = h.user["tools"].as_array().unwrap().iter().find(|t| t["number"] == 40).unwrap();
     assert!(t["presets"]["Messing"].is_array(), "the materials' data stay");
     assert!(h.refuse("tool", json!({"number": 2, "kind": "Bohrer", "diameter": 3, "flute_length": 10, "reach": 20})).contains("vergeben"));
-    h.go("tool-export", json!({}));
+    h.go("tool-file", json!({"what": "Liste speichern"}));
     let count = h.user["tools"].as_array().unwrap().len();
     h.go("delete", json!({"row": "40"}));
-    h.go("tool-import", json!({}));
+    h.go("tool-file", json!({"what": "Liste laden"}));
     assert_eq!(h.user["tools"].as_array().unwrap().len(), count);
 }
 
@@ -896,9 +896,9 @@ fn another_size_gets_its_own_material_data() {
 fn a_csv_without_lengths_is_refused() {
     let mut h = open("plate");
     h.csv = "Nummer;Name;Typ;Durchmesser\r\n2;Neu;Schaftfräser;3\r\n".into();
-    h.refuse("tool-import", json!({}));
+    h.refuse("tool-file", json!({"what": "Liste laden"}));
     h.csv = format!("{CSV_HEAD}\r\n2;Neu;Schaftfräser;3;;3;;18000;400\r\n").into();
-    assert!(h.refuse("tool-import", json!({})).starts_with("Zeile 2:"));
+    assert!(h.refuse("tool-file", json!({"what": "Liste laden"})).starts_with("Zeile 2:"));
 }
 
 #[test]
@@ -983,7 +983,7 @@ fn a_copy_is_calculated() {
     h.go("adaptive2d", json!({"tool": "1"}));
     h.go("copy", json!({"row": "o2"}));
     assert!(row_info(&h, "o3").contains("kein Material mehr"), "{}", h.rows);
-    assert!(h.refuse("post", json!({"file": "x"})).contains("2D-Adaptiv Kopie"));
+    assert!(h.refuse("post", json!({"file": "x"})).contains("Tasche fräsen Kopie"));
 }
 
 #[test]
@@ -1041,7 +1041,7 @@ fn a_rapid_move_needs_room_for_the_whole_cutter() {
     h.go("contour", json!({"tool": "1", "picks": [{"type": "face", "point": [43.5, 72, 10]}]}));
     // The counterbore is only drilled in its middle: the contour below it starts at the top.
     h.go("post", json!({"file": "a"}));
-    let text = h.files["a.nc"].split("(2D-Kontur)").nth(1).unwrap().to_string();
+    let text = h.files["a.nc"].split("(Ausschneiden)").nth(1).unwrap().to_string();
     assert!(text.lines().filter(|l| l.starts_with("G00")).all(|l| !l.contains("Z-")), "{text}");
 }
 
@@ -1131,7 +1131,7 @@ fn a_changed_tool_that_left_the_library_has_a_way_out() {
     h.go("delete", json!({"row": "1"}));
     h.go("recalc", json!({}));
     let why = h.refuse("post", json!({"file": "a"}));
-    assert!(why.contains("zuordnen") && !why.contains("Neu berechnen"), "{why}");
+    assert!(why.contains("tauschen") && !why.contains("Neu berechnen"), "{why}");
     h.go("assign", json!({"which": "tool:1", "tool": "3"}));
     h.go("post", json!({"file": "a"}));
 }

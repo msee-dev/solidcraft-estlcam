@@ -103,6 +103,7 @@ CORNERS = {
     step: boxes(10, 10, 50, 50) + boxes(60, 10, 72, 50),
 }
 
+GENTLE = "Schonend (adaptiv)"
 MILL = {"tool": "1", "step_down": 3}
 SMALL = {"tool": "20", "step_down": 1.5}
 LONG = {"number": 20, "name": "Schaft 3 lang", "kind": "Schaftfräser", "diameter": 3, "flute_length": 20, "shank": 3, "reach": 25}
@@ -114,21 +115,21 @@ WALL = [{"type": "face", "point": [15, 37, 15]}, {"type": "face", "point": [115,
 
 # name, design, setup, operations, size, part, loose pieces (x, y, radius), smallest cutter
 jobs = [
-    ("plate D6", "plate", {}, [("pocket", MILL), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
-    ("plate finished", "plate", {"stock_top": 1.5}, [("face", MILL), ("pocket", {**MILL, "work": "Schruppen und schlichten"}), ("contour", {**CUTOUT, "work": "Schruppen und schlichten", "picks": BIG_WALL}), ("contour", {**CUTOUT, "work": "Schruppen und schlichten"})], (120, 80, 18), plate, SLUG, 6),
-    ("plate D3 conventional", "plate", {}, [("pocket", {**SMALL, "direction": "Gegenlauf"}), ("contour", {**SMALL, "tabs": 0, "direction": "Gegenlauf", "picks": BIG_WALL}), ("contour", {**SMALL, "tabs": 0, "direction": "Gegenlauf"})], (120, 80, 18), plate, SLUG, 3),
-    ("plate drilled", "plate", {}, [("drill", {"tool": "9"}), ("pocket", {**MILL, "picks": WALL}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
-    ("plate centre", "plate", {"zero": "Modell Mitte", "zero_z": "Unterseite"}, [("pocket", MILL), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
-    ("plate roughed and finished", "plate", {}, [("rough", {**MILL, "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {**MILL, "tool": "1"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
-    ("plate adaptive", "plate", {}, [("adaptive2d", {"tool": "1"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
-    ("plate rest", "plate", {}, [("adaptive3d", {"tool": "3", "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {"tool": "1", "rest": True}), ("contour", {**CUTOUT, "rest": True, "picks": BIG_WALL}), ("contour", {**CUTOUT, "rest": True})], (120, 80, 18), plate, SLUG, 6),
-    ("plate two cutters", "plate", {"stock_top": 1.5, "change": "M00", "change_z": 30}, [("face", {"tool": "3"}), ("pocket", MILL), ("drill", {"tool": "9"}), ("contour", {**CUTOUT, "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate D6", "plate", {}, [("pocket", MILL), ("contour", {**CUTOUT, "what": "Ausgewählte Konturen", "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate finished", "plate", {"stock_top": 1.5}, [("face", MILL), ("pocket", {**MILL, "work": "Schruppen und schlichten"}), ("contour", {**CUTOUT, "work": "Schruppen und schlichten", "what": "Ausgewählte Konturen", "picks": BIG_WALL}), ("contour", {**CUTOUT, "work": "Schruppen und schlichten"})], (120, 80, 18), plate, SLUG, 6),
+    ("plate D3 conventional", "plate", {}, [("pocket", {**SMALL, "direction": "Gegenlauf"}), ("contour", {**SMALL, "tabs": 0, "direction": "Gegenlauf", "what": "Ausgewählte Konturen", "picks": BIG_WALL}), ("contour", {**SMALL, "tabs": 0, "direction": "Gegenlauf"})], (120, 80, 18), plate, SLUG, 3),
+    ("plate drilled", "plate", {}, [("drill", {"tool": "9"}), ("pocket", {**MILL, "picks": WALL}), ("contour", {**CUTOUT, "what": "Ausgewählte Konturen", "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate centre", "plate", {"zero": "Modell Mitte", "zero_z": "Unterseite"}, [("pocket", MILL), ("contour", {**CUTOUT, "what": "Ausgewählte Konturen", "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate roughed and finished", "plate", {}, [("rough", {**MILL, "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {**MILL, "tool": "1"}), ("contour", {**CUTOUT, "what": "Ausgewählte Konturen", "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate adaptive", "plate", {}, [("pocket", {"way": GENTLE, "tool": "1"}), ("contour", {**CUTOUT, "what": "Ausgewählte Konturen", "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
+    ("plate rest", "plate", {}, [("rough", {"way": GENTLE, "tool": "3", "wall_stock": 0.3, "floor_stock": 0}), ("pocket", {"tool": "1", "rest": True}), ("contour", {**CUTOUT, "rest": True, "what": "Ausgewählte Konturen", "picks": BIG_WALL}), ("contour", {**CUTOUT, "rest": True})], (120, 80, 18), plate, SLUG, 6),
+    ("plate two cutters", "plate", {"stock_top": 1.5, "change": "M00", "change_z": 30}, [("face", {"tool": "3"}), ("pocket", MILL), ("drill", {"tool": "9"}), ("contour", {**CUTOUT, "what": "Ausgewählte Konturen", "picks": BIG_WALL}), ("contour", CUTOUT)], (120, 80, 18), plate, SLUG, 6),
     ("upright +X", "upright", {"side": "+X"}, [("pocket", SMALL), ("contour", {**SMALL, "tabs": 0})], (60, 40, 10), upright, [], 3),
     ("channel finished", "keyhole", {}, [("pocket", {**MILL, "work": "Schruppen und schlichten"}), ("contour", {**CUTOUT, "lead_in": "Gerade", "lead_out": "Bogen", "overlap": 2})], (100, 60, 20), keyhole, [], 6),
     ("step upright entry", "step", {"feed_unit": "mm/s"}, [("pocket", {**MILL, "entry": "Senkrecht", "lead_in": "Bogen"}), ("contour", {**CUTOUT, "entry": "Senkrecht"})], (80, 60, 20), step, [], 6),
     ("step two cutters", "step", {}, [("pocket", {"tool": "3", "work": "Nur schruppen"}), ("pocket", {**MILL, "work": "Nur schlichten", "finish_passes": 2}), ("contour", CUTOUT)], (80, 60, 20), step, [], 6),
     ("corners freed", "corners", {"out1": "Beim Fräsen"}, [("pocket", {**MILL, **RELIEF, "work": "Schruppen und schlichten"}), ("contour", {**CUTOUT, **RELIEF, "out2": "An"})], (140, 90, 12), corners, [], 6),
-    ("corners freed adaptive", "corners", {"out2": "Beim Fräsen"}, [("adaptive2d", {"tool": "20", **RELIEF, "out2": "Aus"}), ("contour", {**SMALL, **RELIEF, "tabs": 0, "work": "Schruppen und schlichten"})], (140, 90, 12), corners, [], 3),
+    ("corners freed adaptive", "corners", {"out2": "Beim Fräsen"}, [("pocket", {"way": GENTLE, "tool": "20", **RELIEF, "out2": "Aus"}), ("contour", {**SMALL, **RELIEF, "tabs": 0, "work": "Schruppen und schlichten"})], (140, 90, 12), corners, [], 3),
     ("two parts", "two", {}, [("pocket", MILL), ("contour", CUTOUT)], (100, 30, 12), two, [], 6),
 ]
 
@@ -160,9 +161,11 @@ def measure(job):
         run("plugin.install", {"path": zipped, "approval": seen["approval"], "archive": seen["archive"], "approve": {"folders": folders, "fuel": FUEL}})
         work = folder / "work.sc"
         shutil.copy(package / f"tests/{design}.sc", work)
-        wcs = {"zero": "Modell links vorne", "zero_z": "Modell Oberseite", **setup}
-        for entry, params in [("tool", LONG), ("setup", wcs), *operations, ("post", {"file": "t"})]:
-            args = {"path": str(folder / "plugins/estlcam-cam"), "entry": entry, "approval": seen["approval"], "params": params}
+        own = {k: v for k, v in setup.items() if k in ("feed_unit", "change", "change_z", "out1", "out2")}
+        wcs = {"zero": "Modell links vorne", "zero_z": "Modell Oberseite", **{k: v for k, v in setup.items() if k not in own}}
+        # Without "more" the app leaves out what the forms have folded away.
+        for entry, params in [("tool", LONG), ("machine", own), ("setup", wcs), *operations, ("post", {"file": "t"})]:
+            args = {"path": str(folder / "plugins/estlcam-cam"), "entry": entry, "approval": seen["approval"], "params": params if entry == "machine" else {**params, "more": True}}
             answer = run("plugin.run", args, "--in", work, "--save", work)
             done, usage = answer["result"], answer["usage"]
             if usage["running_ms"] > 10_000 or usage["fuel_consumed"] > 5e10:

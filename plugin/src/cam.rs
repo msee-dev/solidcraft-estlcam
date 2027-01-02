@@ -447,6 +447,40 @@ fn unreached(shape: &Shape<f64>, keep: f64, r: f64) -> (f64, f64) {
     (whole, whole - area(&offsets(&offsets(shape, keep + r), -r)) - corners)
 }
 
+/// How well a round cutter gets into a feature: what it leaves in its narrow places, and in how many
+/// sharp inner corners it leaves its own roundness, both in mm². `None` where it does not fit at all.
+pub struct Reach {
+    pub left: f64,
+    pub corners: usize,
+}
+
+pub fn reach(f: &Feature, diameter: f64) -> Option<Reach> {
+    let r = diameter / 2.0 - FIT;
+    let sharp = |l: &Loop| (0..l.0.len()).filter(|&i| turn(l, i) > 0.35).count();
+    if matches!(f.kind, Kind::Outline | Kind::Island) {
+        let line = f.contour.to_pline();
+        let around = line.parallel_offset(-r);
+        let back: f64 = around.iter().filter(|p| p.area() > 0.0).flat_map(|p| p.parallel_offset(r)).map(|p: Polyline<f64>| p.area()).sum();
+        let inward = f.contour.reversed();
+        let left = back - f.contour.area() - corner_rest(&inward, r);
+        return Some(Reach { left: if left > (f.contour.area() * 0.0005).max(0.5) { left } else { 0.0 }, corners: sharp(&inward) });
+    }
+    let mut borders = vec![run_out(&f.contour, &f.open, diameter / 2.0 + 0.5)?];
+    borders.extend(f.islands.iter().map(Loop::reversed));
+    let shape = Shape::from_plines(borders.iter().map(Loop::to_pline));
+    let inner = offsets(&shape, r);
+    if loops(&inner).is_empty() {
+        return None;
+    }
+    // Where a wall meets an open side there is no corner.
+    let n = f.contour.0.len();
+    let is_open = |i: usize| f.open.get(i % n).copied().unwrap_or(false);
+    let walls = (0..n).filter(|&i| !is_open(i) && !is_open(i + 1) && turn(&f.contour, i) > 0.35).count();
+    let whole = area(&shape);
+    let left = whole - area(&offsets(&inner, -r)) - borders.iter().map(|b| corner_rest(b, r)).sum::<f64>();
+    Some(Reach { left: if left > (whole * 0.002).max(0.5) { left } else { 0.0 }, corners: walls + borders[1..].iter().map(sharp).sum::<usize>() })
+}
+
 /// The contour with its open stretches moved out by `by`, so the cutter clears the edge.
 fn run_out(contour: &Loop, open: &[bool], by: f64) -> Option<Loop> {
     if !open.contains(&true) {
@@ -1551,9 +1585,9 @@ pub fn chamfer(out: &mut Out, f: &Chamfer, below: f64) -> Result<(), String> {
 }
 
 /// Roughs in level steps around the part's cross-sections, from `from` down to `to`.
-pub fn rough(out: &mut Out, body: &Body, border: &Loop, around: bool, from: f64, to: f64, floors: &[f64]) -> Result<Vec<String>, String> {
+pub fn rough(out: &mut Out, body: &Body, border: &Loop, beyond: Option<f64>, from: f64, to: f64, floors: &[f64]) -> Result<Vec<String>, String> {
     let c = out.c;
-    let border = if around { run_out(border, &vec![true; border.0.len()], c.tool.diameter / 2.0 + 0.5).ok_or("Rohteil nicht lesbar")? } else { border.clone() };
+    let border = if let Some(by) = beyond { run_out(border, &vec![true; border.0.len()], by).ok_or("Rohteil nicht lesbar")? } else { border.clone() };
     // Stop at every flat floor, so each is cut to its height.
     let mut stops: Vec<f64> = floors.iter().map(|f| f + c.floor_stock).filter(|f| *f < from - 1e-3 && *f > to + 1e-3).collect();
     stops.push(to);

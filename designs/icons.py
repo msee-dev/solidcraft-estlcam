@@ -140,13 +140,24 @@ def curve(f, a, b, n=60):
     return [f(a + (b - a) * i / n) for i in range(n + 1)]
 
 
-def spiral(z, turns, r):
-    """Clearing from the middle outwards, as adaptive clearing starts from its helix."""
-    return curve(lambda t: (r * t * math.cos(2 * math.pi * turns * t + 0.8), r * t * math.sin(2 * math.pi * turns * t + 0.8), z), 0.06, 1, 80)
+def recess(i, a, z, low, top=A2):
+    """An open box in a level face, seen from above: its two far walls and its floor."""
+    i.draw(path([i.at(-a, -a, z), i.at(a, -a, z), i.at(a, a, z), i.at(-a, a, z)]), top, INK)
+    i.draw(path([i.at(-a, -a, z), i.at(a, -a, z), i.at(a, -a + low, z), i.at(-a + low, -a + low, z)]), A1, INK)
+    i.draw(path([i.at(-a, -a, z), i.at(-a, a, z), i.at(-a + low, a, z), i.at(-a + low, -a + low, z)]), A3, INK)
 
+
+# The whole part at once: a step, a pocket, and the cutter over it.
+i = Icon("Teil fräsen", scale=1.2)
+i.block(-13, -13, 0, 13, 13, 4, top=P2)
+i.block(-10, -10, 4, 10, 10, 10, top=A1, left=A2, right=A3)
+recess(i, 6, 10, 4)
+c = i.at(1, 1, 7)
+i.mill(c[0], c[1], c[1] - 31, 6)
+i.save("part")
 
 # Setup: the stock with the three axes of its zero.
-i = Icon("Setup")
+i = Icon("Rohteil und Nullpunkt")
 i.block(-12, -12, 0, 12, 12, 5)
 zero = i.at(0, 0, 5)
 for end in ((18, 0, 5), (0, 18, 5), (0, 0, 24)):
@@ -154,29 +165,20 @@ for end in ((18, 0, 5), (0, 18, 5), (0, 0, 24)):
 i.save("setup")
 
 # Facing: a wide cutter on the top face.
-i = Icon("Planfräsen")
+i = Icon("Oberfläche fräsen")
 i.block(-12, -12, 0, 12, 12, 5, top=A1)
 c = i.at(0, 0, 5)
 i.mill(32, c[1] + 4, c[1] - 27, 15, "face", 12)
 i.save("face")
 
 # Pocket: a recess with a blue floor.
-i = Icon("2D-Tasche")
+i = Icon("Tasche fräsen")
 i.block(-12, -12, 0, 12, 12, 13)
-a, z, low = 7.8, 13, 6
-i.draw(path([i.at(-a, -a, z), i.at(a, -a, z), i.at(a, a, z), i.at(-a, a, z)]), A2, INK)
-i.draw(path([i.at(-a, -a, z), i.at(a, -a, z), i.at(a, -a + low, z), i.at(-a + low, -a + low, z)]), A1, INK)
-i.draw(path([i.at(-a, -a, z), i.at(-a, a, z), i.at(-a + low, a, z), i.at(-a + low, -a + low, z)]), A3, INK)
+recess(i, 7.8, 13, 6)
 i.save("pocket")
 
-# Adaptive clearing: the spiral on a flat part.
-i = Icon("2D-Adaptiv")
-i.block(-12, -12, 0, 12, 12, 5)
-i.way(spiral(5, 1.4, 9.5), True)
-i.save("adaptive2d")
-
 # Contour: the path around the part.
-i = Icon("2D-Kontur", scale=1.15)
+i = Icon("Ausschneiden", scale=1.15)
 r = 13
 i.way([(-r, r, 0), (-r, -r, 0), (r, -r, 0)])
 i.block(-7.5, -7.5, 0, 7.5, 7.5, 13)
@@ -185,7 +187,7 @@ i.arrow(i.at(r, r, 0), i.at(-4, r, 0), 10)
 i.save("contour")
 
 # Chamfer: the edges around the top face.
-i = Icon("2D-Fase")
+i = Icon("Kante anfasen")
 b, t, z0, z1 = 12, 6.5, 9, 14.5
 i.face([(-b, b, 0), (b, b, 0), (b, b, z0), (-b, b, z0)], P2)
 i.face([(b, -b, 0), (b, b, 0), (b, b, z0), (b, -b, z0)], P3)
@@ -197,7 +199,7 @@ i.face([(-t, -t, z1), (t, -t, z1), (t, t, z1), (-t, t, z1)], P1)
 i.save("chamfer")
 
 # Drilling: a twist drill over its hole.
-i = Icon("Bohren")
+i = Icon("Löcher bohren")
 i.block(-12, -12, 0, 12, 12, 5)
 c = i.at(0, 0, 5)
 i.draw(ellipse(c[0], c[1], 11, 6.35), A3, INK)
@@ -205,20 +207,13 @@ i.mill(32, c[1] + 2, c[1] - 32, 6, "drill", 25)
 i.save("drill")
 
 # Roughing: steps of equal height.
-i = Icon("3D-Schruppen")
+i = Icon("Form grob fräsen")
 for k, half in enumerate((12, 8, 4)):
     i.block(-half, -half, 7 * k, half, half, 7 * k + 7, top=A2)
 i.save("rough")
 
-# Adaptive clearing in 3D: the spiral on a step.
-i = Icon("3D-Adaptiv")
-i.block(-12, -12, 0, 12, 12, 5, top=A2)
-i.block(-9.3, -9.3, 5, 9.3, 9.3, 15)
-i.way(spiral(15, 1.15, 7), True)
-i.save("adaptive3d")
-
 # Parallel finishing: lines side by side over a curved face.
-i = Icon("3D-Parallel")
+i = Icon("Form fein fräsen")
 arch = lambda y, a=0.0, b=math.pi: curve(lambda t: (-12 * math.cos(t), y, 5 + 12 * math.sin(t)), a, b, 12)
 SEEN = math.pi / 4  # further back the face turns away
 front, over, back = arch(12), arch(12, SEEN), arch(-12, SEEN)
@@ -230,8 +225,27 @@ for y in (-6.5, 0.5, 7.5):
     i.way(arch(y, SEEN + 0.25, math.pi - 0.05), True)
 i.save("parallel")
 
+# What is left: a thin cutter in the corner of a pocket.
+i = Icon("Reste fräsen")
+i.block(-12, -12, 0, 12, 12, 8)
+recess(i, 9, 8, 3, top=P1)
+i.face([(-1, 9, 8), (9, 9, 8), (9, -1, 8)], A2)
+c = i.at(5.5, 5.5, 8)
+i.mill(c[0], c[1], c[1] - 36, 4.5)
+i.save("finish")
+
+# The machine: a table under a gantry with the spindle.
+i = Icon("Meine Maschine")
+i.draw(path([(5, 46), (59, 46), (59, 58), (5, 58)]), P2, INK)
+for x in (9, 47):
+    i.draw(path([(x, 14), (x + 8, 14), (x + 8, 46), (x, 46)]), P3, INK)
+i.draw(path([(5, 6), (59, 6), (59, 18), (5, 18)]), P1, INK)
+i.draw(path([(23, 11), (41, 11), (41, 29), (23, 29)]), A2, INK)
+i.draw(path([(29, 29), (35, 29), (35, 38), (32, 41), (29, 38)]), A1, INK)
+i.save("machine")
+
 # Simulation: a cutter in the stock, and play.
-i = Icon("Simulation", scale=1.05, x=26)
+i = Icon("Ansehen", scale=1.05, x=26)
 i.block(-12, -12, 0, 12, 12, 6, top=A1)
 c = i.at(0, 0, 6)
 i.mill(c[0] - 3, c[1] + 2, c[1] - 30, 6.5)
@@ -241,7 +255,7 @@ i.draw(play, A2, INK)
 i.save("simulate")
 
 # Post processor: a program that goes out to the machine.
-i = Icon("Postprozessor")
+i = Icon("Programm speichern")
 i.draw(path([(9, 5), (32, 5), (44, 17), (44, 59), (9, 59)]), P1, INK)
 i.draw(path([(32, 5), (32, 17), (44, 17)]), P2, INK)
 for y, x in ((25, 35), (35, 24), (45, 24)):
@@ -251,14 +265,14 @@ i.draw(path([(31, 35), (45, 35), (45, 28), (59, 40), (45, 52), (45, 45), (31, 45
 i.save("post")
 
 # Assigning: another cutter for a path.
-i = Icon("Werkzeug zuordnen")
+i = Icon("Fräser tauschen")
 i.mill(16, 59, 5, 9)
 i.arrow((33, 22), (60, 22), 10)
 i.arrow((58, 42), (31, 42), 10)
 i.save("assign")
 
 # The library: cutters side by side.
-i = Icon("Werkzeugbibliothek")
+i = Icon("Meine Fräser")
 i.mill(11.5, 59, 5, 7)
 i.mill(32, 59, 5, 7, "ball")
 i.mill(52.5, 59, 5, 7, "engraver", 24)
@@ -272,10 +286,10 @@ i.mill(38, 51, 13, 6.5)
 i.save("catalog")
 
 # A tool, a new one, and its cutting data.
-i = Icon("Werkzeug")
+i = Icon("Fräser")
 i.mill(32, 59, 5, 10)
 i.save("tool")
-i = Icon("Neues Werkzeug")
+i = Icon("Neuer Fräser")
 i.mill(20, 59, 5, 10)
 i.draw(ellipse(40, 45, 14, 14), GAP, GAP, 2.4)
 i.draw(ellipse(40, 45, 14, 14), A3)

@@ -15,8 +15,8 @@ strong { font-weight: 600 }
 #cover h1 { font-size: 40pt; line-height: 1.08; font-weight: 700; margin: 0; letter-spacing: -.02em; color: #fff }
 #cover .sub { font-size: 12.5pt; color: #c7d4e2; margin: 6mm 0 0 }
 #cover img.model { position: absolute; left: 14mm; top: 103mm; width: 182mm }
-#cover .icons { position: absolute; left: 22mm; right: 22mm; bottom: 17mm; display: flex; justify-content: space-between }
-#cover .icons div { width: 20mm; text-align: center; font-size: 7.6pt; line-height: 1.25; color: var(--soft) }
+#cover .icons { position: absolute; left: 22mm; right: 22mm; bottom: 17mm; display: flex; gap: 14mm }
+#cover .icons div { width: 24mm; text-align: center; font-size: 7.6pt; line-height: 1.25; color: var(--soft) }
 #cover .icons img { width: 12mm; display: block; margin: 0 auto 1.4mm }
 
 #contents { page: contents }
@@ -43,7 +43,6 @@ figure img { max-width: 100%; max-height: 70mm; display: block; margin: 0 auto }
 figcaption { font-size: 8.2pt; line-height: 1.4; color: var(--soft); margin-top: 2mm; hyphens: manual }
 figure.window { padding: 0; background: none } figure.window img { width: 100%; max-height: none; border: .3mm solid var(--line); border-radius: 2mm }
 figure.dialog img { border-radius: 2.4mm; border: .3mm solid #cfd8e1; max-height: none }
-figure.sheet img { border: .3mm solid var(--line); max-height: 112mm }
 .side { display: grid; grid-template-columns: minmax(0, 1fr) var(--w, 74mm); gap: 6mm; align-items: start; margin-bottom: 3mm }
 .side > figure { margin: 0 } .side > div > :first-child { margin-top: 0 }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; margin: 3mm 0 5mm; break-inside: avoid }
