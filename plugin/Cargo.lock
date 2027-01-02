@@ -59,6 +59,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "earcut"
+version = "0.4.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eeedff622a1014acd2094dd0f58bedf1b9ca88ecac19f268bcfac61ee51eaecb"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -285,9 +294,10 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "solidcraft-cnc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cavalier_contours",
+ "earcut",
  "serde_json",
  "wit-bindgen",
 ]

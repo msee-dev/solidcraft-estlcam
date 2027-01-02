@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 
 /// Most movements in one file: the app writes at most 1 MiB, a movement takes up to 50 bytes.
 const MAX_MOVES: usize = 20_000;
+/// The cells along the longer side of the sheet in a preview.
+const PICTURE: usize = 480;
 /// Most path bars drawn for one operation.
 const MAX_BARS: usize = 10_000;
 
@@ -594,7 +596,7 @@ fn do_part(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     })?;
     let minutes: f64 = plan.paths.iter().map(|q| post::minutes(&q.moves)).sum();
     let preview = is_preview(h)?;
-    let mut stock = if preview { job::raw(&s, 240) } else { fine_stock(&s) };
+    let mut stock = if preview { job::raw(&s, PICTURE) } else { fine_stock(&s) };
     for q in &plan.paths {
         stock.cut(&q.tool, &q.moves).map_err(|e| format!("{}: {e}", q.name))?;
     }
@@ -1371,7 +1373,7 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     let share = number(p, "progress", 100.0, 0.0, 100.0)?;
     let mut left = total * share / 100.0;
     let whole = !is_preview(h)? && share >= 100.0;
-    let mut stock = if whole { fine_stock(&s) } else { job::raw(&s, 240) };
+    let mut stock = if whole { fine_stock(&s) } else { job::raw(&s, PICTURE) };
     let (mut hits, mut tool, mut now) = (Vec::new(), None, String::new());
     let mut cuts: Vec<(&Tool, &[Move])> = Vec::new();
     for q in &paths {

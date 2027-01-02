@@ -591,7 +591,8 @@ fn a_curved_part_can_be_simulated() {
     h.preview = true;
     h.go("simulate", json!({}));
     assert_eq!(h.drawn.len(), 3, "the workpiece, what stands on it, and the tool");
-    assert!(h.drawn[0]["positions"].as_array().unwrap().len() > 30_000, "still a fine picture");
+    let places: std::collections::BTreeSet<String> = h.drawn[0]["positions"].as_array().unwrap().chunks(3).map(|p| format!("{p:?}")).collect();
+    assert!(places.len() > 6_000, "still a fine picture: {}", places.len());
 }
 
 /// Where the front left corner of the plate's lower side is. It is 120 x 80 x 18 with round corners.

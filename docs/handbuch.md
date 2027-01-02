@@ -1,6 +1,6 @@
 ---
 title: "CNC für SolidCraft"
-subtitle: "Handbuch zu Version 0.1.0, für Estlcam 13"
+subtitle: "Handbuch zu Version 0.1.1, für Estlcam 13"
 lang: de
 ---
 
@@ -20,7 +20,7 @@ Davor hakst du einmal unter **Meine Fräser** ab, was du hast, und füllst **Mei
 
 ## 1 Installieren
 
-1. SolidCraft ab Version 0.78 öffnen und unter **Plugins** die Datei `solidcraft-cnc-0.1.0.zip` installieren.
+1. SolidCraft ab Version 0.78 öffnen und unter **Plugins** die Datei `solidcraft-cnc-0.1.1.zip` installieren.
 2. Bei der Freigabe zwei Ordner wählen: `gcode` für die Programme und `werkzeuge` für die Fräserliste als CSV-Datei.
 3. Der Freigabe für mehr Rechenaufwand zustimmen, ohne sie startet das Plugin nicht.
 4. SolidCraft neu starten und oben links den Arbeitsbereich **Fertigen** wählen.

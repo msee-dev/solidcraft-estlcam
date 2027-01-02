@@ -24,6 +24,18 @@ impl Mesh {
         self.triangles.extend([[n, n + 3, n + 1], [n + 1, n + 3, n + 2]]);
         self.plain.extend([[n, n + 1], [n + 1, n + 2], [n + 2, n + 3], [n + 3, n]]);
     }
+    /// Whether it is small enough for one call to the host: about what the numbers take as text.
+    fn fits(&self) -> bool {
+        self.points.len() * 24 + self.triangles.len() * 21 + self.plain.len() * 14 < 950_000
+    }
+    /// Adds a sheet without lines along its edges.
+    fn add_closed(&mut self, stock: &Stock) {
+        let m = crate::smooth::mesh(stock, "", false).unwrap_or_else(|| stock.mesh(""));
+        let n = self.points.len() as u32;
+        self.points.extend(m.points);
+        self.triangles.extend(m.triangles.iter().map(|t| t.map(|k| k + n)));
+        self.plain.extend(m.plain.iter().map(|e| e.map(|k| k + n)));
+    }
     fn quad(&mut self, q: [[f64; 3]; 4]) {
         let n = self.points.len() as u32;
         self.points.extend(q);
@@ -241,9 +253,8 @@ impl Stock {
     pub fn picture(&self, name: &str) -> Mesh {
         let mut stock = self.rounded();
         loop {
-            let m = stock.mesh(name);
-            // About what the numbers take as text.
-            if m.points.len() * 24 + m.triangles.len() * 21 + m.plain.len() * 14 < 950_000 {
+            let m = crate::smooth::mesh(&stock, name, true).unwrap_or_else(|| stock.mesh(name));
+            if m.fits() {
                 return m;
             }
             stock = stock.coarser(1.25);
@@ -280,31 +291,20 @@ impl Stock {
         }
         let lower = Stock { heights: self.heights.iter().zip(&hollow).map(|(h, o)| o.map_or(*h, |o| o.0.min(*h))).collect(), ..*self };
         let mut out = vec![lower.picture(name)];
-        // Blocks over the hollow, each as large as their heights are the same.
+        // What hangs over the hollow, by its upper side: a sheet upside down.
         let mut lids = Mesh { name: format!("{name} oben"), color: out[0].color, ..Mesh::default() };
-        let block = |k: usize| hollow[k].map(|o| (o.1, self.heights[k]));
-        let mut done = vec![false; hollow.len()];
-        for k in 0..hollow.len() {
-            let Some((lo, hi)) = block(k).filter(|_| !done[k]) else { continue };
-            let (i, j) = (k % self.nx, k / self.nx);
-            let free = |done: &[bool], i: usize, j: usize| !done[j * self.nx + i] && block(j * self.nx + i) == Some((lo, hi));
-            let i1 = (i..self.nx).find(|i| !free(&done, *i, j)).unwrap_or(self.nx);
-            let j1 = (j..self.ny).find(|j| !(i..i1).all(|i| free(&done, i, *j))).unwrap_or(self.ny);
-            for row in j..j1 {
-                done[row * self.nx + i..row * self.nx + i1].fill(true);
-            }
-            let at = |k: usize, i: usize| self.origin[k] + i as f64 * self.cell;
-            let (a, b, c, d) = (at(0, i), at(0, i1), at(1, j), at(1, j1));
-            for q in [
-                [[a, c, hi], [b, c, hi], [b, d, hi], [a, d, hi]], [[a, c, lo], [a, d, lo], [b, d, lo], [b, c, lo]],
-                [[a, c, lo], [b, c, lo], [b, c, hi], [a, c, hi]], [[b, d, lo], [a, d, lo], [a, d, hi], [b, d, hi]],
-                [[b, c, lo], [b, d, lo], [b, d, hi], [b, c, hi]], [[a, d, lo], [a, c, lo], [a, c, hi], [a, d, hi]],
-            ] {
-                lids.clean_quad(q);
-            }
+        let mut tops: Vec<f64> = self.heights.iter().zip(&hollow).filter(|c| c.1.is_some()).map(|c| *c.0).collect();
+        tops.sort_by(f64::total_cmp);
+        tops.dedup();
+        for top in tops {
+            let heights = self.heights.iter().zip(&hollow).map(|(h, o)| o.filter(|_| *h == top).map_or(0.0, |o| top - o.1)).collect();
+            let first = (lids.points.len(), lids.triangles.len());
+            lids.add_closed(&Stock { heights, bottom: 0.0, ..*self });
+            lids.points[first.0..].iter_mut().for_each(|p| p[2] = top - p[2]);
+            lids.triangles[first.1..].iter_mut().for_each(|t| t.swap(1, 2));
         }
         // As much as fits into one call to the host; a very fine hollow is left closed.
-        if lids.points.len() * 24 + lids.triangles.len() * 21 + lids.plain.len() * 14 < 950_000 { out.push(lids) } else { out[0] = self.picture(name) }
+        if lids.fits() { out.push(lids) } else { out[0] = self.picture(name) }
         out
     }
 
@@ -313,12 +313,16 @@ impl Stock {
         let mut stock = Stock { heights: heights.iter().map(|h| h.unwrap_or(f64::MIN)).collect(), ..*self }.rounded();
         loop {
             let mut m = Mesh { name: name.into(), color, ..Mesh::default() };
-            for ([a, c, b, d], z) in stock.level_areas() {
+            let mut levels: Vec<f64> = stock.heights.iter().copied().filter(|h| *h > stock.bottom).collect();
+            levels.sort_by(f64::total_cmp);
+            levels.dedup();
+            for z in levels {
                 // Just off the surface, or the two would flicker.
-                let z = z + 0.06;
-                m.clean_quad([[a, c, z], [b, c, z], [b, d, z], [a, d, z]]);
+                let (low, high) = (z + 0.03, z + 0.06);
+                let heights = stock.heights.iter().map(|h| if *h == z { high } else { low }).collect();
+                m.add_closed(&Stock { heights, bottom: low, ..stock });
             }
-            if m.points.len() * 24 + m.triangles.len() * 21 + m.plain.len() * 14 < 950_000 {
+            if m.fits() {
                 return m;
             }
             stock = stock.coarser(1.25);
