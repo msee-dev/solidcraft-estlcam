@@ -1,6 +1,6 @@
 {
  "id": "estlcam-cam",
- "name": "Estlcam CAM",
+ "name": "CNC für SolidCraft",
  "version": "0.1.0",
  "description": "CNC-Fräsen mit Estlcam: Teil fräsen, ansehen, Programm speichern. Mit einem Knopf oder Schritt für Schritt.",
  "min_host_version": "0.78.0",

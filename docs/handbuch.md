@@ -1,5 +1,5 @@
 ---
-title: "Estlcam CAM für SolidCraft"
+title: "CNC für SolidCraft"
 subtitle: "Handbuch zu Version 0.1.0, für Estlcam 13"
 lang: de
 ---

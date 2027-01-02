@@ -62,4 +62,4 @@ jobs:
 
           **Schnittwerte sind gerechnete Startwerte.** Jedes neue Programm in Estlcam ansehen und einmal in der Luft fahren.
           EOF
-          gh release create "$TAG" "estlcam-cam-${TAG#v}.zip" --verify-tag --title "Estlcam CAM ${TAG#v}" --notes-file notes.md
+          gh release create "$TAG" "estlcam-cam-${TAG#v}.zip" --verify-tag --title "CNC für SolidCraft ${TAG#v}" --notes-file notes.md

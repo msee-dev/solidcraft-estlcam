@@ -426,7 +426,7 @@ for hook in entries[-2:]:
 
 manifest = {
     "id": "estlcam-cam",
-    "name": "Estlcam CAM",
+    "name": "CNC für SolidCraft",
     "version": version,
     "description": "CNC-Fräsen mit Estlcam: Teil fräsen, ansehen, Programm speichern. Mit einem Knopf oder Schritt für Schritt.",
     "min_host_version": "0.78.0",

@@ -1,4 +1,4 @@
-# Estlcam CAM für SolidCraft
+# CNC für SolidCraft
 
 Macht aus einem SolidCraft-Modell mit drei Knöpfen ein fertiges Programm für Estlcam.
 
