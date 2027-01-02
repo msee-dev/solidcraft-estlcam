@@ -98,6 +98,8 @@ Zeile. So gibst du auch einem einzelnen Teil eine eigene Sicherheitshöhe: das S
 
 | Knopf | Wirkung |
 | --- | --- |
+| Bearbeiten | Öffnet den Dialog mit den gespeicherten Werten |
+| Löschen, Duplizieren | Entfernt oder kopiert einen Schritt oder ein ganzes Setup |
 | Ein / Aus | Lässt einen Schritt weg, ohne ihn zu löschen |
 | Hoch, Runter | Ändert die Reihenfolge |
 | Fräser tauschen | Gibt einem oder mehreren Schritten einen anderen Fräser. Passt er bei einem nicht, bleibt alles, wie es war |
@@ -300,10 +302,10 @@ Im Reiter **Profi** legst du jeden Schritt selbst an oder änderst, was **Teil f
 
 ![Der Reiter Profi](bilder/gui-profi.png)
 
-### 6.1 Die Schritte
+### 6.1 Überblick
 
-Wer alles selbst einstellt, beginnt mit **Rohteil und Nullpunkt**. Der Knopf legt immer ein neues Setup an. Jeder Dialog zeigt zuerst nur das Nötigste. **Mehr Einstellungen** öffnet den Rest;
-ohne den Haken gelten die Vorgaben.
+So gehst du vor: **Rohteil und Nullpunkt** anlegen, dann die Schritte in der Reihenfolge, in der gefräst wird. Meist ist das Oberfläche, grobe Form, feine
+Form, Taschen, Löcher, Fasen und zuletzt Ausschneiden. Danach **Ansehen** und **Programm speichern** wie in Kapitel 2.
 
 | | Schritt | Wofür | Fräser | Ohne Auswahl |
 | --- | --- | --- | --- | --- |
@@ -315,17 +317,76 @@ ohne den Haken gelten die Vorgaben.
 | <img src="../package/estlcam-cam/icons/rough.svg" width="24" alt=""> | Form grob fräsen | Räumt um freie Formen in Stufen | Schaft-, Torusfräser | das ganze Rohteil |
 | <img src="../package/estlcam-cam/icons/parallel.svg" width="24" alt=""> | Form fein fräsen | Geneigte und gewölbte Flächen in parallelen Bahnen | Kugel-, Torusfräser | alle geneigten Flächen |
 
+### 6.2 Was alle Schritte gemeinsam haben
+
+Jeder Dialog zeigt zuerst nur das Nötigste. **Mehr Einstellungen** öffnet den Rest; ohne den Haken gelten die Vorgaben.
+
 ![Dialog eines Schritts](bilder/gui-operation.png)
 
 - **Fräser**: **Automatisch** nimmt den größten deiner Fräser, der nichts stehen lässt und nirgends anstößt.
-- **Schnittwerte**: 0 heißt „Wert des Fräsers für das Material“. Eine eigene Zahl geht vor.
-- **Flächen und Kanten** klickst du im Modell an.
+- **Flächen und Kanten** klickst du im Modell an. Ohne Auswahl nimmt der Schritt alles, was zu ihm passt.
+- **Setup**: wozu der Schritt gehört, wenn es mehrere gibt.
 - In der Vorschau ist **blau** Schnitt, **rot** Eintauchen und **gelb** Eilgang. Beim Bearbeiten ist sie zunächst aus: Haken bei **Vorschau** setzen.
-- **Form fein fräsen** fährt sofort auf die fertige Fläche. Deshalb zuerst **Form grob fräsen**. Ein kleinerer Bahnabstand macht die Fläche glatter.
 
-### 6.2 Schonend räumen
+Diese Felder unter **Mehr Einstellungen** kommen in mehreren Dialogen vor:
 
-**Tasche fräsen** und **Form grob fräsen** kennen unter **Räumen** zwei Arten. **Normal** räumt in versetzten Bahnen. **Schonend (adaptiv)** schält das
+| Feld | Bedeutung |
+| --- | --- |
+| Name | Eigener Name in der Liste. Leer: wie der Knopf |
+| Drehzahl, Vorschub, Eintauchvorschub | Drehzahl in U/min, Vorschübe in mm/min. 0: Wert des Fräsers für das Material. Eine eigene Zahl geht vor |
+| Zustellung | Größte Tiefe je Durchgang. 0: Wert des Fräsers |
+| Bahnabstand | Abstand der Bahnen in Prozent des Durchmessers. 0: Wert des Fräsers |
+| Fräsrichtung | **Gleichlauf** oder **Gegenlauf**, für eine rechtsdrehende Spindel |
+| Nur, was noch steht | Fährt nur, wo frühere Schritte etwas übrig gelassen haben, siehe 6.11 |
+| Aufmaß Wand, Aufmaß Boden | Bleibt für einen späteren Schritt stehen |
+| Durchfrästiefe | So weit geht es unter das Teil, voreingestellt 0,2 mm |
+| Eintauchen: Art | **Rampe** taucht schräg ein, in Taschen als Helix. **Senkrecht** nur mit Fräsern, die über die Mitte schneiden |
+| Rampenwinkel | Voreingestellt 3°. Flacher schont den Fräser |
+| Ausgang 1, 2 | **An** oder **Aus** nur für diesen Schritt, sonst wie bei **Meine Maschine** |
+
+Ist ein Loch kaum breiter als der Fräser, fehlt der Platz für eine Rampe. Er taucht dort senkrecht ein.
+
+### 6.3 Rohteil und Nullpunkt
+
+Legt ein neues Setup an: was gefräst wird, wie groß das Rohteil ist und wo der Nullpunkt liegt. Ein vorhandenes änderst du mit **Bearbeiten** in der Liste.
+
+![Durchsichtiges Rohteil und Nullpunkt: X rot, Y grün, Z blau](bilder/setup.png)
+
+| Feld | Bedeutung |
+| --- | --- |
+| Material | Wählt die Schnittwerte der Fräser |
+| Rand ringsum | So weit geht das Rohteil auf jeder Seite über das Teil hinaus, voreingestellt 5 mm |
+| Oben abtragen | Um so viel ist das Rohteil dicker als das Teil. Bei mehr als 0 brauchst du **Oberfläche fräsen** |
+| Nullpunkt XY | Rohteil links vorne, Modell links vorne, Modell Mitte oder Modellursprung |
+| Nullpunkt Z | Rohteil Oberseite, Modell Oberseite oder Unterseite |
+
+Unter **Mehr Einstellungen**:
+
+| Feld | Bedeutung |
+| --- | --- |
+| Oben ist | Richtung im Modell, die zur Spindel zeigt. Für die Unterseite meist **-Z** |
+| Körper | Welche Körper gefräst werden. Leer: alle sichtbaren. Sie müssen gleich dick sein und auf einer Höhe liegen |
+| Name | Auch Vorgabe für den Dateinamen |
+| Sicherheitshöhe | Nur für dieses Teil, etwa über hohen Spannmitteln. 0: wie unter **Meine Maschine** |
+
+### 6.4 Oberfläche fräsen
+
+Nimmt ab, was unter **Oben abtragen** steht, und schafft eine ebene Fläche. Steht dort 0, gibt es nichts zu tun, und die Meldung sagt das.
+Mit **Aufmaß Boden** bleibt etwas über der Oberseite stehen.
+
+![Oberfläche fräsen](bilder/planen.png)
+
+### 6.5 Tasche fräsen
+
+Räumt Taschen, Stufen und kleine Durchbrüche. Inseln bleiben stehen. Seiten, die zum Rand offen sind, überfährt der Fräser.
+
+| Feld | Bedeutung |
+| --- | --- |
+| Taschen | Böden, Wände oder Kanten anklicken. Leer: alle Taschen und kleinen Durchbrüche |
+| Räumen: Art | **Normal** oder **Schonend (adaptiv)**, siehe unten |
+| Schnittbreite | Nur bei Schonend: höchstens so viel Prozent des Durchmessers |
+
+**Normal** räumt in versetzten Bahnen. **Schonend (adaptiv)** schält das
 Material in schmalen, dafür tiefen Schnitten; der Fräser läuft nie lange im Vollen.
 
 | Normal | Schonend (adaptiv) |
@@ -335,19 +396,117 @@ Material in schmalen, dafür tiefen Schnitten; der Fräser läuft nie lange im V
 Die **Schnittbreite** ist mit 15 % des Durchmessers voreingestellt. Zittert oder klingt es angestrengt, zuerst die Zustellung verkleinern, dann die
 Schnittbreite. Beim Anschnitt und in engen Ecken ist die Last kurz höher, dort sinkt der Vorschub.
 
-### 6.3 Reste und Haltestege
+Ohne eigene Zustellung fräst Schonend dreimal so tief wie Normal, höchstens aber die Schneidenlänge. Es taucht immer mit einer Helix ein.
 
-**Nur, was noch steht** lässt einen kleineren Fräser nur dort fahren, wo ein größerer nicht hinkam. Ändert sich ein früherer Schritt, werden die
-späteren neu berechnet.
+Dazu kommen Schlichten (6.13, nur bei Normal), Versatz (6.14), An- und Abfahrt (6.15) und freigefräste Innenecken (6.16).
 
-![Der 6-mm-Fräser fährt nur noch die zwei Löcher, in die der 8-mm-Fräser nicht passte](bilder/rest.png)
+### 6.6 Ausschneiden
 
-**Haltestege** verteilt das Plugin gleichmäßig. Unter **Mehr Einstellungen** kannst du stattdessen **Stellen** im Modell anklicken. Ohne Stege liegt das
-Teil nach dem letzten Durchgang lose, ebenso das Innere eines Ausschnitts.
+Fährt an Wänden entlang: erst die Ausschnitte, zuletzt die Außenkontur.
 
 ![Ausschneiden mit Haltestegen](bilder/kontur.png)
 
-### 6.4 Schruppen und Schlichten
+| Feld | Bedeutung |
+| --- | --- |
+| Was | **Alles**, **Nur außen**, **Nur Ausschnitte** oder **Ausgewählte Konturen** |
+| Konturen | Bei **Ausgewählte Konturen**: Wände oder untere Kanten anklicken |
+| Haltestege | Anzahl je Kontur, gleichmäßig verteilt. 0: keine |
+| Steghöhe | Ab der Unterseite des Teils, voreingestellt 2 mm |
+| Stellen | Punkte, Kanten oder Wände anklicken, wo Stege stehen sollen. An dieser Kontur gilt die Anzahl dann nicht |
+| Stegbreite | Voreingestellt 6 mm |
+
+Hinter jedem Steg geht der Fräser auf einer Rampe wieder hinunter. Ohne Stege liegt das Teil nach dem letzten Durchgang lose, ebenso das Innere eines
+Ausschnitts. Dann muss beides anders gehalten werden.
+
+Schlichten, Versatz, An- und Abfahrt und Innenecken beschreiben 6.13 bis 6.16.
+
+### 6.7 Kante anfasen
+
+Fräst Fasen und Senkungen, die im Modell vorhanden sind. Der Winkel des Fräsers muss passen: für 45° ein V-Fräser mit 90°.
+
+![Kante anfasen](bilder/fase.png)
+
+| Feld | Bedeutung |
+| --- | --- |
+| Kanten | Fasenflächen oder ihre Kanten anklicken. Leer: alle Fasen und Senkungen mit passendem Winkel |
+| Spitzenüberstand | So weit läuft die Spitze unter der Fase, voreingestellt 0,5 mm. Die Spitze selbst schneidet schlecht |
+
+### 6.8 Löcher bohren
+
+Bohrt alle Löcher mit dem Durchmesser des Bohrers. Löcher ohne passenden Bohrer fräsen **Tasche fräsen** oder **Ausschneiden** mit einem dünneren Schaftfräser.
+
+![Löcher bohren, Modell durchsichtig](bilder/bohren.png)
+
+| Feld | Bedeutung |
+| --- | --- |
+| Löcher | Lochwände oder Kanten anklicken. Leer: alle mit passendem Durchmesser |
+| Art | **Bohren**, oder **Zentrieren**: bohrt nur an, mit Zentrierbohrer oder V-Fräser |
+| Spanbruchtiefe | Nach dieser Tiefe fährt der Bohrer zum Entspanen auf, voreingestellt 5 mm |
+| Durchbohrtiefe | Unter das Teil, die Bohrerspitze kommt dazu |
+| Zentriertiefe | Beim Zentrieren: Tiefe unter der Oberseite, voreingestellt 1 mm |
+
+### 6.9 Form grob fräsen
+
+Räumt rings um und über freien Formen in Stufen bis zur tiefsten Tasche oder Schräge und lässt ein Aufmaß für das feine Fräsen stehen. Was darunter
+bleibt, nimmt **Ausschneiden**.
+
+| Normal | Schonend (adaptiv) |
+| --- | --- |
+| ![Normal](bilder/schruppen.png) | ![Schonend](bilder/adaptiv3d.png) |
+| Gleichmäßige Ebenen, wenige Bahnen, an Ecken oft im Vollen | Tiefe, schmale Schnitte, danach Stufen an Schrägen von unten nach oben |
+
+| Feld | Bedeutung |
+| --- | --- |
+| Bereich | **Ganzes Rohteil** räumt auch rings um das Teil, **Nur über dem Modell** nicht |
+| Räumen: Art, Schnittbreite | Wie bei **Tasche fräsen**, siehe 6.5 |
+| Feine Zustellung | Nur bei Schonend: Höhe der Stufen an Schrägen. Kleinere Stufen lassen weniger für das feine Fräsen übrig |
+| Unterkante verschieben | Endet höher (positiv) oder tiefer (negativ) als die tiefste Tasche oder Schräge |
+| Aufmaß Wand, Aufmaß Boden | Voreingestellt 0,5 mm seitlich und 0,3 mm nach oben |
+
+### 6.10 Form fein fräsen
+
+Fräst geneigte und gewölbte Flächen mit Kugel- oder Torusfräser in parallelen Bahnen fertig.
+
+![Form fein fräsen](bilder/parallel.png)
+
+| Feld | Bedeutung |
+| --- | --- |
+| Bereich | **Geneigte Flächen** oder **Ganzes Modell** |
+| Bahnabstand | Kleiner macht die Fläche glatter und dauert länger. 10 bis 15 % sind ein guter Anfang |
+| Bahnwinkel | Richtung der Bahnen gegen die X-Achse |
+| Aufmaß | Bleibt nach oben stehen |
+
+An steilen Flächen quer zur Bahn bleiben höhere Rillen. Dort hilft ein kleinerer Bahnabstand oder ein anderer Bahnwinkel.
+
+> **Zuerst grob fräsen.** Dieser Schritt fährt sofort auf die fertige Fläche, ohne Stufen. Steht dort noch viel Material, nennt das Plugin die Tiefe.
+> Ist sie größer als die Schneidenlänge, lehnt es den Schritt ab. Dasselbe gilt für **Kante anfasen**, wenn über der Fase noch Material steht.
+
+### 6.11 Reste fräsen
+
+Ein großer Fräser ist schnell, kommt aber nicht überall hin. Der Knopf **Reste fräsen** sucht, was nach allen Schritten noch steht, und ergänzt
+Schritte mit kleineren deiner Fräser an der richtigen Stelle. Steht nichts mehr, macht er runde Innenecken mit einem dünneren Fräser enger.
+
+Von Hand geht es so: einen zweiten Schritt mit dem kleinen Fräser anlegen und **Nur, was noch steht** einschalten. Den Haken gibt es bei Tasche fräsen,
+Ausschneiden, Form grob fräsen und Form fein fräsen. **Schonend** rechnet immer so.
+
+![Der 6-mm-Fräser fährt nur noch die zwei Löcher, in die der 8-mm-Fräser nicht passte](bilder/rest.png)
+
+Ändert sich ein früherer Schritt, werden die späteren neu berechnet.
+
+### 6.12 Fräser tauschen
+
+Gibt mehreren Schritten auf einmal einen anderen Fräser.
+
+| Feld | Bedeutung |
+| --- | --- |
+| Schritte | Die Auswahl in der Liste, alle, ein einzelner, oder überall dort, wo ein bestimmter Fräser verwendet wird |
+| Neuer Fräser | Einer aus **Meine Fräser**, oder **Automatisch**: je Schritt der größte, der nichts stehen lässt |
+
+Passt der neue bei einem Schritt nicht, bleibt alles, wie es war, und die Meldung nennt den Grund. Lässt er mehr stehen als der alte, sagt sie das auch.
+
+Der Entwurf behält eine Kopie jedes verwendeten Fräsers. Änderungen unter **Meine Fräser** kommen erst mit **Neu berechnen** an.
+
+### 6.13 Schruppen und Schlichten
 
 **Tasche fräsen** und **Ausschneiden** haben das Feld **Bearbeitung**:
 
@@ -368,13 +527,13 @@ Teil nach dem letzten Durchgang lose, ebenso das Innere eines Ausschnitts.
 Wo der Schruppgang nicht hinkam, etwa in einem engen Kanal, schlichtet der Fräser in Stufen der normalen Zustellung,
 dort nie schneller als mit dem normalen Vorschub.
 
-### 6.5 Versatz für Passungen
+### 6.14 Versatz für Passungen
 
 **Manueller Versatz** verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein. Damit wird eine Passung lockerer oder fester, ohne das
 Modell zu ändern. Beispiel: −0,1 mm an einem runden Ausschnitt macht ihn im Durchmesser 0,2 mm größer. Ins Teil hinein sind höchstens 80 % des
 Fräserradius erlaubt; die Kollisionsprüfung rechnet den Versatz ein.
 
-### 6.6 An- und Abfahrt
+### 6.15 An- und Abfahrt
 
 ![Ausschneiden mit gewähltem Startpunkt, Anfahrt im Bogen, Abfahrt in einer Geraden und zwei Stegen an angeklickten Stellen](bilder/anfahrt.png)
 
@@ -389,12 +548,13 @@ Anfahrt und Abfahrt werden getrennt gewählt:
 | Keine | Direkt auf der Bahn |
 
 - **Startpunkt** (nur Ausschneiden): Punkt, Kante oder Wand anklicken, wo die Bahn beginnt. Leer: Mitte der längsten Seite.
+- **Automatischer Radius**: Größe des Bogens bei **Automatisch**, voreingestellt 1 mm. Wo kein Platz ist, wird er kleiner.
 - **Überlappung**: So weit läuft die Bahn über ihren Anfang hinaus. Das glättet die Stelle, an der sie beginnt.
 - Liegt der Startpunkt an einem Haltesteg, beginnt die Bahn daneben.
 - Eine Anfahrt bis 0,3 mm Länge ist zu kurz für eine Rampe. Sie entfällt, und der Fräser taucht entlang der Wand ein.
 - Reicht der Platz nicht oder steht dort noch Material, wird der Bogen kleiner. Ein Schlichtgang taucht nur dort ein, wo schon geschruppt ist.
 
-### 6.7 Innenecken freifräsen
+### 6.16 Innenecken freifräsen
 
 Ein runder Fräser lässt in jeder Innenecke eine Rundung stehen. Ein scharfkantiges Gegenstück, etwa ein Zapfen oder eine Zinke, passt dann nicht
 hinein. Beim Freifräsen fährt der Fräser an der Ecke schräg weiter, bis er ihre Spitze erreicht, und wieder zurück.
@@ -417,13 +577,35 @@ hinein. Beim Freifräsen fährt der Fräser an der Ecke schräg weiter, bis er i
 - Tiefe Ecken fräst er in Stufen der normalen Zustellung, auch wenn die Wand in einem Zug geschlichtet wird.
 - Ein Haltesteg in der Ecke bleibt stehen. Mit **Nur schruppen** bleiben die Ecken für das Schlichten.
 
+### 6.17 Fräser anlegen
+
+**Aus dem Katalog** übernimmt gängige Größen, einzeln oder alle eines Typs. **Neuer Fräser** öffnet ein leeres Formular:
+
+| Feld | Bedeutung |
+| --- | --- |
+| Nummer | T-Nummer im Programm, wie an der Maschine |
+| Typ | Schaftfräser, Torusfräser, Kugelfräser, V-Fräser, Gravierstichel, Planfräser, Bohrer oder Zentrierbohrer |
+| Durchmesser | Größter Durchmesser der Schneide |
+| Eckenradius | Nur Torusfräser |
+| Spitzenwinkel, Spitzenbreite | Nur V-Fräser, Gravierstichel und Zentrierbohrer. Der Winkel ist der ganze, nicht der halbe |
+| Schneiden | Anzahl |
+| Schneidenlänge, Schaftdurchmesser, Ausspannlänge | Siehe Bild in Kapitel 3. Davon hängt ab, wie tief der Fräser kommt |
+| Schnittwerte ohne Materialwahl | Gelten, wenn im Setup kein Material gewählt ist |
+| Hersteller, Artikelnummer, Bemerkung | Freier Text für dich |
+
+**Materialwerte** unter **Meine Fräser** speichert je Fräser und Material eigene Werte für Drehzahl, Vorschub, Eintauchvorschub, Zustellung und
+Bahnabstand.
+
+**Fräserliste als CSV-Datei** schreibt `werkzeuge.csv` in den Ordner `werkzeuge` oder liest sie ein. Beim Laden ersetzt sie Fräser mit gleicher Nummer, die
+anderen bleiben.
+
 ## 7 Meldungen und Abhilfe
 
 Die meisten Meldungen nennen die Lösung gleich mit. Diese brauchen mehr Erklärung:
 
 | Meldung | Abhilfe |
 | --- | --- |
-| Innenecken bleiben rund … | Ein runder Fräser kann keine scharfe Ecke. **Reste fräsen** macht sie enger. Muss ein kantiges Gegenstück hinein, die Ecken freifräsen, siehe 6.7 |
+| Innenecken bleiben rund … | Ein runder Fräser kann keine scharfe Ecke. **Reste fräsen** macht sie enger. Muss ein kantiges Gegenstück hinein, die Ecken freifräsen, siehe 6.16 |
 | Nicht fertig gefräst: … | Dort passt keiner deiner Fräser. Den genannten anlegen und **Reste fräsen** drücken |
 | … ist zu kurz, nötig sind … mm | Nennt die Meldung die Ausspannung: weiter ausspannen und die **Ausspannlänge** anpassen. Nennt sie die Schneide, hilft nur ein Fräser mit längerer Schneide |
 | Kollisionsprüfung: … streift der Schaft | Der Schaft ist dicker als die Schneide. Fräser mit längerer Schneide wählen |

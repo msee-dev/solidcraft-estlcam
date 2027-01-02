@@ -15,7 +15,8 @@
   // Chapters: each starts a page, but the short ones follow the one before.
   const follows = ['Grenzen'], icon = {
     'Teil fräsen': 'part', 'Ansehen': 'simulate', 'Programm speichern': 'post', 'Meine Fräser': 'tools', 'Meine Maschine': 'machine',
-    'Schonend räumen': 'pocket', 'Reste und Haltestege': 'contour' };
+    'Rohteil und Nullpunkt': 'setup', 'Oberfläche fräsen': 'face', 'Tasche fräsen': 'pocket', 'Ausschneiden': 'contour', 'Kante anfasen': 'chamfer',
+    'Löcher bohren': 'drill', 'Form grob fräsen': 'rough', 'Form fein fräsen': 'parallel', 'Reste fräsen': 'finish', 'Fräser tauschen': 'assign', 'Fräser anlegen': 'tool-new' };
   const chapters = [], css = [];
   let section = make('section'), page = 'start';
   const nodes = [...text.childNodes]; text.append(section);
@@ -71,10 +72,10 @@
 
   // Pictures: dialogs and small drawings stand beside the text they belong to.
   const beside = { 'gui-teil': ['62mm', 'after', 3], 'gui-simulation': ['62mm', 'after', 2], 'gui-maschine': ['62mm', 'after'], 'gui-operation': ['62mm', 'after', 1], 'gui-browser': ['58mm', 'after', 1], 'gui-post': ['62mm', 'after', 2],
-    'gui-werkzeug': ['54mm', 'both'], 'kontur': ['82mm', 'both'] };
+    'gui-werkzeug': ['54mm', 'both'], 'kontur': ['72mm', 'after', 1], 'setup': ['72mm', 'after', 1], 'planen': ['72mm', 'both'], 'fase': ['62mm', 'after', 1], 'bohren': ['62mm', 'after', 1], 'parallel': ['62mm', 'after', 1] };
   for (const f of text.querySelectorAll('figure')) {
     if (!f.querySelector('img') || f.closest('.pair')) continue;
-    const n = file(f), high = { freifraesen: 46, ecken: 54, anfahrt: 62, rest: 70, werkzeugmasse: 62 }[n];
+    const n = file(f), high = { freifraesen: 46, ecken: 54, anfahrt: 62, rest: 52, werkzeugmasse: 62 }[n];
     if (high) f.querySelector('img').style.maxHeight = high + 'mm';
     if (n === 'gui-band') f.style.width = '84mm';
     if (/^gui-(start|band|werkzeuge|profi)$/.test(n)) f.classList.add('window'); else if (n.startsWith('gui-')) f.classList.add('dialog');
@@ -84,7 +85,7 @@
     const before = [], after = [];
     if (how[1] === 'both') for (let e = f.previousElementSibling; !stop(e); e = e.previousElementSibling) before.unshift(e);
     for (let e = f.nextElementSibling; !stop(e) && after.length < (how[2] ?? 99); e = e.nextElementSibling) after.push(e);
-    f.before(side); words.append(...before, ...after); side.append(words, f);
+    f.before(side); if (side.previousElementSibling?.tagName === 'P') side.previousElementSibling.classList.add('leads'); words.append(...before, ...after); side.append(words, f);
   }
 
   // Colours: the legend of the preview and the G-code.
