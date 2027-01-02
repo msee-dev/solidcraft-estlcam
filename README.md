@@ -17,13 +17,13 @@ Macht aus einem SolidCraft-Modell mit drei Knöpfen ein fertiges Programm für E
 ## Ablauf
 
 1. **Teil fräsen**: Material, Rohteil und Nullpunkt wählen. Das Plugin sucht passende Fräser aus **Meine Fräser** und legt alle Schritte an: Oberfläche,
-   Formen, Taschen, Löcher, Fasen, Ausschneiden mit Haltestegen. Die Vorschau zeigt sofort das fertige Teil.
+   Formen, Taschen, Grat- und T-Nuten, Löcher, Fasen, Ausschneiden mit Haltestegen. Die Vorschau zeigt sofort das fertige Teil.
 2. **Ansehen**: das Werkstück bei 0 bis 100 % der Laufzeit. Orange steht noch, rot wäre zu tief.
 3. **Programm speichern**: `.nc` und ein Einrichteblatt (HTML), auf Wunsch je Fräser eine Datei.
 
 Einmal vorab: unter **Meine Fräser** abhaken, was vorhanden ist, und **Meine Maschine** ausfüllen (Vorschubeinheit, Werkzeugwechsel, Spindel, Ausgänge).
 
-Im Reiter **Profi** lässt sich jeder Schritt einzeln anlegen und ändern: Oberfläche fräsen, Tasche fräsen, Ausschneiden, Kante anfasen, Löcher bohren, Form grob
+Im Reiter **Profi** lässt sich jeder Schritt einzeln anlegen und ändern: Oberfläche fräsen, Tasche fräsen, Ausschneiden, Grat- und T-Nut, Kante anfasen, Löcher bohren, Form grob
 fräsen und Form fein fräsen. **Mehr Einstellungen** öffnet den Rest: adaptives Räumen, Schruppen und Schlichten, Versatz, An- und Abfahrt, freigefräste Innenecken,
 Eintauchen. **Reste fräsen** ergänzt, was noch steht.
 

@@ -2,6 +2,7 @@
 //! can make: outlines, cut-outs, pockets, holes and chamfers. Slopes and curved faces stay in
 //! the triangles, for the 3D operations and the collision check.
 
+use crate::drop::{Part, Shape};
 use crate::geom::*;
 use cavalier_contours::polyline::PlineSource;
 use serde_json::{json, Value};
@@ -88,9 +89,55 @@ pub struct Chamfer {
     pub angle: f64,
 }
 
+/// What bounds the floor of an undercut along one segment of its border.
+#[derive(Clone, Copy, Debug)]
+pub struct Side {
+    /// There is no wall.
+    pub open: bool,
+    /// How far something hangs over the floor from here; 0 where it is free above.
+    pub deep: f64,
+    /// Where the hollow ends above: the upper edge of a leaning wall, or the ceiling.
+    pub high: f64,
+    /// Between the wall and the spindle, in degrees.
+    pub angle: f64,
+}
+
+/// A floor that goes on under something: a sliding dovetail's groove, the shoulder beside its
+/// tenon, or a T-slot. What is free above is a pocket among the features.
+#[derive(Clone, Debug)]
+pub struct Undercut {
+    /// The floor's borders with the room on their left, the outer one first.
+    pub borders: Vec<Loop>,
+    /// For every segment of them.
+    pub sides: Vec<Vec<Side>>,
+    pub to: f64,
+}
+
+impl Undercut {
+    /// The walls that something hangs over.
+    pub fn hidden(&self) -> impl Iterator<Item = (&Seg, &Side)> {
+        self.borders.iter().zip(&self.sides).flat_map(|(l, s)| l.0.iter().zip(s)).filter(|w| w.1.deep > 0.0)
+    }
+    /// How far something hangs over the floor, and how high the hollow is at its lowest.
+    pub fn deep(&self) -> f64 {
+        self.hidden().map(|w| w.1.deep).fold(0.0, f64::max)
+    }
+    pub fn height(&self) -> f64 {
+        self.hidden().map(|w| w.1.high).fold(f64::MAX, f64::min) - self.to
+    }
+    /// The smallest and the largest angle of its walls.
+    pub fn angles(&self) -> (f64, f64) {
+        self.hidden().fold((f64::MAX, 0.0), |a, w| (a.0.min(w.1.angle), a.1.max(w.1.angle)))
+    }
+    pub fn contains(&self, p: P2) -> bool {
+        self.borders.iter().enumerate().all(|(i, l)| l.contains(p) == (i == 0))
+    }
+}
+
 #[derive(Debug)]
 pub struct Model {
     pub features: Vec<Feature>,
+    pub undercuts: Vec<Undercut>,
     pub chamfers: Vec<Chamfer>,
     pub triangles: Vec<[[f64; 3]; 3]>,
     pub slabs: Vec<Slab>,
@@ -267,6 +314,7 @@ pub fn read(run: &mut Run, bodies: &[String], frame: Frame) -> Result<Model, Str
                     return Err(format!("\"{body}\" liegt auf einer anderen Höhe oder ist anders dick als die übrigen Körper. Gemeinsam gefräste Teile müssen aus einer Platte kommen; sonst einzeln auswählen"));
                 }
                 a.features.extend(m.features);
+                a.undercuts.extend(m.undercuts);
                 a.chamfers.extend(m.chamfers);
                 a.triangles.extend(m.triangles);
                 a.slabs.extend(m.slabs);
@@ -743,6 +791,125 @@ fn flat_area(z: f64, flats: &[usize], index: &[[usize; 3]], all: &[[[f64; 3]; 3]
     Some(slack)
 }
 
+/// A pocket's floor as an undercut, and what of it is free above, when a cutter that is widest at its
+/// end can get under all that hangs over it.
+fn undercut(f: &Feature, all: &[[[f64; 3]; 3]], part: &Part, known: &[Seg], tolerance: f64) -> Option<(Undercut, Vec<Feature>)> {
+    /// How far a cutter may have to reach under something, in mm.
+    const MOST: f64 = 40.0;
+    const LEANS: f64 = 1.0;
+    let z = f.to;
+    let covered = |p: P2| part.height(p, 1e-3, Shape::Flat, z) > z + 0.02;
+    let borders: Vec<Loop> = std::iter::once(f.contour.clone()).chain(f.islands.iter().map(Loop::reversed)).collect();
+    let inward = |s: &Seg, t: f64, by: f64| {
+        let v = s.tangent(t);
+        add(s.at(t), [-v[1], v[0]], by)
+    };
+    let places = [0.1, 0.5, 0.9];
+    let start = 0.05 + tolerance;
+    if !borders.iter().flat_map(|l| &l.0).any(|s| places.iter().any(|t| covered(inward(s, *t, start)))) {
+        return None;
+    }
+    let b = f.contour.bbox();
+    let near = |t: &&[[f64; 3]; 3]| (0..2).all(|k| t.iter().any(|p| p[k] > b[k] - 0.1) && t.iter().any(|p| p[k] < b[k + 2] + 0.1));
+    let down: Vec<&[[f64; 3]; 3]> = all.iter().filter(near).filter(|t| t.iter().any(|p| p[2] > z + 0.02) && normal(t)[2] < -0.01).collect();
+    // The height of what faces down over `p`.
+    let ceiling = |p: P2| {
+        let over = down.iter().filter(|t| (0..3).fold(false, |i, k| i ^ crosses(flat(t[k]), flat(t[(k + 1) % 3]), p)));
+        over.map(|t| {
+            let n = normal(t);
+            t[0][2] - (n[0] * (p[0] - t[0][0]) + n[1] * (p[1] - t[0][1])) / n[2]
+        }).filter(|h| *h > z + 1e-3).min_by(f64::total_cmp)
+    };
+    // The wall that leans over the floor from a place on its border: its upper edge and its angle.
+    let leaning = |p: P2| -> Option<(f64, f64)> {
+        let foot = down.iter().find(|t| (0..3).any(|k| {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            (a[2] - z).abs() < EPS && (b[2] - z).abs() < EPS && point_seg(p, flat(a), flat(b)) < 0.01 + tolerance
+        }))?;
+        let n = normal(foot);
+        // The same flat face, from triangle to triangle.
+        let mut corners: Vec<[f64; 3]> = foot.to_vec();
+        loop {
+            let had = corners.len();
+            for t in down.iter().filter(|t| (0..3).all(|k| (normal(t)[k] - n[k]).abs() < 1e-4)) {
+                if t.iter().any(|p| corners.contains(p)) {
+                    corners.extend(t.iter().filter(|p| !corners.contains(p)).copied().collect::<Vec<_>>());
+                }
+            }
+            if corners.len() == had {
+                break;
+            }
+        }
+        Some((corners.iter().map(|p| p[2]).fold(z, f64::max), (-n[2]).clamp(0.0, 1.0).asin().to_degrees()))
+    };
+    // What hangs over one place of the border. `None` where no cutter gets under it.
+    let hangs = |s: &Seg, t: f64| -> Option<Side> {
+        let (high, angle) = leaning(s.at(t)).filter(|l| l.1 > LEANS).or_else(|| ceiling(inward(s, t, start)).map(|h| (h, 0.0)))?;
+        let free = (1..).map(|k| start + 0.1 * k as f64).take_while(|d| *d < MOST).find(|d| !covered(inward(s, t, *d)))?;
+        let (mut lo, mut hi) = (free - 0.1, free);
+        for _ in 0..12 {
+            let m = (lo + hi) / 2.0;
+            if covered(inward(s, t, m)) { lo = m } else { hi = m }
+        }
+        if angle > 0.0 && ((high - z) * angle.to_radians().tan() - hi).abs() > 0.05 + 2.0 * tolerance {
+            return None;
+        }
+        // A ceiling has to be level.
+        if angle == 0.0 && ![0.3, 0.6, 0.95].iter().all(|k| ceiling(inward(s, t, hi * k)).is_some_and(|h| (h - high).abs() < 0.02)) {
+            return None;
+        }
+        Some(Side { open: false, deep: hi, high, angle })
+    };
+    let side = |s: &Seg, open: bool| -> Option<Side> {
+        // Near its ends a wall lies under what hangs over its neighbours.
+        if open || !covered(inward(s, 0.5, start)) {
+            return Some(Side { open, deep: 0.0, high: f64::MAX, angle: 0.0 });
+        }
+        let all = places.iter().filter(|t| covered(inward(s, **t, start))).filter_map(|t| hangs(s, *t));
+        Some(all.fold(hangs(s, 0.5)?, |a, b| Side { open, deep: a.deep.max(b.deep), high: a.high.min(b.high), angle: a.angle.max(b.angle) }))
+    };
+    let mut sides: Vec<Vec<Side>> = Vec::new();
+    for (i, l) in borders.iter().enumerate() {
+        sides.push(l.0.iter().enumerate().map(|(k, s)| side(s, i == 0 && f.open[k])).collect::<Option<_>>()?);
+    }
+    let u = Undercut { borders, sides, to: z };
+    let inside = |p: P2| u.contains(p);
+    // What is free above: the floor's triangles without all that lies over them.
+    let middle = |t: &[[f64; 3]; 3]| [0, 1].map(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
+    let floor: Vec<Vec<P2>> = all.iter().filter(|t| t.iter().all(|p| (p[2] - z).abs() < EPS) && seen_from_above(t) && inside(middle(t))).map(|t| t.map(flat).to_vec()).collect();
+    let over: Vec<Vec<P2>> = all.iter().filter(near).filter(|t| t.iter().any(|p| p[2] > z + 0.02) && seen_from_above(t)).map(|t| t.map(flat).to_vec()).collect();
+    if floor.is_empty() || floor.len() * over.len() > 4_000_000 {
+        return None;
+    }
+    let mut pieces: Vec<[P2; 3]> = Vec::new();
+    for t in floor {
+        let mut left = vec![t];
+        for hole in &over {
+            left = left.into_iter().flat_map(|p| without(p, hole)).collect();
+        }
+        pieces.extend(left.iter().flat_map(|p| (2..p.len()).map(|k| [p[0], p[k - 1], p[k]])));
+    }
+    let (free, _) = shadow(&pieces)?;
+    let mut out: Vec<Feature> = Vec::new();
+    for l in free.iter().filter(|l| l.area() > 0.5) {
+        let contour = follow(&l.reversed(), known, tolerance).reversed();
+        // Beside it is the part, or something over the floor.
+        let wall = |s: &Seg| {
+            let p = inward(s, 0.5, -start);
+            covered(p)
+        };
+        let open = contour.0.iter().map(|s| !wall(s)).collect();
+        out.push(Feature { kind: Kind::Pocket, open, islands: vec![], from: f.from, to: z, contour });
+    }
+    for l in free.iter().filter(|l| l.area() < 0.0) {
+        let owner = out.iter_mut().filter(|f| f.contour.contains(l.0[0].a)).min_by(|a, b| a.contour.area().total_cmp(&b.contour.area()));
+        if let Some(f) = owner {
+            f.islands.push(follow(&l.reversed(), known, tolerance));
+        }
+    }
+    (!out.is_empty()).then_some((u, out))
+}
+
 /// A convex area without another, in convex pieces.
 fn without(area: Vec<P2>, hole: &[P2]) -> Vec<Vec<P2>> {
     let span = |p: &[P2], k: usize| p.iter().fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p[k]), m.1.max(p[k])));
@@ -901,6 +1068,17 @@ fn read_body(run: &mut Run, body: &str, frame: Frame, placements: &mut Option<Ve
     let column = |p: P2| slabs.iter().map(|s| s.solid(p)).collect::<Vec<_>>();
 
     let mut features: Vec<Feature> = Vec::new();
+    let mut undercuts: Vec<Undercut> = Vec::new();
+    // Only built where something faces down over a floor.
+    let facing_down = mesh.triangles.iter().any(|t| {
+        let t = t.map(|i| mesh.points[i]);
+        normal(&t)[2] < -0.02 && t.iter().any(|p| p[2] > bottom + 0.02)
+    });
+    let solid: Option<(Vec<[[f64; 3]; 3]>, Part)> = facing_down.then(|| {
+        let all: Vec<_> = mesh.triangles.iter().map(|t| t.map(|i| mesh.points[i])).collect();
+        let part = Part::new(all.iter().copied());
+        (all, part)
+    });
     // Where deeper features enter a floor: (height, loop).
     let mut rims: Vec<(f64, Loop)> = Vec::new();
     for (l, &z) in levels.iter().enumerate().take(levels.len() - 1) {
@@ -934,6 +1112,8 @@ fn read_body(run: &mut Run, body: &str, frame: Frame, placements: &mut Option<Ve
         }
         let mut found: Vec<Feature> = Vec::new();
         let mut islands: Vec<Loop> = Vec::new();
+        // Floors with something over them in the middle of their longest side.
+        let mut covered: Vec<P2> = Vec::new();
         for contour in loops {
             let Some(longest) = contour.0.iter().max_by(|a, b| a.len().total_cmp(&b.len())) else { continue };
             let by = reach(longest, true).unwrap_or(probe);
@@ -953,9 +1133,10 @@ fn read_body(run: &mut Run, body: &str, frame: Frame, placements: &mut Option<Ve
                 islands.push(feature.contour);
             } else if !under {
                 rims.push((z, feature.contour));
-            } else if inside[l..].contains(&true) {
-                issue(format!("eine Fläche auf Höhe {z:.2} mm liegt unter Material (Hinterschnitt)"));
             } else {
+                if inside[l..].contains(&true) {
+                    covered.push(feature.contour.0[0].a);
+                }
                 feature.open = feature.contour.0.iter().map(|s| !near(beside(s, -reach(s, true).unwrap_or(probe))).0).collect();
                 found.push(feature);
             }
@@ -968,7 +1149,17 @@ fn read_body(run: &mut Run, body: &str, frame: Frame, placements: &mut Option<Ve
                 f.islands.push(island);
             }
         }
-        features.extend(found);
+        for f in found {
+            let under = solid.as_ref().filter(|_| f.kind == Kind::Pocket).and_then(|(all, part)| undercut(&f, all, part, &known, tolerance));
+            match under {
+                Some((u, free)) => {
+                    undercuts.push(u);
+                    features.extend(free);
+                }
+                None if f.kind == Kind::Pocket && covered.contains(&f.contour.0[0].a) => issue(format!("eine Fläche auf Höhe {z:.2} mm liegt unter Material (Hinterschnitt)")),
+                None => features.push(f),
+            }
+        }
     }
 
     // Blind holes with a drill point have no flat floor, and a chamfer at the lower end hides a
@@ -1103,7 +1294,7 @@ fn read_body(run: &mut Run, body: &str, frame: Frame, placements: &mut Option<Ve
         }
     }
     let triangles = mesh.triangles.iter().map(|t| t.map(|i| mesh.points[i])).collect();
-    Ok(Model { features, chamfers, triangles, slabs, top, bottom, issues, tolerance })
+    Ok(Model { features, undercuts, chamfers, triangles, slabs, top, bottom, issues, tolerance })
 }
 
 const WIDER_BELOW: &str = "ein Durchbruch ist unten weiter als oben (Fase, Rundung oder Absatz). Gefräst wird seine engste Stelle, was darunter weiter ist, nicht von dieser Seite";

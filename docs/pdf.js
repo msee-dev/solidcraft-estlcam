@@ -15,8 +15,8 @@
   // Chapters: each starts a page, but the short ones follow the one before.
   const follows = ['Grenzen'], icon = {
     'Teil fräsen': 'part', 'Ansehen': 'simulate', 'Programm speichern': 'post', 'Meine Fräser': 'tools', 'Meine Maschine': 'machine',
-    'Rohteil und Nullpunkt': 'setup', 'Oberfläche fräsen': 'face', 'Tasche fräsen': 'pocket', 'Ausschneiden': 'contour', 'Kante anfasen': 'chamfer',
-    'Löcher bohren': 'drill', 'Form grob fräsen': 'rough', 'Form fein fräsen': 'parallel', 'Reste fräsen': 'finish', 'Fräser tauschen': 'assign', 'Fräser anlegen': 'tool-new' };
+    'Rohteil und Nullpunkt': 'setup', 'Oberfläche fräsen': 'face', 'Tasche fräsen': 'pocket', 'Ausschneiden': 'contour', 'Kante anfasen': 'chamfer', 'Grat- und T-Nut': 'undercut',
+    'Löcher bohren': 'drill', 'Form grob fräsen': 'rough', 'Form fein fräsen': 'parallel', 'Reste fräsen': 'finish', 'Fräser tauschen': 'assign', 'Fräser anlegen': 'tool' };
   const chapters = [], css = [];
   let section = make('section'), page = 'start';
   const nodes = [...text.childNodes]; text.append(section);
@@ -75,7 +75,7 @@
     'gui-werkzeug': ['54mm', 'both'], 'kontur': ['72mm', 'after', 1], 'setup': ['72mm', 'after', 1], 'planen': ['72mm', 'both'], 'fase': ['62mm', 'after', 1], 'bohren': ['62mm', 'after', 1], 'parallel': ['62mm', 'after', 1] };
   for (const f of text.querySelectorAll('figure')) {
     if (!f.querySelector('img') || f.closest('.pair')) continue;
-    const n = file(f), high = { freifraesen: 46, ecken: 54, anfahrt: 62, rest: 52, werkzeugmasse: 62 }[n];
+    const n = file(f), high = { freifraesen: 46, gratnut: 58, gratleiste: 52, ecken: 54, anfahrt: 62, rest: 52, werkzeugmasse: 62 }[n];
     if (high) f.querySelector('img').style.maxHeight = high + 'mm';
     if (n === 'gui-band') f.style.width = '84mm';
     if (/^gui-(start|band|werkzeuge|profi)$/.test(n)) f.classList.add('window'); else if (n.startsWith('gui-')) f.classList.add('dialog');

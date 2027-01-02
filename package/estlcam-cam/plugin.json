@@ -1970,6 +1970,175 @@
     "slots": []
    },
    {
+    "name": "undercut",
+    "effect": "edit",
+    "input_schema": {
+     "type": "object",
+     "x-solidcraft-field-order": "declared",
+     "x-solidcraft-sections": "collapsible",
+     "x-solidcraft-submit-label": "OK",
+     "properties": {
+      "op": {
+       "type": "string",
+       "default": "",
+       "title": "Kennung",
+       "description": "Vom Plugin gesetzt"
+      },
+      "tool": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Fräser",
+       "description": "Automatisch nimmt den größten deiner Fräser, der nichts stehen lässt"
+      },
+      "picks": {
+       "type": "array",
+       "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+         "face",
+         "edge"
+        ]
+       },
+       "title": "Nuten",
+       "description": "Boden oder schräge Wand im Modell anklicken, auch neben dem Grat einer Leiste. Leer: alle, zu denen der Fräser passt"
+      },
+      "offset": {
+       "type": "number",
+       "default": 0,
+       "minimum": -5,
+       "maximum": 5,
+       "unit": "mm",
+       "title": "Manueller Versatz",
+       "description": "Verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein, etwa für Passungen"
+      },
+      "setup": {
+       "type": "string",
+       "x-solidcraft-choices": "hook",
+       "title": "Setup",
+       "description": "Wozu der Schritt gehört"
+      },
+      "more": {
+       "type": "boolean",
+       "default": false,
+       "title": "Mehr Einstellungen",
+       "description": "Ohne Haken gelten für alles Weitere die Vorgaben"
+      },
+      "name": {
+       "type": "string",
+       "default": "",
+       "title": "Name",
+       "description": "Leer: wie der Knopf",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "rpm": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100000,
+       "title": "Drehzahl",
+       "description": "U/min. 0: Wert des Fräsers",
+       "x-solidcraft-section": "Schnittwerte (0 = vom Fräser)",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "feed": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Vorschub",
+       "description": "mm/min. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "plunge": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 50000,
+       "title": "Eintauchvorschub",
+       "description": "mm/min nach unten. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "step_over": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 90,
+       "title": "Bahnabstand",
+       "description": "Prozent des Durchmessers. 0: Wert des Fräsers",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "direction": {
+       "type": "string",
+       "enum": [
+        "Gleichlauf",
+        "Gegenlauf"
+       ],
+       "default": "Gleichlauf",
+       "title": "Fräsrichtung",
+       "description": "Für eine rechtsdrehende Spindel",
+       "x-solidcraft-section": "Durchgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out1": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 1",
+       "description": "M08 schaltet ein, M09 aus. Während dieses Schritts",
+       "x-solidcraft-section": "Ausgänge",
+       "x-solidcraft-section-open": false,
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      },
+      "out2": {
+       "type": "string",
+       "enum": [
+        "Wie bei der Maschine",
+        "An",
+        "Aus"
+       ],
+       "default": "Wie bei der Maschine",
+       "title": "Ausgang 2",
+       "description": "M10 schaltet ein, M11 aus. Während dieses Schritts",
+       "x-solidcraft-visible-when": {
+        "field": "more",
+        "eq": true
+       }
+      }
+     },
+     "title": "Grat- und T-Nut",
+     "x-solidcraft-icon": "icons/undercut.svg"
+    },
+    "dialog_hook": true,
+    "slots": []
+   },
+   {
     "name": "chamfer",
     "effect": "edit",
     "input_schema": {
@@ -3143,6 +3312,16 @@
          "const": "Zentrierbohrer",
          "title": "Zentrierbohrer",
          "x-solidcraft-icon": "icons/kind-spot.svg"
+        },
+        {
+         "const": "Schwalbenschwanzfräser",
+         "title": "Schwalbenschwanzfräser",
+         "x-solidcraft-icon": "icons/kind-dovetail.svg"
+        },
+        {
+         "const": "T-Nutfräser",
+         "title": "T-Nutfräser",
+         "x-solidcraft-icon": "icons/kind-tslot.svg"
         }
        ],
        "default": "Schaftfräser",
@@ -3204,6 +3383,34 @@
         ]
        }
       },
+      "side": {
+       "type": "number",
+       "default": 15,
+       "minimum": 1,
+       "maximum": 60,
+       "title": "Flankenwinkel",
+       "description": "Wie weit eine Seite zur Achse geneigt ist, in Grad",
+       "x-solidcraft-visible-when": {
+        "field": "kind",
+        "eq": "Schwalbenschwanzfräser"
+       }
+      },
+      "neck": {
+       "type": "number",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 100,
+       "unit": "mm",
+       "title": "Halsdurchmesser",
+       "description": "Dickste Stelle über der Schneide, so weit sie in die Nut kommt. Beim Schwalbenschwanzfräser heißt 0: so dick wie die Schneide oben",
+       "x-solidcraft-visible-when": {
+        "field": "kind",
+        "in": [
+         "Schwalbenschwanzfräser",
+         "T-Nutfräser"
+        ]
+       }
+      },
       "flutes": {
        "type": "integer",
        "default": 2,
@@ -3211,6 +3418,30 @@
        "maximum": 20,
        "title": "Schneiden",
        "description": "Anzahl"
+      },
+      "flute_length": {
+       "type": "number",
+       "default": 20,
+       "minimum": 0.1,
+       "maximum": 1000,
+       "unit": "mm",
+       "title": "Schneidenlänge",
+       "description": "Wie hoch der Fräser schneidet",
+       "x-solidcraft-visible-when": {
+        "any": [
+         {
+          "field": "more",
+          "eq": true
+         },
+         {
+          "field": "kind",
+          "in": [
+           "Schwalbenschwanzfräser",
+           "T-Nutfräser"
+          ]
+         }
+        ]
+       }
       },
       "more": {
        "type": "boolean",
@@ -3228,20 +3459,6 @@
         "eq": true
        }
       },
-      "flute_length": {
-       "type": "number",
-       "default": 20,
-       "minimum": 0.1,
-       "maximum": 1000,
-       "unit": "mm",
-       "title": "Schneidenlänge",
-       "description": "Bis zum Schaft",
-       "x-solidcraft-section": "Maße",
-       "x-solidcraft-visible-when": {
-        "field": "more",
-        "eq": true
-       }
-      },
       "shank": {
        "type": "number",
        "default": 6,
@@ -3250,6 +3467,7 @@
        "unit": "mm",
        "title": "Schaftdurchmesser",
        "description": "Über der Schneide; wird gegen das Teil geprüft",
+       "x-solidcraft-section": "Maße",
        "x-solidcraft-visible-when": {
         "field": "more",
         "eq": true
@@ -3364,9 +3582,10 @@
        }
       }
      },
-     "title": "Fräser",
+     "title": "Eigener Fräser",
      "x-solidcraft-icon": "icons/tool.svg",
-     "x-solidcraft-preview": false
+     "x-solidcraft-preview": false,
+     "additionalProperties": true
     },
     "dialog_hook": true,
     "slots": []
@@ -3457,6 +3676,16 @@
          "const": "Zentrierbohrer",
          "title": "Zentrierbohrer",
          "x-solidcraft-icon": "icons/kind-spot.svg"
+        },
+        {
+         "const": "Schwalbenschwanzfräser",
+         "title": "Schwalbenschwanzfräser",
+         "x-solidcraft-icon": "icons/kind-dovetail.svg"
+        },
+        {
+         "const": "T-Nutfräser",
+         "title": "T-Nutfräser",
+         "x-solidcraft-icon": "icons/kind-tslot.svg"
         }
        ],
        "default": "Schaftfräser",
@@ -3579,18 +3808,6 @@
      },
      "title": "Fräserliste als CSV-Datei",
      "x-solidcraft-preview": false
-    },
-    "slots": []
-   },
-   {
-    "name": "tool-new",
-    "effect": "edit",
-    "input_schema": {
-     "type": "object",
-     "properties": {},
-     "title": "Neuer Fräser",
-     "x-solidcraft-icon": "icons/tool-new.svg",
-     "x-solidcraft-dialog": false
     },
     "slots": []
    },
@@ -3967,8 +4184,8 @@
           },
           {
            "label": "Neu",
-           "icon": "icons/tool-new.svg",
-           "entry": "tool-new"
+           "icon": "icons/tool.svg",
+           "entry": "tool"
           },
           {
            "label": "Aus Katalog",
@@ -4130,6 +4347,7 @@
           "face",
           "pocket",
           "contour",
+          "undercut",
           "chamfer"
          ]
         },
@@ -4158,7 +4376,7 @@
          "entries": [
           "machine",
           "catalog",
-          "tool-new",
+          "tool",
           "tool-file"
          ]
         }

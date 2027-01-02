@@ -65,7 +65,7 @@ pub fn block(size: [f64; 3], pockets: Vec<Feature>) -> job::Setup {
         slopes: vec![],
         lowest_slope: f64::MAX,
         material: String::new(),
-        model: Model { features, chamfers: vec![], triangles, slabs: vec![], top: size[2], bottom: 0.0, issues: vec![], tolerance: 0.01 },
+        model: Model { features, undercuts: vec![], chamfers: vec![], triangles, slabs: vec![], top: size[2], bottom: 0.0, issues: vec![], tolerance: 0.01 },
     }
 }
 

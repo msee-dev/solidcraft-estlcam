@@ -3,7 +3,7 @@
 
 use crate::cam::{self, Cut, Move, Out, Tool};
 use crate::drop::{Part, Shape};
-use crate::library::{self, BALL, BULL, DRILL, END, ENGRAVER, FACE, SPOT, V};
+use crate::library::{self, BALL, BULL, DOVETAIL, DRILL, END, ENGRAVER, FACE, SPOT, TSLOT, V};
 use crate::geom::*;
 use crate::sim::Stock;
 use crate::model::{self, Feature, Frame, Kind, Model, Run};
@@ -428,7 +428,7 @@ pub fn uses_stock(s: &Setup, op: &Value) -> bool {
     let skips = op["kind"] == "contour" && !matches!(what(&op["p"]), None | Some(OUTSIDE)) && s.model.features.iter().any(|f| f.kind == Kind::Cutout);
     let clears = op["kind"] == "pocket" || op["kind"] == "contour" && op["p"]["picks"].as_array().is_some_and(|a| !a.is_empty());
     // Both go to their full depth at once, wherever something still stands.
-    let whole = op["kind"] == "parallel" || op["kind"] == "chamfer";
+    let whole = ["parallel", "chamfer", "undercut"].iter().any(|k| op["kind"] == *k);
     whole || skips || clears && lower || op["kind"] == "drill" && s.model.features.iter().any(deep) || text(op, "kind", "").starts_with("adaptive") || flag(&op["p"], "rest", false) || work(&op["p"]) == FINISH
 }
 
@@ -551,6 +551,14 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
     let deep_enough = |f: &Feature| crate::auto::reaches(&op["tool"], top - if f.kind == Kind::Cutout { bottom - cut.through } else { f.to });
     // Open sides reach past the sheet when it is no larger than the part.
     let open_by = if s.stock[0] > s.size[0] - 0.5 { tool.diameter + 1.0 } else { 0.0 };
+    // A groove's opening leads on to the sheet's edge, so the next cutter can come in from beside it.
+    let leads_out = |f: &Feature| {
+        let over = s.model.undercuts.iter().any(|u| (u.to - f.to).abs() < 1e-3 && f.contour.0.iter().all(|e| u.contains(e.at(0.5)) || u.borders[0].nearest(e.at(0.5)).0 < 0.01));
+        if !over || !f.open.contains(&true) || s.cut_out {
+            return 0.0;
+        }
+        crate::under::to_edge(&f.contour, &f.open, s.stock, &s.part, f.to).map_or(0.0, |far| far + tool.diameter / 2.0 + 0.5)
+    };
     match kind {
         "face" => {
             needs(&[END, FACE, BULL])?;
@@ -582,10 +590,10 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
                 let f = &list.swap_remove(i);
                 let done = if kind == "pocket" {
                     let high = standing(f, &own);
-                    cam::pocket(&mut out, &mut own, f, high, bottom)
+                    cam::pocket(&mut out, &mut own, f, high, bottom, leads_out(f))
                 } else {
                     let high = standing(f, &stock);
-                    cam::adaptive_pocket(&mut out, &mut stock, f, high, bottom, open_by)
+                    cam::adaptive_pocket(&mut out, &mut stock, f, high, bottom, open_by.max(leads_out(f)))
                 };
                 match done {
                     _ if auto => {}
@@ -700,6 +708,70 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
                         warnings.push(e);
                     }
                 }
+            }
+        }
+        "undercut" => {
+            needs(&[DOVETAIL, TSLOT])?;
+            let points = picks(s, p);
+            let on = |u: &model::Undercut, q: &[f64; 3]| {
+                let at = [q[0], q[1]];
+                q[2] > u.to - 0.02 && q[2] < u.to + u.height() + 0.02 && (u.contains(at) || u.borders.iter().any(|l| l.nearest(at).0 < 0.1))
+            };
+            if s.model.undercuts.is_empty() {
+                return Err("Das Teil hat keine Schwalbenschwanz- oder T-Nut, in die von oben oder von der Seite ein Fräser kommt".into());
+            }
+            let lost = points.iter().filter(|q| !s.model.undercuts.iter().any(|u| on(u, q))).count() + p["picks"].as_array().map_or(0, Vec::len) - points.len();
+            if lost > 0 {
+                return Err(format!("{lost} gewählte Stelle(n) gehören zu keiner Schwalbenschwanz- oder T-Nut. Bitte den Boden oder eine Wand unter dem Rand wählen"));
+            }
+            let (r, form) = (tool.diameter / 2.0, tool.form);
+            for u in s.model.undercuts.iter().filter(|u| points.is_empty() || points.iter().any(|q| on(u, q))) {
+                let name = crate::under::title(u, s.model.top);
+                if let Err(e) = crate::under::fits(u, r, form) {
+                    out.left += u.hidden().map(|w| w.0.len() * w.1.deep).sum::<f64>();
+                    if !auto {
+                        warnings.push(format!("{name}: {e}"));
+                    }
+                    continue;
+                }
+                let open: Vec<bool> = u.sides[0].iter().map(|w| w.open).collect();
+                // Beside the part where there is room already, or else from the sheet's edge.
+                let far = crate::under::to_edge(&u.borders[0], &open, s.stock, &s.part, u.to);
+                let first = out.moves.len();
+                let mut done = Err(crate::under::NO_WAY_IN.to_string());
+                for by in std::iter::once(2.0 * r + 1.5).chain(far.map(|f| f + 2.0 * r + 1.5)) {
+                    out.moves.truncate(first);
+                    done = crate::under::cut(&mut out, u, by, &stock, &s.part);
+                    if done.as_ref().err().is_none_or(|e| e != crate::under::NO_WAY_IN) {
+                        break;
+                    }
+                }
+                match done {
+                    Ok(w) => warnings.extend(w.into_iter().map(|w| format!("{name}: {w}"))),
+                    Err(e) => {
+                        out.moves.truncate(first);
+                        out.left += u.hidden().map(|w| w.0.len() * w.1.deep).sum::<f64>();
+                        let why = match () {
+                            _ if e != crate::under::NO_WAY_IN => String::new(),
+                            _ if !open.contains(&true) => ". Zuerst mit \"Tasche fräsen\" die Öffnung fräsen, durch die er eintaucht".into(),
+                            _ => ". Er muss vom Rand des Rohteils her seitlich hineinfahren können".into(),
+                        };
+                        warnings.push(format!("{name}: {e}{why}"));
+                    }
+                }
+            }
+            if let Some((at, high)) = crate::under::blocked(&out.moves, &stock, form) {
+                return Err(format!("Über der Schneide stehen bei X{:.1} Y{:.1} (Modell) noch {high:.1} mm Material im Weg des Halses. Zuerst mit \"Tasche fräsen\" die Öffnung der Nut fräsen", at[0], at[1]));
+            }
+            let neck = if let Shape::Under { neck, .. } = form { neck } else { r };
+            if crate::review::plunges_in(&out.moves, &stock, neck, &|_, z| z + 0.3) > 0.0 {
+                notes.push("fräst die ganze Nut auf einmal aus dem Vollen. Leichter geht es, wenn \"Tasche fräsen\" vorher die Öffnung räumt".into());
+            }
+            if s.stock[0] < s.size[0] - 0.05 && !s.cut_out && out.moves.iter().any(|m| {
+                let q = m.to();
+                q[2] < top && (q[0] < s.stock[0] || q[1] < s.stock[1] || q[0] > s.stock[2] || q[1] > s.stock[3])
+            }) {
+                notes.push("fährt vom Rand des Rohteils her seitlich hinein und wieder hinaus. Dort darf keine Spannpratze stehen".into());
             }
         }
         "rough" | "adaptive3d" => {
@@ -834,10 +906,10 @@ pub fn plan(s: &Setup, op: &Value, start: &Start) -> Result<Path, String> {
         let deep = top - lowest;
         return Err(format!("Hier geht es {deep:.1} mm tief, T{} ragt aber nur {:.1} mm aus der Spannmutter. Spann ihn weiter aus und trag das unter \"Meine Fräser\" bei Ausspannlänge ein, oder nimm einen Fräser mit mindestens {:.0} mm", tool.number, tool.reach, deep.ceil()));
     }
-    if cut.step_down.min(top - lowest) > tool.flute_length + 1e-6 && tool.kind != DRILL {
+    if cut.step_down.min(top - lowest) > tool.flute_length + 1e-6 && tool.kind != DRILL && kind != "undercut" {
         return Err(format!("Die Zustellung ({:.2} mm) ist größer als die Schneidenlänge ({:.2} mm). Trag unter \"Mehr Einstellungen\" höchstens {:.1} mm Zustellung ein, oder 0 für den Wert des Fräsers", cut.step_down, tool.flute_length, tool.flute_length));
     }
-    if top - lowest > tool.flute_length + 1e-6 {
+    if top - lowest > tool.flute_length + 1e-6 && kind != "undercut" {
         warnings.push(format!("{:.1} mm tief bei {:.1} mm Schneidenlänge", top - lowest, tool.flute_length));
     }
     let name = op["name"].as_str().unwrap_or(kind).to_string();

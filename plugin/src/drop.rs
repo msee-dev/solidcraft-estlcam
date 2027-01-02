@@ -11,6 +11,9 @@ pub enum Shape {
     Bull(f64),
     /// The full angle in degrees, and the radius of the flat tip.
     Cone { angle: f64, tip: f64 },
+    /// Widest at its flat end: the part's wall hangs over it. How much its radius shrinks for each mm
+    /// up, how high it cuts, and the neck's radius above that.
+    Under { slope: f64, height: f64, neck: f64 },
 }
 
 impl Shape {
@@ -18,7 +21,7 @@ impl Shape {
     #[inline]
     pub fn rise(&self, r: f64, d: f64) -> f64 {
         match self {
-            Shape::Flat => 0.0,
+            Shape::Flat | Shape::Under { .. } => 0.0,
             Shape::Ball => r - (r * r - d * d).max(0.0).sqrt(),
             Shape::Bull(c) => {
                 let e = (d - (r - c)).max(0.0);
@@ -28,10 +31,25 @@ impl Shape {
         }
     }
 
+    /// How high over its tip the cutter takes material `d` away from its axis.
+    pub fn cuts(&self, r: f64, d: f64) -> f64 {
+        match self {
+            Shape::Under { neck, .. } if d <= *neck => f64::INFINITY,
+            Shape::Under { slope, height, .. } => if *slope > 1e-9 { ((r - d) / slope).min(*height) } else { *height },
+            _ => f64::INFINITY,
+        }
+    }
+
     /// How high material may still stand at `p` after the tip went straight from `a` to `b`;
     /// `None` where the cutter does not come. On a slope it is not the nearest place that cuts
     /// deepest, but one further down.
     pub fn left(&self, r: f64, a: [f64; 3], b: [f64; 3], p: P2) -> Option<f64> {
+        if let Shape::Under { slope, height, neck } = self {
+            // Further out it is under something.
+            let away = point_seg(p, [a[0], a[1]], [b[0], b[1]]);
+            let open = if *slope > 1e-9 { r - slope * height } else { *neck };
+            return (away <= open).then(|| a[2].max(b[2]));
+        }
         let d = [b[0] - a[0], b[1] - a[1]];
         let len = d[0].hypot(d[1]);
         if len < 1e-6 {
@@ -160,6 +178,46 @@ impl Part {
         all.filter_map(at).min_by(f64::total_cmp)
     }
 
+    /// How far a cutter that is widest below gets into the part sideways, with its tip at `z` over `c`.
+    /// What its end and its upper edge only touch does not count.
+    pub fn bite(&self, c: P2, z: f64, r: f64, shape: Shape) -> f64 {
+        let Shape::Under { slope, height, neck } = shape else { return 0.0 };
+        const TOUCH: f64 = 0.01;
+        // From which height to which, and the radius at the lower end and its change upwards.
+        let bands = [(z + TOUCH, z + height - TOUCH, r - slope * TOUCH, slope), (z + height - TOUCH, f64::MAX, neck, 0.0)];
+        let index = |v: f64, k: usize, n: usize| (((v - self.origin[k]) / self.cell).floor().max(0.0) as usize).min(n - 1);
+        let mut deepest = 0.0_f64;
+        for y in index(c[1] - r, 1, self.ny)..=index(c[1] + r, 1, self.ny) {
+            for x in index(c[0] - r, 0, self.nx)..=index(c[0] + r, 0, self.nx) {
+                for &i in &self.cells[y * self.nx + x] {
+                    let t = &self.tris[i as usize];
+                    if t.top <= z + TOUCH {
+                        break;
+                    }
+                    if t.x.0 - c[0] > r || c[0] - t.x.1 > r || t.y.0 - c[1] > r || c[1] - t.y.1 > r {
+                        continue;
+                    }
+                    let low = t.p[0][2].min(t.p[1][2]).min(t.p[2][2]);
+                    for (from, to, wide, slope) in bands {
+                        let (lo, hi) = (low.max(from), t.top.min(to));
+                        if lo > hi {
+                            continue;
+                        }
+                        let room = |h: f64| level(t, h, c) - (wide - slope * (h - from));
+                        // The triangle's distance at a height is convex over the heights.
+                        let (mut a, mut b) = (lo, hi);
+                        while b - a > 1e-3 {
+                            let third = (b - a) / 3.0;
+                            if room(a + third) < room(b - third) { b -= third } else { a += third }
+                        }
+                        deepest = deepest.max(-room((a + b) / 2.0).min(room(lo)).min(room(hi)));
+                    }
+                }
+            }
+        }
+        deepest
+    }
+
     /// The lowest height of the tool's tip over `c`, or `floor` when nothing higher is below it.
     pub fn height(&self, c: P2, r: f64, shape: Shape, floor: f64) -> f64 {
         let index = |v: f64, k: usize| ((v - self.origin[k]) / self.cell).floor() as i64;
@@ -202,6 +260,30 @@ impl Part {
     }
 }
 
+/// How far a triangle is from `c` at the height `h`, one of its own.
+fn level(t: &Tri, h: f64, c: P2) -> f64 {
+    let flat = |p: [f64; 3]| [p[0], p[1]];
+    let mut at: [P2; 3] = [[0.0; 2]; 3];
+    let mut n = 0;
+    for k in 0..3 {
+        let (a, b) = (t.p[k], t.p[(k + 1) % 3]);
+        if (a[2] - h).abs() < 1e-9 {
+            at[n] = flat(a);
+            n += 1;
+        } else if (a[2] - h) * (b[2] - h) < 0.0 && (b[2] - h).abs() >= 1e-9 {
+            at[n] = add(flat(a), sub(flat(b), flat(a)), (h - a[2]) / (b[2] - a[2]));
+            n += 1;
+        }
+    }
+    match n {
+        0 => f64::MAX,
+        1 => dist(at[0], c),
+        2 => point_seg(c, at[0], at[1]),
+        _ if (0..3).fold(false, |i, k| i ^ crosses(at[k], at[(k + 1) % 3], c)) => 0.0,
+        _ => (0..3).map(|k| point_seg(c, at[k], at[(k + 1) % 3])).fold(f64::MAX, f64::min),
+    }
+}
+
 /// `known` is a height already found: what cannot be higher is not worked out.
 fn touch(t: &Tri, c: P2, r: f64, shape: Shape, known: f64) -> f64 {
     let mut z = f64::MIN;
@@ -218,7 +300,7 @@ fn touch(t: &Tri, c: P2, r: f64, shape: Shape, known: f64) -> f64 {
         let flat = n[0].hypot(n[1]);
         let away = match shape {
             Shape::Ball => r * flat,
-            Shape::Flat => if flat > 1e-9 { r } else { 0.0 },
+            Shape::Flat | Shape::Under { .. } => if flat > 1e-9 { r } else { 0.0 },
             Shape::Bull(c) => if flat > 1e-9 { r - c + c * flat } else { 0.0 },
             // On a slope flatter than the cone the tip touches, otherwise its rim.
             Shape::Cone { angle, tip } => {
@@ -276,7 +358,7 @@ fn edge(a: [f64; 3], b: [f64; 3], c: P2, r: f64, shape: Shape, known: f64) -> f6
     // Steepness along the edge, per unit of length.
     let s = slope / l;
     let best = match shape {
-        Shape::Flat => if slope > 0.0 { hi } else { lo },
+        Shape::Flat | Shape::Under { .. } => if slope > 0.0 { hi } else { lo },
         Shape::Ball => {
             // Slope of the circle cut out of the ball by the edge's upright plane.
             let cut = (r * r - off * off).sqrt();

@@ -168,7 +168,8 @@ def leads(f, contour=False):
 MATERIALS = ["Weichholz", "Hartholz", "MDF / Multiplex", "Kunststoff (POM, PE)", "Acrylglas", "Aluminium", "Messing", "GFK / CFK"]
 TOOLS_OWN = "Werte des Werkzeugs"
 KINDS = {"Schaftfräser": "kind-end", "Torusfräser": "kind-bull", "Kugelfräser": "kind-ball", "V-Fräser": "kind-v", "Gravierstichel": "kind-engraver",
-         "Planfräser": "kind-face", "Bohrer": "kind-drill", "Zentrierbohrer": "kind-spot"}
+         "Planfräser": "kind-face", "Bohrer": "kind-drill", "Zentrierbohrer": "kind-spot",
+         "Schwalbenschwanzfräser": "kind-dovetail", "T-Nutfräser": "kind-tslot"}
 
 
 def sheet(f):
@@ -254,6 +255,17 @@ direction(chamfer.section("Durchgänge", False))
 chamfer.number("tip", "Spitzenüberstand", "Wie weit die Spitze unter der Fase läuft", 0.5, 0, 20, "mm")
 outputs(chamfer)
 
+
+
+def under_the_rim(f):
+    f.pick("picks", "Nuten", "Boden oder schräge Wand im Modell anklicken, auch neben dem Grat einer Leiste. Leer: alle, zu denen der Fräser passt", "face", "edge")
+    offset(f)
+
+
+undercut = operation(down=False, main=under_the_rim)
+direction(undercut.section("Durchgänge", False))
+outputs(undercut)
+
 rough = operation(over="way", main=lambda f: f.choice("area", "Bereich", "Ganzes Rohteil räumt auch rings um das Teil", "Ganzes Rohteil", "Nur über dem Modell"))
 clearing(rough, fine=True)
 direction(rough.section("Durchgänge", False))
@@ -277,18 +289,21 @@ def data(f):
     return f.number("step_over", "Bahnabstand", "Prozent des Durchmessers", 40, 1, 90)
 
 
-POINTED = ["V-Fräser", "Gravierstichel", "Zentrierbohrer"]
+POINTED, UNDER = ["V-Fräser", "Gravierstichel", "Zentrierbohrer"], ["Schwalbenschwanzfräser", "T-Nutfräser"]
 tool = Form().string("old", "Kennung", "Vom Plugin gesetzt").number("number", "Nummer", "T-Nummer im Programm, wie an der Maschine", 1, 1, 999, whole=True)
 tool.pictured("kind", "Typ", "Form der Schneide", KINDS)
 tool.number("diameter", "Durchmesser", "Größter Schneidendurchmesser", 6, 0.1, 100, "mm")
 tool.number("corner", "Eckenradius", "Radius an der Stirn", 0.5, 0, 50, "mm", only=("kind", "Torusfräser"))
 tool.number("angle", "Spitzenwinkel", "Ganzer Winkel in Grad", 90, 5, 175, only=("kind", POINTED))
 tool.number("tip", "Spitzenbreite", "Durchmesser der flachen Spitze. 0: spitz", 0, 0, 50, "mm", only=("kind", POINTED))
+tool.number("side", "Flankenwinkel", "Wie weit eine Seite zur Achse geneigt ist, in Grad", 15, 1, 60, only=("kind", "Schwalbenschwanzfräser"))
+tool.number("neck", "Halsdurchmesser", "Dickste Stelle über der Schneide, so weit sie in die Nut kommt. Beim Schwalbenschwanzfräser heißt 0: so dick wie die Schneide oben", 0, 0, 100, "mm", only=("kind", UNDER))
 tool.number("flutes", "Schneiden", "Anzahl", 2, 1, 20, whole=True)
+# It makes the form of some.
+tool.number("flute_length", "Schneidenlänge", "Wie hoch der Fräser schneidet", 20, 0.1, 1000, "mm", only={"any": [{"field": "more", "eq": True}, {"field": "kind", "in": UNDER}]})
 tool.switch("more", "Mehr Einstellungen", "Ohne Haken gelten übliche Längen und vorsichtige Schnittwerte", False).hidden = True
 tool.string("name", "Name", "Leer: der Typ")
-tool.section("Maße").number("flute_length", "Schneidenlänge", "Bis zum Schaft", 20, 0.1, 1000, "mm")
-tool.number("shank", "Schaftdurchmesser", "Über der Schneide; wird gegen das Teil geprüft", 6, 0.1, 100, "mm")
+tool.section("Maße").number("shank", "Schaftdurchmesser", "Über der Schneide; wird gegen das Teil geprüft", 6, 0.1, 100, "mm")
 tool.number("reach", "Ausspannlänge", "Von der Spitze bis zur Spannzange", 25, 0.1, 1000, "mm")
 data(tool.section("Schnittwerte ohne Materialwahl", False))
 tool.section("Angaben", False).string("maker", "Hersteller", "Freier Text").string("article", "Artikelnummer", "Freier Text").string("note", "Bemerkung", "Freier Text")
@@ -365,7 +380,7 @@ browser = panel(
     "/ops", [("name", "Schritt"), ("info", "Fräser, Zeit, Hinweise")], "edit", "multi")
 library = panel(
     "tools", "Meine Fräser", ["bottom", "right", "left"],
-    [[button("Habe ich / nicht", "toggle"), button("Neu", "tool-new"), button("Aus Katalog", "catalog-open"), button("Bearbeiten", "edit"), button("Materialwerte", "tool-data-open"),
+    [[button("Habe ich / nicht", "toggle"), button("Neu", "tool"), button("Aus Katalog", "catalog-open"), button("Bearbeiten", "edit"), button("Materialwerte", "tool-data-open"),
       button("Duplizieren", "copy"), button("Löschen", "delete"), button("CSV-Datei", "tool-file"), button("Meine Maschine", "machine")]],
     "/tools", [("have", "Habe ich"), ("number", "Nr."), ("name", "Name"), ("kind", "Typ"), ("diameter", "Ø mm"), ("flutes", "Z"), ("flute_length", "Schneide"), ("rpm", "U/min"), ("feed", "Vorschub"),
                ("plunge", "Eintauchen"), ("step_down", "Zustellung"), ("used", "Verwendet in")], "edit")
@@ -383,27 +398,28 @@ ui = {
                 {"name": "Fräser", "entries": ["tools"]}]},
             {"name": "Profi", "groups": [
                 {"name": "Rohteil", "entries": ["setup"]},
-                {"name": "Fräsen", "entries": ["face", "pocket", "contour", "chamfer"]},
+                {"name": "Fräsen", "entries": ["face", "pocket", "contour", "undercut", "chamfer"]},
                 {"name": "Bohren", "entries": ["drill"]},
                 {"name": "3D-Form", "entries": ["rough", "parallel"]},
                 {"name": "Nacharbeiten", "entries": ["finish", "assign"]},
-                {"name": "Einrichten", "entries": ["machine", "catalog", "tool-new", "tool-file"]}]}],
+                {"name": "Einrichten", "entries": ["machine", "catalog", "tool", "tool-file"]}]}],
         "panels": [["left", ["browser"]]], "builtin_panels": ["browser"], "on_enter": "enter", "on_exit": "refresh"}],
 }
 
 forms = [("part", "Teil fräsen", part), ("setup", "Rohteil und Nullpunkt", setup), ("face", "Oberfläche fräsen", face), ("pocket", "Tasche fräsen", pocket), ("contour", "Ausschneiden", contour),
-         ("chamfer", "Kante anfasen", chamfer), ("drill", "Löcher bohren", drill), ("rough", "Form grob fräsen", rough), ("parallel", "Form fein fräsen", parallel), ("simulate", "Ansehen", simulate)]
+         ("undercut", "Grat- und T-Nut", undercut), ("chamfer", "Kante anfasen", chamfer), ("drill", "Löcher bohren", drill), ("rough", "Form grob fräsen", rough), ("parallel", "Form fein fräsen", parallel), ("simulate", "Ansehen", simulate)]
 entries = [entry(n, t, f, hook=True) for n, t, f in forms]
 entries += [entry("post", "Programm speichern", post, "Speichern", preview=False, hook=True, job=True), entry("machine", "Meine Maschine", machine, "Speichern", preview=False, hook=True, job=True),
-            entry("tool", "Fräser", tool, "Speichern", preview=False, hook=True), entry("assign", "Fräser tauschen", assign, "Tauschen", preview=False, hook=True),
+            entry("tool", "Eigener Fräser", tool, "Speichern", preview=False, hook=True), entry("assign", "Fräser tauschen", assign, "Tauschen", preview=False, hook=True),
             entry("catalog", "Aus dem Katalog", catalog, "Übernehmen", preview=False, hook=True), entry("tool-data", "Schnittwerte je Material", tool_data, "Speichern", preview=False, hook=True),
             entry("tool-file", "Fräserliste als CSV-Datei", tool_file, preview=False)]
-actions = [("tool-new", "Neuer Fräser"), ("catalog-open", "Aus Katalog ..."), ("tool-data-open", "Materialwerte ..."), ("assign-open", "Fräser tauschen ..."),
+actions = [("catalog-open", "Aus Katalog ..."), ("tool-data-open", "Materialwerte ..."), ("assign-open", "Fräser tauschen ..."),
            ("tools", "Meine Fräser"), ("finish", "Reste fräsen"), ("edit", "Bearbeiten"), ("copy", "Duplizieren"),
            ("delete", "Löschen"), ("up", "Nach oben"), ("down", "Nach unten"), ("toggle", "Ein / Aus"), ("recalc", "Neu berechnen")]
 entries += [entry(n, t, job=n in ("recalc", "finish")) for n, t in actions] + [entry("refresh", "Arbeitsschritte auffrischen", effect="read"), entry("enter", "Arbeitsbereich öffnen", effect="read")]
 # A panel's button says which panel it is in, and a form with a hook takes only what its schema allows.
-next(e for e in entries if e["name"] == "machine")["input_schema"]["additionalProperties"] = True
+for shown in ("machine", "tool"):
+    next(e for e in entries if e["name"] == shown)["input_schema"]["additionalProperties"] = True
 # The host tells a workspace's hook which workspace it is.
 for hook in entries[-2:]:
     hook["input_schema"]["properties"]["workspace"] = {"type": "string", "title": "Arbeitsbereich"}

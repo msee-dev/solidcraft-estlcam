@@ -13,7 +13,9 @@ pub const ENGRAVER: &str = "Gravierstichel";
 pub const FACE: &str = "Planfräser";
 pub const DRILL: &str = "Bohrer";
 pub const SPOT: &str = "Zentrierbohrer";
-pub const KINDS: [&str; 8] = [END, BULL, BALL, V, ENGRAVER, FACE, DRILL, SPOT];
+pub const DOVETAIL: &str = "Schwalbenschwanzfräser";
+pub const TSLOT: &str = "T-Nutfräser";
+pub const KINDS: [&str; 10] = [END, BULL, BALL, V, ENGRAVER, FACE, DRILL, SPOT, DOVETAIL, TSLOT];
 
 /// Name, cutting speed in m/min, chip per tooth and cut depth as parts of the diameter.
 ///
@@ -48,6 +50,8 @@ fn starting_values(kind: &str, d: f64, flutes: f64, m: &Material) -> [f64; 5] {
         V => d * 0.5,
         ENGRAVER => d * 0.2,
         FACE => d * 0.3,
+        // They cut at full height, on a thin neck.
+        DOVETAIL | TSLOT => d * 0.25,
         _ => d,
     };
     let chip = (m.2 * effective).clamp(0.003, 0.12);
@@ -62,6 +66,7 @@ fn starting_values(kind: &str, d: f64, flutes: f64, m: &Material) -> [f64; 5] {
     let over = match kind {
         BALL => 8.0,
         FACE => 70.0,
+        DOVETAIL | TSLOT => if m.3 < 0.2 { 3.0 } else { 15.0 },
         _ => 40.0,
     };
     [rpm, feed, plunge, (down * 20.0).round().max(1.0) / 20.0, over]
@@ -70,8 +75,9 @@ fn starting_values(kind: &str, d: f64, flutes: f64, m: &Material) -> [f64; 5] {
 /// A complete tool with cutting data for every material.
 fn catalogue_tool(kind: &str, d: f64, angle: f64, corner: f64, tip: f64) -> Value {
     let flutes = match kind {
-        END | BULL | BALL | V | DRILL | SPOT => 2.0,
+        END | BULL | BALL | V | DRILL | SPOT | DOVETAIL => 2.0,
         FACE => 3.0,
+        TSLOT => 4.0,
         _ => 1.0,
     };
     made(kind, d, angle, corner, tip, flutes)
@@ -102,10 +108,38 @@ fn made(kind: &str, d: f64, angle: f64, corner: f64, tip: f64, flutes: f64) -> V
     })
 }
 
+/// A cutter that is widest at its end: how high it cuts, how much each side leans, and its neck.
+fn made_under(kind: &str, d: f64, high: f64, side: f64, neck: f64, flutes: f64) -> Value {
+    let mut t = made(kind, d, 90.0, 0.0, 0.0, flutes);
+    let size = |v: f64| v.to_string().replace('.', ",");
+    let lean = if kind == DOVETAIL { format!(" {}°", size(side)) } else { String::new() };
+    t["name"] = json!(format!("{kind} {} x {} mm{lean}", size(d), size(high)));
+    (t["flute_length"], t["side"], t["neck"], t["shank"], t["reach"]) = (json!(high), json!(side), json!(neck), json!(if kind == TSLOT && d > 16.5 { 10.0 } else { 8.0 }), json!(high + 15.0));
+    // One pass takes the whole height.
+    t["step_down"] = json!(high);
+    for v in t["presets"].as_object_mut().into_iter().flat_map(|p| p.values_mut()) {
+        v[3] = json!(high);
+    }
+    t
+}
+
+/// The neck of a cutter whose own is not known: a dovetail cutter's at its upper edge.
+fn usual_neck(kind: &str, d: f64, high: f64, side: f64) -> f64 {
+    let neck = if kind == DOVETAIL { d - 2.0 * high * side.to_radians().tan() } else { 0.45 * d };
+    (neck * 10.0).floor().max(1.0) / 10.0
+}
+
 /// Fills in what a short form leaves out: usual lengths, cutting data and the name.
 pub fn complete(t: &mut Value) {
     let v = |key: &str, other: f64| t[key].as_f64().unwrap_or(other);
-    let usual = made(text(t, "kind", END), v("diameter", 6.0), v("angle", 90.0), v("corner", 0.0), v("tip", 0.0), v("flutes", 2.0));
+    let (kind, d) = (text(t, "kind", END), v("diameter", 6.0));
+    let usual = if [DOVETAIL, TSLOT].contains(&kind) {
+        let side = if kind == DOVETAIL { v("side", 15.0) } else { 0.0 };
+        let high = v("flute_length", (d * if kind == DOVETAIL { 0.9 } else { 0.45 }).round().max(1.0));
+        made_under(kind, d, high, side, v("neck", usual_neck(kind, d, high, side)), v("flutes", 2.0))
+    } else {
+        made(kind, d, v("angle", 90.0), v("corner", 0.0), v("tip", 0.0), v("flutes", 2.0))
+    };
     if let (Some(t), Value::Object(usual)) = (t.as_object_mut(), usual) {
         for (key, v) in usual {
             if t.get(&key).is_none_or(Value::is_null) {
@@ -129,7 +163,15 @@ pub fn owned(list: &Value) -> Vec<Value> {
 /// Starting values of every material for a tool.
 pub fn presets(t: &Value) -> Value {
     let (d, z) = (t["diameter"].as_f64().unwrap_or(6.0), t["flutes"].as_f64().unwrap_or(2.0));
-    Value::Object(MATERIALS.iter().map(|m| (m.0.into(), json!(starting_values(text(t, "kind", END), d, z, m)))).collect())
+    let kind = text(t, "kind", END);
+    let values = |m: &Material| {
+        let mut v = starting_values(kind, d, z, m);
+        if let (DOVETAIL | TSLOT, Some(high)) = (kind, t["flute_length"].as_f64()) {
+            v[3] = high;
+        }
+        json!(v)
+    };
+    Value::Object(MATERIALS.iter().map(|m| (m.0.into(), values(m))).collect())
 }
 
 /// Writes whole numbers without their ".0", so more tools fit into the user's storage.
@@ -158,6 +200,8 @@ pub fn catalogue(kind: &str) -> Vec<Value> {
         V => [(6.0, 30.0), (6.0, 45.0), (6.0, 60.0), (6.0, 90.0), (12.0, 60.0), (12.0, 90.0), (16.0, 90.0), (20.0, 90.0), (20.0, 120.0), (32.0, 90.0)].iter().map(|t| catalogue_tool(kind, t.0, t.1, 0.0, 0.0)).collect(),
         ENGRAVER => [(3.175, 20.0, 0.1), (3.175, 30.0, 0.1), (3.175, 30.0, 0.2), (3.175, 45.0, 0.1), (3.175, 60.0, 0.2), (6.0, 30.0, 0.2)].iter().map(|t| catalogue_tool(kind, t.0, t.1, 0.0, t.2)).collect(),
         SPOT => [(3.0, 90.0), (6.0, 90.0), (8.0, 90.0), (10.0, 90.0), (6.0, 120.0), (10.0, 120.0)].iter().map(|t| catalogue_tool(kind, t.0, t.1, 0.0, 0.0)).collect(),
+        DOVETAIL => [(9.5, 9.5, 9.0), (12.7, 12.0, 14.0), (14.0, 14.0, 15.0), (14.3, 13.5, 15.0), (20.0, 17.0, 15.0), (20.0, 26.0, 10.0)].iter().map(|t| made_under(kind, t.0, t.1, t.2, usual_neck(kind, t.0, t.1, t.2), 2.0)).collect(),
+        TSLOT => [(12.5, 6.0, 5.0), (16.0, 8.0, 7.0), (18.0, 8.0, 8.0), (21.0, 9.0, 10.0), (25.0, 11.0, 12.0), (32.0, 14.0, 15.0)].iter().map(|t| made_under(kind, t.0, t.1, 0.0, t.2, 4.0)).collect(),
         _ => vec![],
     }
 }
@@ -201,6 +245,24 @@ pub fn read(t: &Value) -> Result<Tool, String> {
             }
             Shape::Cone { angle: number(t, "angle", 90.0, 5.0, 175.0)?, tip: tip / 2.0 }
         }
+        DOVETAIL | TSLOT => {
+            let side = if kind == DOVETAIL { number(t, "side", 15.0, 1.0, 60.0)? } else { 0.0 };
+            let height = number(t, "flute_length", 10.0, 0.1, 1000.0)?;
+            let slope = side.to_radians().tan();
+            let top = d - 2.0 * height * slope;
+            if top < 0.5 {
+                return Err(format!("Mit {side}° Flankenwinkel und {height} mm Schneidenlänge bliebe oben kein Fräser übrig. Den Winkel je Seite angeben, gemessen zur Achse"));
+            }
+            let neck = match number(t, "neck", 0.0, 0.0, 100.0)? {
+                n if n >= 0.5 => n,
+                _ if kind == DOVETAIL => usual_neck(kind, d, height, side).min(top),
+                _ => return Err("Beim T-Nutfräser fehlt der Halsdurchmesser. Den dünnen Teil über der Schneide messen, er muss durch die Öffnung der Nut passen".into()),
+            };
+            if neck > top + 0.05 {
+                return Err(format!("Der Hals ist mit {neck} mm dicker als der Fräser über seiner Schneide ({top:.1} mm)"));
+            }
+            Shape::Under { slope, height, neck: neck / 2.0 }
+        }
         k => return Err(format!("Unbekannter Werkzeugtyp {k}")),
     };
     let name = text(t, "name", "").trim();
@@ -231,12 +293,13 @@ pub fn value(t: &Value, material: &str, key: &str) -> Option<f64> {
 }
 
 /// The columns of a CSV file, and whether each is a number.
-const COLUMNS: [(&str, &str, bool); 20] = [
+const COLUMNS: [(&str, &str, bool); 22] = [
     ("number", "Nummer", true), ("name", "Name", false), ("kind", "Typ", false), ("diameter", "Durchmesser", true),
     ("flutes", "Schneiden", true), ("flute_length", "Schneidenlaenge", true), ("shank", "Schaft", true), ("reach", "Ausspannlaenge", true),
     ("corner", "Eckenradius", true), ("angle", "Spitzenwinkel", true), ("tip", "Spitzenbreite", true), ("rpm", "Drehzahl", true),
     ("feed", "Vorschub", true), ("plunge", "Eintauchvorschub", true), ("step_down", "Zustellung", true), ("step_over", "Bahnabstand", true),
     ("maker", "Hersteller", false), ("article", "Artikelnummer", false), ("note", "Bemerkung", false), ("have", "Vorhanden", false),
+    ("side", "Flankenwinkel", true), ("neck", "Hals", true),
 ];
 
 /// Semicolons and decimal commas, as a German spreadsheet reads it. A column per material holds
@@ -299,6 +362,8 @@ pub fn from_csv(data: &str) -> Result<Vec<Value>, String> {
         let extra = match cell("Typ") {
             BULL => "Eckenradius",
             V | ENGRAVER | SPOT => "Spitzenwinkel",
+            DOVETAIL => "Flankenwinkel",
+            TSLOT => "Hals",
             _ => "Nummer",
         };
         if let Some(n) = NEEDED.iter().chain([&extra]).find(|n| cell(n).is_empty()) {

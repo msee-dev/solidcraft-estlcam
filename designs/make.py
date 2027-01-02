@@ -4,6 +4,7 @@
 Writes package/estlcam-cam/tests/*.sc, which the test cases there open.
 """
 import json
+import math
 import pathlib
 import subprocess
 import sys
@@ -23,6 +24,18 @@ def cylinder(x, y, z, r, h, **more):
 
 CUT = {"operation": "cut"}
 JOIN = {"operation": "join"}
+
+
+def dovetail(at, wide, high, angle, length, operation, along="y"):
+    """A prism along y or x, `wide` at its foot around `at`, whose sides lean inwards by `angle`."""
+    x, y, z = at
+    top = wide / 2 - high * math.tan(math.radians(angle))
+    # The second axis of a sketch on XZ points down.
+    across, up = (x, -1) if along == "y" else (y, 1)
+    shape = [[across + side, up * level] for side, level in ((-wide / 2, z), (wide / 2, z), (top, z + high), (-top, z + high), (-wide / 2, z))]
+    plane = "XZ" if along == "y" else "YZ"
+    return [("sketch.create", {"plane": plane, "name": f"Grat {x} {y}"}), ("sketch.line", {"points": shape}), ("sketch.finish", {}),
+            ("solid.extrude", {"distance": length, "operation": operation})]
 
 designs = {
     # 120 x 80 x 18 from (5, 7, 2): rounded corners, a pocket with an island, a stepped hole, a
@@ -270,6 +283,30 @@ designs = {
         ("solid.chamfer", {"edges": [[56, 30, 16]], "distance": 1}),
         ("solid.chamfer", {"edges": [[50, 0, 18], [50, 60, 18], [0, 30, 18], [100, 30, 18]], "distance": 3}),
     ],
+    # What only cutters that widen below get to. A board with a sliding dovetail's groove through it, 20 wide
+    # below and 12 deep at 15 degrees, a stopped one that is as wide as a 14 mm cutter, and a T-slot.
+    "grooves": [
+        box(0, 0, 0, 200, 120, 25, body_name="Gratnut"),
+        *dovetail([40, 0, 13], 20, 12, 15, 120, "cut"),
+        *dovetail([90, 0, 15], 14, 10, 15, 80, "cut"),
+        box(140.7, 0, 9, 16.6, 120, 8, **CUT),
+        box(145, 0, 17, 8, 120, 8, **CUT),
+    ],
+    # The batten for the first of them: a dovetailed tenon on shoulders, lying on its broad side.
+    "batten": [
+        box(0, 0, 0, 180, 40, 30, body_name="Gratleiste"),
+        box(0, 0, 18, 180, 40, 12, **CUT),
+        *dovetail([0, 20, 18], 20 - 24 * math.tan(math.radians(15)), 12, -15, 180, "join", along="x"),
+    ],
+    # A keyhole to hang something up by: in through the hole, then along under the face.
+    "hanger": [
+        box(0, 0, 0, 80, 60, 18, body_name="Aufhaenger"),
+        cylinder(40, 15, 8, 7, 10, **CUT),
+        box(37, 15, 8, 6, 25, 10, **CUT),
+        cylinder(40, 40, 8, 3, 10, **CUT),
+        box(33.5, 15, 8, 13, 25, 5, **CUT),
+        cylinder(40, 40, 8, 6.5, 5, **CUT),
+    ],
     # Components: one that was moved and turned, with another one in it, two more copies of it, and
     # one turned on its place, where its box stays the same.
     "components": [
@@ -324,7 +361,7 @@ for name, body in (("plate", "Platte"), ("chamfer", "Fase"), ("curved", "Griff")
     (answers / f"{name}.json").write_text(json.dumps(said, separators=(",", ":")) + "\n")
 
 # The same as a list of calls with their answers or errors, where a body takes several.
-for name in ("below", "rounded", "crossed", "stool", "undercut", "holes", "edged", "joinery", "fittings", "flange", "notch", "components"):
+for name in ("below", "rounded", "crossed", "stool", "undercut", "holes", "edged", "joinery", "fittings", "flange", "notch", "grooves", "batten", "hanger", "components"):
     if only and name not in only:
         continue
     calls = []

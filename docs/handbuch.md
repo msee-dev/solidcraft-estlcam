@@ -312,6 +312,7 @@ Form, Taschen, Löcher, Fasen und zuletzt Ausschneiden. Danach **Ansehen** und *
 | <img src="../package/estlcam-cam/icons/face.svg" width="24" alt=""> | Oberfläche fräsen | Nimmt ab, was oben zu viel ist | Plan-, Schaft-, Torusfräser | das ganze Rohteil |
 | <img src="../package/estlcam-cam/icons/pocket.svg" width="24" alt=""> | Tasche fräsen | Taschen, Stufen, kleine Durchbrüche | Schaft-, Torusfräser | alle |
 | <img src="../package/estlcam-cam/icons/contour.svg" width="24" alt=""> | Ausschneiden | An Wänden entlang, mit Haltestegen | Schaft-, Torusfräser | Ausschnitte und Außenkontur |
+| <img src="../package/estlcam-cam/icons/undercut.svg" width="24" alt=""> | Grat- und T-Nut | Gratnuten, Flanken von Gratleisten, T-Nuten, Aufhängelöcher | Schwalbenschwanz-, T-Nutfräser | alle, zu denen der Fräser passt |
 | <img src="../package/estlcam-cam/icons/chamfer.svg" width="24" alt=""> | Kante anfasen | Modellierte Fasen und Senkungen | V-Fräser, Gravierstichel, Zentrierbohrer | alle mit passendem Winkel |
 | <img src="../package/estlcam-cam/icons/drill.svg" width="24" alt=""> | Löcher bohren | Bohren oder nur zentrieren | Bohrer; Zentrierbohrer, V-Fräser | Löcher mit dem Durchmesser des Bohrers |
 | <img src="../package/estlcam-cam/icons/rough.svg" width="24" alt=""> | Form grob fräsen | Räumt um freie Formen in Stufen | Schaft-, Torusfräser | das ganze Rohteil |
@@ -337,7 +338,7 @@ Diese Felder unter **Mehr Einstellungen** kommen in mehreren Dialogen vor:
 | Zustellung | Größte Tiefe je Durchgang. 0: Wert des Fräsers |
 | Bahnabstand | Abstand der Bahnen in Prozent des Durchmessers. 0: Wert des Fräsers |
 | Fräsrichtung | **Gleichlauf** oder **Gegenlauf**, für eine rechtsdrehende Spindel |
-| Nur, was noch steht | Fährt nur, wo frühere Schritte etwas übrig gelassen haben, siehe 6.11 |
+| Nur, was noch steht | Fährt nur, wo frühere Schritte etwas übrig gelassen haben, siehe 6.12 |
 | Aufmaß Wand, Aufmaß Boden | Bleibt für einen späteren Schritt stehen |
 | Durchfrästiefe | So weit geht es unter das Teil, voreingestellt 0,2 mm |
 | Eintauchen: Art | **Rampe** taucht schräg ein, in Taschen als Helix. **Senkrecht** nur mit Fräsern, die über die Mitte schneiden |
@@ -398,7 +399,7 @@ Schnittbreite. Beim Anschnitt und in engen Ecken ist die Last kurz höher, dort 
 
 Ohne eigene Zustellung fräst Schonend dreimal so tief wie Normal, höchstens aber die Schneidenlänge. Es taucht immer mit einer Helix ein.
 
-Dazu kommen Schlichten (6.13, nur bei Normal), Versatz (6.14), An- und Abfahrt (6.15) und freigefräste Innenecken (6.16).
+Dazu kommen Schlichten (6.14, nur bei Normal), Versatz (6.15), An- und Abfahrt (6.16) und freigefräste Innenecken (6.17).
 
 ### 6.6 Ausschneiden
 
@@ -418,9 +419,42 @@ Fährt an Wänden entlang: erst die Ausschnitte, zuletzt die Außenkontur.
 Hinter jedem Steg geht der Fräser auf einer Rampe wieder hinunter. Ohne Stege liegt das Teil nach dem letzten Durchgang lose, ebenso das Innere eines
 Ausschnitts. Dann muss beides anders gehalten werden.
 
-Schlichten, Versatz, An- und Abfahrt und Innenecken beschreiben 6.13 bis 6.16.
+Schlichten, Versatz, An- und Abfahrt und Innenecken beschreiben 6.14 bis 6.17.
 
-### 6.7 Kante anfasen
+### 6.7 Grat- und T-Nut
+
+Fräst, was unter einem Rand liegt: Gratnuten, die schrägen Flanken einer Gratleiste, T-Nuten und Aufhängelöcher. Du zeichnest Nut und Leiste im Modell
+so, wie sie werden sollen. **Teil fräsen** macht den Schritt von selbst, wenn unter **Meine Fräser** ein passender Fräser steht, und nennt sonst, welcher
+fehlt.
+
+![Brett mit durchgehender und abgesetzter Gratnut und einer T-Nut: links das Modell, rechts das gefräste Teil](bilder/gratnut.png)
+
+![Gratleiste, liegend gefräst: Der Fräser fährt an beiden Seiten des Grats entlang](bilder/gratleiste.png)
+
+| Feld | Bedeutung |
+| --- | --- |
+| Nuten | Boden oder schräge Wand anklicken, auch neben dem Grat einer Leiste. Leer: alle, zu denen der Fräser passt |
+| Manueller Versatz | Für die Passung, siehe 6.15. An der Leiste macht −0,05 mm den Grat insgesamt 0,1 mm schmaler, in der Nut macht es sie 0,1 mm breiter |
+
+Der Fräser muss passen:
+
+- **Schwalbenschwanz**: Der Flankenwinkel von Fräser und Modell muss auf 0,1° gleich sein, und die Schneide mindestens so lang, wie die Nut tief ist.
+- **T-Nut**: Die Schneide darf höchstens so hoch sein wie der Hohlraum, und der Fräser muss weit genug über seinen Hals hinausragen. Ist der Hohlraum
+  höher, fräst er in mehreren Lagen.
+- Er darf nicht breiter sein als die Nut an ihrem Boden. Ist er schmaler, fährt er an beiden Wänden entlang.
+
+So läuft es ab:
+
+1. **Tasche fräsen** räumt zuerst die Öffnung mit einem Schaftfräser. Bei einer T-Nut ist das Pflicht, sonst steht dem Hals Material im Weg.
+2. Der Schwalbenschwanz- oder T-Nutfräser fährt vom Rand des Rohteils her **seitlich** hinein und wieder hinaus. Dort darf keine Spannpratze stehen. In
+   ein Aufhängeloch taucht er durch dessen Öffnung ein.
+
+- Eine Gratnut fräst er in einem Zug auf voller Tiefe. In mehreren Lagen würde seine breite Spitze weiter oben in die Flanken schneiden.
+- Das Ende einer abgesetzten Nut bleibt rund. Die Leiste dort kürzen oder runden.
+- Eine Gratleiste braucht im Modell neben dem Grat eine Schulter, auf deren Boden der Fräser läuft. Ein Grat, der bis zur Unterseite reicht, geht nicht.
+- Erst ein Probestück in Restholz fräsen und den Versatz danach einstellen.
+
+### 6.8 Kante anfasen
 
 Fräst Fasen und Senkungen, die im Modell vorhanden sind. Der Winkel des Fräsers muss passen: für 45° ein V-Fräser mit 90°.
 
@@ -431,7 +465,7 @@ Fräst Fasen und Senkungen, die im Modell vorhanden sind. Der Winkel des Fräser
 | Kanten | Fasenflächen oder ihre Kanten anklicken. Leer: alle Fasen und Senkungen mit passendem Winkel |
 | Spitzenüberstand | So weit läuft die Spitze unter der Fase, voreingestellt 0,5 mm. Die Spitze selbst schneidet schlecht |
 
-### 6.8 Löcher bohren
+### 6.9 Löcher bohren
 
 Bohrt alle Löcher mit dem Durchmesser des Bohrers. Löcher ohne passenden Bohrer fräsen **Tasche fräsen** oder **Ausschneiden** mit einem dünneren Schaftfräser.
 
@@ -445,7 +479,7 @@ Bohrt alle Löcher mit dem Durchmesser des Bohrers. Löcher ohne passenden Bohre
 | Durchbohrtiefe | Unter das Teil, die Bohrerspitze kommt dazu |
 | Zentriertiefe | Beim Zentrieren: Tiefe unter der Oberseite, voreingestellt 1 mm |
 
-### 6.9 Form grob fräsen
+### 6.10 Form grob fräsen
 
 Räumt rings um und über freien Formen in Stufen bis zur tiefsten Tasche oder Schräge und lässt ein Aufmaß für das feine Fräsen stehen. Was darunter
 bleibt, nimmt **Ausschneiden**.
@@ -463,7 +497,7 @@ bleibt, nimmt **Ausschneiden**.
 | Unterkante verschieben | Endet höher (positiv) oder tiefer (negativ) als die tiefste Tasche oder Schräge |
 | Aufmaß Wand, Aufmaß Boden | Voreingestellt 0,5 mm seitlich und 0,3 mm nach oben |
 
-### 6.10 Form fein fräsen
+### 6.11 Form fein fräsen
 
 Fräst geneigte und gewölbte Flächen mit Kugel- oder Torusfräser in parallelen Bahnen fertig.
 
@@ -481,7 +515,7 @@ An steilen Flächen quer zur Bahn bleiben höhere Rillen. Dort hilft ein kleiner
 > **Zuerst grob fräsen.** Dieser Schritt fährt sofort auf die fertige Fläche, ohne Stufen. Steht dort noch viel Material, nennt das Plugin die Tiefe.
 > Ist sie größer als die Schneidenlänge, lehnt es den Schritt ab. Dasselbe gilt für **Kante anfasen**, wenn über der Fase noch Material steht.
 
-### 6.11 Reste fräsen
+### 6.12 Reste fräsen
 
 Ein großer Fräser ist schnell, kommt aber nicht überall hin. Der Knopf **Reste fräsen** sucht, was nach allen Schritten noch steht, und ergänzt
 Schritte mit kleineren deiner Fräser an der richtigen Stelle. Steht nichts mehr, macht er runde Innenecken mit einem dünneren Fräser enger.
@@ -493,7 +527,7 @@ Ausschneiden, Form grob fräsen und Form fein fräsen. **Schonend** rechnet imme
 
 Ändert sich ein früherer Schritt, werden die späteren neu berechnet.
 
-### 6.12 Fräser tauschen
+### 6.13 Fräser tauschen
 
 Gibt mehreren Schritten auf einmal einen anderen Fräser.
 
@@ -506,7 +540,7 @@ Passt der neue bei einem Schritt nicht, bleibt alles, wie es war, und die Meldun
 
 Der Entwurf behält eine Kopie jedes verwendeten Fräsers. Änderungen unter **Meine Fräser** kommen erst mit **Neu berechnen** an.
 
-### 6.13 Schruppen und Schlichten
+### 6.14 Schruppen und Schlichten
 
 **Tasche fräsen** und **Ausschneiden** haben das Feld **Bearbeitung**:
 
@@ -527,13 +561,13 @@ Der Entwurf behält eine Kopie jedes verwendeten Fräsers. Änderungen unter **M
 Wo der Schruppgang nicht hinkam, etwa in einem engen Kanal, schlichtet der Fräser in Stufen der normalen Zustellung,
 dort nie schneller als mit dem normalen Vorschub.
 
-### 6.14 Versatz für Passungen
+### 6.15 Versatz für Passungen
 
 **Manueller Versatz** verschiebt die Bahn: positiv vom Teil weg, negativ ins Teil hinein. Damit wird eine Passung lockerer oder fester, ohne das
 Modell zu ändern. Beispiel: −0,1 mm an einem runden Ausschnitt macht ihn im Durchmesser 0,2 mm größer. Ins Teil hinein sind höchstens 80 % des
 Fräserradius erlaubt; die Kollisionsprüfung rechnet den Versatz ein.
 
-### 6.15 An- und Abfahrt
+### 6.16 An- und Abfahrt
 
 ![Ausschneiden mit gewähltem Startpunkt, Anfahrt im Bogen, Abfahrt in einer Geraden und zwei Stegen an angeklickten Stellen](bilder/anfahrt.png)
 
@@ -554,7 +588,7 @@ Anfahrt und Abfahrt werden getrennt gewählt:
 - Eine Anfahrt bis 0,3 mm Länge ist zu kurz für eine Rampe. Sie entfällt, und der Fräser taucht entlang der Wand ein.
 - Reicht der Platz nicht oder steht dort noch Material, wird der Bogen kleiner. Ein Schlichtgang taucht nur dort ein, wo schon geschruppt ist.
 
-### 6.16 Innenecken freifräsen
+### 6.17 Innenecken freifräsen
 
 Ein runder Fräser lässt in jeder Innenecke eine Rundung stehen. Ein scharfkantiges Gegenstück, etwa ein Zapfen oder eine Zinke, passt dann nicht
 hinein. Beim Freifräsen fährt der Fräser an der Ecke schräg weiter, bis er ihre Spitze erreicht, und wieder zurück.
@@ -577,17 +611,19 @@ hinein. Beim Freifräsen fährt der Fräser an der Ecke schräg weiter, bis er i
 - Tiefe Ecken fräst er in Stufen der normalen Zustellung, auch wenn die Wand in einem Zug geschlichtet wird.
 - Ein Haltesteg in der Ecke bleibt stehen. Mit **Nur schruppen** bleiben die Ecken für das Schlichten.
 
-### 6.17 Fräser anlegen
+### 6.18 Fräser anlegen
 
-**Aus dem Katalog** übernimmt gängige Größen, einzeln oder alle eines Typs. **Neuer Fräser** öffnet ein leeres Formular:
+**Aus dem Katalog** übernimmt gängige Größen, einzeln oder alle eines Typs. **Eigener Fräser** öffnet ein leeres Formular:
 
 | Feld | Bedeutung |
 | --- | --- |
 | Nummer | T-Nummer im Programm, wie an der Maschine |
-| Typ | Schaftfräser, Torusfräser, Kugelfräser, V-Fräser, Gravierstichel, Planfräser, Bohrer oder Zentrierbohrer |
+| Typ | Schaftfräser, Torusfräser, Kugelfräser, V-Fräser, Gravierstichel, Planfräser, Bohrer, Zentrierbohrer, Schwalbenschwanzfräser oder T-Nutfräser |
 | Durchmesser | Größter Durchmesser der Schneide |
 | Eckenradius | Nur Torusfräser |
 | Spitzenwinkel, Spitzenbreite | Nur V-Fräser, Gravierstichel und Zentrierbohrer. Der Winkel ist der ganze, nicht der halbe |
+| Flankenwinkel | Nur Schwalbenschwanzfräser: Neigung **einer** Seite zur Achse. Nennt der Hersteller den ganzen Winkel, die Hälfte eintragen |
+| Halsdurchmesser | Nur Schwalbenschwanz- und T-Nutfräser: dickste Stelle über der Schneide, so weit sie in die Nut kommt. Am eigenen Fräser nachmessen, auch bei Fräsern aus dem Katalog |
 | Schneiden | Anzahl |
 | Schneidenlänge, Schaftdurchmesser, Ausspannlänge | Siehe Bild in Kapitel 3. Davon hängt ab, wie tief der Fräser kommt |
 | Schnittwerte ohne Materialwahl | Gelten, wenn im Setup kein Material gewählt ist |
@@ -605,7 +641,7 @@ Die meisten Meldungen nennen die Lösung gleich mit. Diese brauchen mehr Erklär
 
 | Meldung | Abhilfe |
 | --- | --- |
-| Innenecken bleiben rund … | Ein runder Fräser kann keine scharfe Ecke. **Reste fräsen** macht sie enger. Muss ein kantiges Gegenstück hinein, die Ecken freifräsen, siehe 6.16 |
+| Innenecken bleiben rund … | Ein runder Fräser kann keine scharfe Ecke. **Reste fräsen** macht sie enger. Muss ein kantiges Gegenstück hinein, die Ecken freifräsen, siehe 6.17 |
 | Nicht fertig gefräst: … | Dort passt keiner deiner Fräser. Den genannten anlegen und **Reste fräsen** drücken |
 | … ist zu kurz, nötig sind … mm | Nennt die Meldung die Ausspannung: weiter ausspannen und die **Ausspannlänge** anpassen. Nennt sie die Schneide, hilft nur ein Fräser mit längerer Schneide |
 | Kollisionsprüfung: … streift der Schaft | Der Schaft ist dicker als die Schneide. Fräser mit längerer Schneide wählen |
@@ -616,6 +652,8 @@ Die meisten Meldungen nennen die Lösung gleich mit. Diese brauchen mehr Erklär
 | … gehört zu einem anderen Entwurf | Anderen Dateinamen eingeben oder **Vorhandene ersetzen** einschalten |
 | gewählte Stelle(n) gehören zu keiner fräsbaren Kontur | Das Modell hat sich geändert. Schritt bearbeiten und neu auswählen |
 | Es ist kein Material mehr da … | Frühere Schritte haben schon alles abgetragen. Schritt löschen oder Reihenfolge ändern |
+| Unter dem Rand nicht gefräst: … | Für die Grat- oder T-Nut fehlt ein Fräser. Die Meldung nennt Winkel, Durchmesser und Schneidenlänge, siehe 6.7 |
+| Über der Schneide stehen … im Weg des Halses | Zuerst mit **Tasche fräsen** die Öffnung der Nut fräsen |
 | der Fräsweg wäre länger als 900 m | Größerer Fräser oder größere Zustellung |
 | used all 30,000 ms of guest time | Die Berechnung dauert zu lange. Bahnabstand größer wählen oder die Körper auf zwei Setups verteilen |
 | it asks for … fuel, and plugins may use … | Der höhere Rechenaufwand ist nicht freigegeben. Neu installieren und zustimmen |
@@ -625,7 +663,7 @@ Die meisten Meldungen nennen die Lösung gleich mit. Diese brauchen mehr Erklär
 - **Spannmittel, Maschinentisch und Spannzange** kennt das Plugin nicht.
 - **Alle Körper** eines Setups müssen gleich dick sein und auf einer Höhe liegen. Liegen sie dichter beisammen, als der Fräser dick ist, lassen sie sich nicht
   ausschneiden.
-- **Unterkanten** wie Fasen und Hinterschnitte fräst es von oben nicht. Haltestege werden dort um so viel höher, wie die Unterkante zurückspringt.
+- **Unterkanten** wie Fasen fräst es von oben nicht, Hinterschnitte nur als Grat- und T-Nut (6.7). Haltestege werden dort um so viel höher, wie die Unterkante zurückspringt.
 - **Viele Löcher**: 300 runde Löcher in einer Platte gehen. Kommen große Rundungen oder freie Formen dazu, kann das Plugin ein Teil ablehnen, weil es zu grob würde.
 - **Reste** unter 0,05 mm zählen nicht. Das Raster ist 0,25 mm fein, bei großen Rohteilen gröber.
 - **Teil fräsen** wählt die Fräser nach geschätzter Laufzeit und mit wenigen Wechseln. Der schnellste Plan ist es nicht immer.

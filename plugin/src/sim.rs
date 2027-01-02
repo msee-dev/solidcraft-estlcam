@@ -136,6 +136,16 @@ impl Stock {
         let (i0, i1) = (index(a[0].min(b[0]) - r, 0, self.nx), index(a[0].max(b[0]) + r + self.cell, 0, self.nx));
         let (j0, j1) = (index(a[1].min(b[1]) - r, 1, self.ny), index(a[1].max(b[1]) + r + self.cell, 1, self.ny));
         let low = a[2].min(b[2]);
+        if let Shape::Under { .. } = shape {
+            // What hangs over it stays, and only its upper side is known here.
+            for (k, p) in (j0..j1).flat_map(|j| (i0..i1).map(move |i| (j, i))).map(|(j, i)| (j * self.nx + i, self.center(i, j))).collect::<Vec<_>>() {
+                let away = point_seg(p, [a[0], a[1]], [b[0], b[1]]);
+                if away <= r && self.heights[k] > low && self.heights[k] <= low + shape.cuts(r, away) + 0.01 {
+                    self.heights[k] = low;
+                }
+            }
+            return;
+        }
         for j in j0..j1 {
             for i in i0..i1 {
                 let k = j * self.nx + i;
@@ -238,6 +248,64 @@ impl Stock {
             }
             stock = stock.coarser(1.25);
         }
+    }
+
+    /// The same where cutters went under what still stands: what hangs over there is a second mesh.
+    pub fn pictures(&self, name: &str, cuts: &[(&Tool, &[Move])]) -> Vec<Mesh> {
+        let mut hollow: Vec<Option<(f64, f64)>> = vec![None; self.heights.len()];
+        for (tool, moves) in cuts.iter().filter(|c| matches!(c.0.form, Shape::Under { .. })) {
+            let r = tool.diameter / 2.0;
+            for w in moves.windows(2).filter(|w| !matches!(w[1], Move::Rapid(_))) {
+                let (a, b) = (w[0].to(), w[1].to());
+                let seg = match &w[1] {
+                    Move::Arc(_, c, cw, _) => arc_seg(a, b, *c, *cw),
+                    _ => Seg { a: [a[0], a[1]], b: [b[0], b[1]], bulge: 0.0 },
+                };
+                let (n, z) = (chords(&seg, 0.05), a[2].min(b[2]));
+                for (p, q) in (0..n).map(|k| (seg.at(k as f64 / n as f64), seg.at((k + 1) as f64 / n as f64))) {
+                    for (k, c) in self.cells([p[0].min(q[0]) - r, p[1].min(q[1]) - r], [p[0].max(q[0]) + r, p[1].max(q[1]) + r]) {
+                        let away = point_seg(c, p, q);
+                        // To half a millimetre, or a leaning wall takes too many faces.
+                        let high = z + ((tool.form.cuts(r, away) * 2.0).round() / 2.0).min(1e3);
+                        if away <= r && high > z && self.heights[k] > high {
+                            let old = hollow[k].unwrap_or((z, high));
+                            hollow[k] = Some((old.0.min(z), old.1.max(high)));
+                        }
+                    }
+                }
+            }
+        }
+        if hollow.iter().all(Option::is_none) {
+            return vec![self.picture(name)];
+        }
+        let lower = Stock { heights: self.heights.iter().zip(&hollow).map(|(h, o)| o.map_or(*h, |o| o.0.min(*h))).collect(), ..*self };
+        let mut out = vec![lower.picture(name)];
+        // Blocks over the hollow, each as large as their heights are the same.
+        let mut lids = Mesh { name: format!("{name} oben"), color: out[0].color, ..Mesh::default() };
+        let block = |k: usize| hollow[k].map(|o| (o.1, self.heights[k]));
+        let mut done = vec![false; hollow.len()];
+        for k in 0..hollow.len() {
+            let Some((lo, hi)) = block(k).filter(|_| !done[k]) else { continue };
+            let (i, j) = (k % self.nx, k / self.nx);
+            let free = |done: &[bool], i: usize, j: usize| !done[j * self.nx + i] && block(j * self.nx + i) == Some((lo, hi));
+            let i1 = (i..self.nx).find(|i| !free(&done, *i, j)).unwrap_or(self.nx);
+            let j1 = (j..self.ny).find(|j| !(i..i1).all(|i| free(&done, i, *j))).unwrap_or(self.ny);
+            for row in j..j1 {
+                done[row * self.nx + i..row * self.nx + i1].fill(true);
+            }
+            let at = |k: usize, i: usize| self.origin[k] + i as f64 * self.cell;
+            let (a, b, c, d) = (at(0, i), at(0, i1), at(1, j), at(1, j1));
+            for q in [
+                [[a, c, hi], [b, c, hi], [b, d, hi], [a, d, hi]], [[a, c, lo], [a, d, lo], [b, d, lo], [b, c, lo]],
+                [[a, c, lo], [b, c, lo], [b, c, hi], [a, c, hi]], [[b, d, lo], [a, d, lo], [a, d, hi], [b, d, hi]],
+                [[b, c, lo], [b, d, lo], [b, d, hi], [b, c, hi]], [[a, d, lo], [a, c, lo], [a, c, hi], [a, d, hi]],
+            ] {
+                lids.clean_quad(q);
+            }
+        }
+        // As much as fits into one call to the host; a very fine hollow is left closed.
+        if lids.points.len() * 24 + lids.triangles.len() * 21 + lids.plain.len() * 14 < 950_000 { out.push(lids) } else { out[0] = self.picture(name) }
+        out
     }
 
     /// A thin coloured skin at a height for each cell, for the picture; `None` has none.
@@ -409,11 +477,15 @@ pub fn tool_mesh(tool: &Tool, at: [f64; 3], length: f64) -> Mesh {
         Shape::Ball => (1..=8).map(|k| (r * (k as f64 / 8.0 * std::f64::consts::FRAC_PI_2).sin(), 0.0)).map(|(d, _)| (d, tool.form.rise(r, d))).collect(),
         Shape::Bull(c) => std::iter::once((r - c, 0.0)).chain((1..=6).map(|k| r - c + c * (k as f64 / 6.0 * std::f64::consts::FRAC_PI_2).sin()).map(|d| (d, tool.form.rise(r, d)))).collect(),
         Shape::Cone { tip, .. } => vec![(tip, 0.0), (r, tool.form.rise(r, r))],
+        Shape::Under { slope, height, neck } => vec![(r, 0.0), (r - slope * height, height), (neck, height)],
     };
     profile.retain(|p| p.0 > 1e-6);
     let flutes = tool.flute_length.min(length).max(profile[profile.len() - 1].1);
-    profile.push((r, flutes));
-    if length > flutes + 0.1 {
+    match tool.form {
+        Shape::Under { neck, .. } => profile.push((neck, length.max(flutes + 0.1))),
+        _ => profile.push((r, flutes)),
+    }
+    if length > flutes + 0.1 && !matches!(tool.form, Shape::Under { .. }) {
         profile.extend([(tool.shank / 2.0, flutes), (tool.shank / 2.0, length)]);
     }
     m.points.push(at);

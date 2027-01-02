@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Grat- und T-Nut</title>
+  <path d="M6.02 40.75L32 55.75L32 38.25L22.8 32.94L27.67 47L10.35 37L15.22 28.56L6.02 23.25Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M57.98 40.75L32 55.75L32 38.25L57.98 23.25Z" fill="#8e9faf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10.35 37L27.67 47L22.8 32.94L15.22 28.56Z" fill="#328bd3" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32 8.25L57.98 23.25L32 38.25L6.02 23.25Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41.2 13.56L48.78 17.94L22.8 32.94L15.22 28.56Z" fill="#b9ddf8" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

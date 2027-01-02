@@ -85,7 +85,7 @@ class Icon:
         flutes = flutes if flutes is not None else (tip - top) * 0.55
         edge = tip - flutes
         self.cover(x, tip, LINE / 2)
-        shank = min(r, 6.5) if kind in ("face", "v", "spot") else r
+        shank = min(r, 6.5) if kind in ("face", "v", "spot", "dovetail", "tslot") else r
         self.draw(path([(x - shank, top), (x + shank, top), (x + shank, edge), (x - shank, edge)]), P2, INK)
         if kind == "end":
             shape = path([(x - r, edge), (x + r, edge), (x + r, tip), (x - r, tip)])
@@ -94,6 +94,9 @@ class Icon:
             shape = f"M{num(x - r)} {num(edge)}L{num(x + r)} {num(edge)}L{num(x + r)} {num(tip - c)}A{num(c)} {num(c)} 0 0 1 {num(x + r - c)} {num(tip)}L{num(x - r + c)} {num(tip)}A{num(c)} {num(c)} 0 0 1 {num(x - r)} {num(tip - c)}Z"
         elif kind == "ball":
             shape = f"M{num(x - r)} {num(edge)}L{num(x + r)} {num(edge)}L{num(x + r)} {num(tip - r)}A{num(r)} {num(r)} 0 0 1 {num(x - r)} {num(tip - r)}Z"
+        elif kind in ("dovetail", "tslot"):
+            upper = r if kind == "tslot" else r * 0.55
+            shape = path([(x - upper, edge), (x + upper, edge), (x + r, tip), (x - r, tip)])
         elif kind == "face":
             shape = path([(x - r * 0.75, edge), (x + r * 0.75, edge), (x + r, tip), (x - r, tip)])
         else:  # pointed: v, engraver, drill, spot
@@ -185,6 +188,16 @@ i.block(-7.5, -7.5, 0, 7.5, 7.5, 13)
 i.way([(r, -r, 0), (r, r, 0), (-r, r, 0)])
 i.arrow(i.at(r, r, 0), i.at(-4, r, 0), 10)
 i.save("contour")
+
+# Undercut: a sliding dovetail's groove, widest at its floor.
+i = Icon("Grat- und T-Nut")
+b, h, a, w, low = 12, 14, 3.5, 8, 5
+i.face([(-b, b, 0), (b, b, 0), (b, b, h), (a, b, h), (w, b, low), (-w, b, low), (-a, b, h), (-b, b, h)], P2)
+i.face([(b, -b, 0), (b, b, 0), (b, b, h), (b, -b, h)], P3)
+i.face([(-w, b, low), (w, b, low), (a, b, h), (-a, b, h)], A2)
+i.face([(-b, -b, h), (b, -b, h), (b, b, h), (-b, b, h)], P1)
+i.face([(-a, -b, h), (a, -b, h), (a, b, h), (-a, b, h)], A1)
+i.save("undercut")
 
 # Chamfer: the edges around the top face.
 i = Icon("Kante anfasen")
@@ -285,18 +298,15 @@ i.draw(path([(9, 5), (20, 5), (20, 59), (9, 59)]), A2, INK)
 i.mill(38, 51, 13, 6.5)
 i.save("catalog")
 
-# A tool, a new one, and its cutting data.
-i = Icon("Fräser")
-i.mill(32, 59, 5, 10)
-i.save("tool")
-i = Icon("Neuer Fräser")
+# A cutter of one's own, and its cutting data.
+i = Icon("Eigener Fräser")
 i.mill(20, 59, 5, 10)
 i.draw(ellipse(40, 45, 14, 14), GAP, GAP, 2.4)
 i.draw(ellipse(40, 45, 14, 14), A3)
 i.cover(54, 59)
 i.draw(path([(40, 38), (40, 52)], False), "none", GAP, ACTION)
 i.draw(path([(33, 45), (47, 45)], False), "none", GAP, ACTION)
-i.save("tool-new")
+i.save("tool")
 i = Icon("Materialwerte")
 i.mill(16, 59, 5, 9)
 for y, x in ((15, 40), (32, 52), (49, 43)):
@@ -312,7 +322,8 @@ for name, title, s in (("up", "Hoch", 1), ("down", "Runter", -1)):
 
 # The kinds of cutter for the list in the tool's form, which the host draws in one colour.
 KINDS = {"end": ("Schaftfräser", 10, None), "bull": ("Torusfräser", 10, None), "ball": ("Kugelfräser", 10, None), "v": ("V-Fräser", 20, 32),
-         "engraver": ("Gravierstichel", 9, 26), "face": ("Planfräser", 25, 18), "drill": ("Bohrer", 8, 40), "spot": ("Zentrierbohrer", 9, 22)}
+         "engraver": ("Gravierstichel", 9, 26), "face": ("Planfräser", 25, 18), "drill": ("Bohrer", 8, 40), "spot": ("Zentrierbohrer", 9, 22),
+         "dovetail": ("Schwalbenschwanzfräser", 17, 24), "tslot": ("T-Nutfräser", 20, 14)}
 for kind, (title, r, flutes) in KINDS.items():
     i = Icon(title, plain=True)
     i.mill(32, 59, 5, r, kind, flutes)

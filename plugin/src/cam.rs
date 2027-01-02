@@ -399,11 +399,11 @@ fn passes(from: f64, to: f64, step: f64) -> Vec<f64> {
     (1..=n).map(|i| from + (to - from) * i as f64 / n as f64).collect()
 }
 
-fn offsets(shape: &Shape<f64>, by: f64) -> Shape<f64> {
+pub(crate) fn offsets(shape: &Shape<f64>, by: f64) -> Shape<f64> {
     shape.parallel_offset(by, &ShapeOffsetOptions::default())
 }
 
-fn loops(shape: &Shape<f64>) -> Vec<Loop> {
+pub(crate) fn loops(shape: &Shape<f64>) -> Vec<Loop> {
     let all = shape.ccw_plines.iter().chain(&shape.cw_plines);
     all.map(|p| Loop::from_pline(&p.polyline)).filter(|l| !l.0.is_empty()).collect()
 }
@@ -482,7 +482,7 @@ pub fn reach(f: &Feature, diameter: f64) -> Option<Reach> {
 }
 
 /// The contour with its open stretches moved out by `by`, so the cutter clears the edge.
-fn run_out(contour: &Loop, open: &[bool], by: f64) -> Option<Loop> {
+pub(crate) fn run_out(contour: &Loop, open: &[bool], by: f64) -> Option<Loop> {
     if !open.contains(&true) {
         return Some(contour.clone());
     }
@@ -1107,8 +1107,9 @@ fn sides(f: &Feature) -> Vec<(Loop, Vec<bool>)> {
 /// How often a ramp goes along a short way at most; it is steeper then, at the plunge feed.
 const MOST_RUNS: f64 = 60.0;
 
-/// Clears a pocket or a cut-out whole. Returns what stays standing.
-pub fn pocket(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom: f64) -> Result<Vec<String>, String> {
+/// Clears a pocket or a cut-out whole, its open sides moved out by at least `open_by`. Returns what
+/// stays standing.
+pub fn pocket(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom: f64, open_by: f64) -> Result<Vec<String>, String> {
     let c = out.c;
     let through = f.kind == Kind::Cutout;
     let to = if through { bottom - c.through } else { f.to + c.floor_stock };
@@ -1116,7 +1117,7 @@ pub fn pocket(out: &mut Out, stock: &mut Stock, f: &Feature, from: f64, bottom: 
         return Ok(vec![]);
     }
     let r = c.tool.diameter / 2.0 - FIT;
-    let contour = run_out(&f.contour, &f.open, c.tool.diameter / 2.0 + 0.5).ok_or("eine zum Rand offene Tasche ist zu verwinkelt")?;
+    let contour = run_out(&f.contour, &f.open, open_by.max(c.tool.diameter / 2.0 + 0.5)).ok_or("eine zum Rand offene Tasche ist zu verwinkelt")?;
     let mut borders = vec![contour];
     borders.extend(f.islands.iter().map(Loop::reversed));
     let corners: f64 = borders.iter().map(|b| corner_rest(b, r)).sum();
@@ -1799,10 +1800,21 @@ pub fn check(name: &str, tool: &Tool, moves: &[Move], part: &Part, top: f64, tol
             let t = k as f64 / n as f64;
             let p = if seg.len() < 1e-9 { seg.b } else { seg.at(t) };
             let z = from[2] + (to[2] - from[2]) * t;
+            if let Form::Under { .. } = tool.form {
+                let bite = part.bite(p, z, r, tool.form);
+                if bite > side + inward {
+                    return Err(format!("Kollisionsprüfung: \"{name}\" würde bei X{:.2} Y{:.2} Z{z:.2} (Modell) {bite:.2} mm seitlich ins Teil schneiden", p[0], p[1]));
+                }
+                let low = part.height(p, (r - side - inward).max(0.01), Form::Flat, f64::MIN);
+                if seg.len() < 1e-6 && low > from[2].min(to[2]) + 0.02 {
+                    return Err(format!("Kollisionsprüfung: \"{name}\" würde bei X{:.2} Y{:.2} (Modell) von oben ins Teil fahren", p[0], p[1]));
+                }
+                continue;
+            }
             let inward = inward + corner.map_or(0.0, |k| k.into * dist(p, k.at));
             // A pointed or round cutter leaning on a slope is off by the same amount in height.
             let slack = match tool.form {
-                Form::Flat => 2e-3,
+                Form::Flat | Form::Under { .. } => 2e-3,
                 Form::Ball | Form::Bull(_) => side,
                 Form::Cone { angle, .. } => side * (1.0 + 1.0 / (angle.to_radians() / 2.0).tan()),
             };

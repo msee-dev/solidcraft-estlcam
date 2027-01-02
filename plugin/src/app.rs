@@ -1,8 +1,8 @@
 //! The plugin's entries: forms, the browser panel and the program output.
 
-use crate::cam::Move;
+use crate::cam::{Move, Tool};
 use crate::job::{self, Path, Setup};
-use crate::library::{self, BALL, BULL, DRILL, END, ENGRAVER, FACE, SPOT, V};
+use crate::library::{self, BALL, BULL, DOVETAIL, DRILL, END, ENGRAVER, FACE, SPOT, TSLOT, V};
 use crate::model::Run;
 use crate::{auto, flag, number, post, review, sheet, sim, text};
 use serde_json::{json, Value};
@@ -13,13 +13,14 @@ const MAX_MOVES: usize = 20_000;
 const MAX_BARS: usize = 10_000;
 
 /// The operations: kind, name, and the tool types it takes.
-pub const KINDS: [(&str, &str, &[&str]); 9] = [
+pub const KINDS: [(&str, &str, &[&str]); 10] = [
     ("face", "Oberfläche fräsen", &[FACE, END, BULL]),
     ("pocket", "Tasche fräsen", &[END, BULL]),
     ("adaptive2d", "Tasche fräsen", &[END, BULL]),
     ("contour", "Ausschneiden", &[END, BULL]),
     ("drill", "Löcher bohren", &[DRILL, SPOT, V]),
     ("chamfer", "Kante anfasen", &[V, ENGRAVER, SPOT]),
+    ("undercut", "Grat- und T-Nut", &[DOVETAIL, TSLOT]),
     ("rough", "Form grob fräsen", &[END, BULL]),
     ("adaptive3d", "Form grob fräsen", &[END, BULL]),
     ("parallel", "Form fein fräsen", &[BALL, BULL]),
@@ -53,6 +54,7 @@ fn shown(entry: &str) -> &'static [&'static str] {
         "contour" => &["tool", "what", "picks", "tabs", "tab_height"],
         "drill" => &["tool", "picks", "mode"],
         "chamfer" => &["tool", "picks"],
+        "undercut" => &["tool", "picks", "offset"],
         "rough" | "parallel" => &["tool", "area"],
         "setup" => &["material", "stock_side", "stock_top", "zero", "zero_z"],
         "part" => &["material", "stock_side", "stock_top", "origin", "tool"],
@@ -599,10 +601,11 @@ fn do_part(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     if preview {
         // The part as it will be, beside the model in its sheet.
         draw_setup(h, &s)?;
-        let mut done = stock.picture("Fertiges Teil");
+        let cuts: Vec<(&Tool, &[Move])> = plan.paths.iter().map(|q| (&q.tool, &q.moves[..])).collect();
+        let mut done = stock.pictures("Fertiges Teil", &cuts);
         let aside = s.stock[2] - s.stock[0] + 10.0;
-        done.points.iter_mut().for_each(|q| q[0] += aside);
-        draw(h, &s, vec![done])?;
+        done.iter_mut().flat_map(|m| &mut m.points).for_each(|q| q[0] += aside);
+        draw(h, &s, done)?;
         h.run("view.fit", json!({}))?;
         return Ok(json!({"preview": true, "minutes": (minutes * 100.0).round() / 100.0}));
     }
@@ -1194,7 +1197,6 @@ fn do_tools(h: &mut dyn Host, action: &str, p: &Value) -> Result<Value, String> 
     let mut list = tools(h);
     let doc = read_doc(h)?;
     match action {
-        "tool-new" => h.open_form("tool", json!({"number": free_number(&doc, &list)}))?,
         "tool-toggle" => {
             for id in text(p, "row", "").split(',') {
                 if let Some(t) = list.as_array_mut().and_then(|l| l.iter_mut().find(|t| t["number"].to_string() == id)).and_then(Value::as_object_mut) {
@@ -1371,6 +1373,7 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
     let whole = !is_preview(h)? && share >= 100.0;
     let mut stock = if whole { fine_stock(&s) } else { job::raw(&s, 240) };
     let (mut hits, mut tool, mut now) = (Vec::new(), None, String::new());
+    let mut cuts: Vec<(&Tool, &[Move])> = Vec::new();
     for q in &paths {
         let mut n = 0;
         let mut from: Option<crate::cam::Move> = None;
@@ -1386,6 +1389,7 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
             from = Some(*m);
             n += 1;
         }
+        cuts.push((&q.tool, &q.moves[..n]));
         if let Err(e) = stock.cut(&q.tool, &q.moves[..n]) {
             hits.push(format!("{}: {e}", q.name));
         }
@@ -1460,7 +1464,7 @@ fn do_simulate(h: &mut dyn Host, p: &Value) -> Result<Value, String> {
         draw(h, &s, meshes)?;
         h.run("view.fit", json!({}))?;
     } else if is_preview(h)? {
-        let mut meshes = vec![stock.picture("Werkstueck")];
+        let mut meshes = stock.pictures("Werkstueck", &cuts);
         if share >= 100.0 {
             for (name, color, marked) in [("Steht noch", LEFT, &marks[0]), ("Zu tief", GOUGED, &marks[1])] {
                 meshes.push(stock.skin(name, color, marked));
@@ -1852,6 +1856,12 @@ pub fn execute(h: &mut dyn Host, entry: &str, p: &Value) -> Result<Value, String
             h.open_form(entry, json!({}))?;
             Ok(json!({}))
         }
+        // The list's button "Neu".
+        "tool" if !text(p, "panel", "").is_empty() => {
+            let number = free_number(&read_doc(h)?, &tools(h));
+            h.open_form("tool", json!({"number": number}))?;
+            Ok(json!({}))
+        }
         "part" => do_part(h, p),
         "finish" => do_finish(h, p),
         "machine" => do_machine(h, p),
@@ -1866,7 +1876,7 @@ pub fn execute(h: &mut dyn Host, entry: &str, p: &Value) -> Result<Value, String
         }
         "simulate" => do_simulate(h, p),
         "post" => do_post(h, p),
-        "tool" | "tool-new" | "catalog-open" | "tool-data-open" | "tool-data" | "tool-file" | "catalog" | "tools" => do_tools(h, entry, p),
+        "tool" | "catalog-open" | "tool-data-open" | "tool-data" | "tool-file" | "catalog" | "tools" => do_tools(h, entry, p),
         // Both lists have these buttons. A tool's row is its number; other rows begin with a letter.
         "edit" | "delete" | "copy" | "toggle" if text(p, "row", "").starts_with(|c: char| c.is_ascii_digit()) => do_tools(h, &format!("tool-{entry}"), p),
         "edit" | "delete" | "copy" | "up" | "down" | "toggle" | "recalc" => do_browser(h, entry, p),
@@ -1948,6 +1958,10 @@ fn lists(h: &mut dyn Host, entry: &str, values: &Value) -> Result<Value, String>
         for k in MACHINE.iter().filter(|k| within(k, &last[**k])) {
             out[*k] = json!({"default": last[*k]});
         }
+    }
+    if entry == "tool" && text(values, "old", "").is_empty() {
+        let number = free_number(&read_doc(h)?, &tools(h));
+        out["number"] = json!({"default": number});
     }
     if ["tool", "setup", "machine", "tool-file"].contains(&entry) {
         return Ok(out);

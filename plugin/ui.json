@@ -156,8 +156,8 @@
         },
         {
          "label": "Neu",
-         "icon": "icons/tool-new.svg",
-         "entry": "tool-new"
+         "icon": "icons/tool.svg",
+         "entry": "tool"
         },
         {
          "label": "Aus Katalog",
@@ -319,6 +319,7 @@
         "face",
         "pocket",
         "contour",
+        "undercut",
         "chamfer"
        ]
       },
@@ -347,7 +348,7 @@
        "entries": [
         "machine",
         "catalog",
-        "tool-new",
+        "tool",
         "tool-file"
        ]
       }

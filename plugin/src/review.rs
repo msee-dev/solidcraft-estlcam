@@ -7,7 +7,7 @@ use crate::drop::Shape;
 use crate::geom::*;
 use crate::job::{title, Path, Setup};
 use crate::model::{Feature, Kind};
-use crate::library::{BALL, BULL, DRILL, END, ENGRAVER, SPOT, V};
+use crate::library::{self, BALL, BULL, DRILL, END, ENGRAVER, SPOT, V};
 use crate::sim::Stock;
 use crate::text;
 use serde_json::Value;
@@ -265,6 +265,8 @@ pub struct Left {
     pub slopes: Option<f64>,
     /// The places of the chamfers that are missing.
     pub chamfers: Vec<usize>,
+    /// The places of the undercuts that no cutter has been under.
+    pub undercuts: Vec<usize>,
 }
 
 /// What is unfinished on leaning and curved faces: how high it stands on average and at most.
@@ -351,7 +353,40 @@ pub fn left(s: &Setup, paths: &[Path], stock: &Stock) -> Left {
     // Another one that is not done counts as a slope.
     let low = |c: &crate::model::Chamfer| slopes.is_none() || auto::breaks_edge(c);
     let chamfers = (0..s.model.chamfers.len()).filter(|i| low(&s.model.chamfers[*i]) && missing(&s.model.chamfers[*i])).collect();
-    Left { open, top: Some(above).filter(|l| s.stock_top > s.model.top + 0.05 && *l > 0.05), slopes: slopes.map(|l| l.1), chamfers }
+    let undercuts = (0..s.model.undercuts.len()).filter(|i| !been_under(paths, &s.model.undercuts[*i])).collect();
+    Left { open, undercuts, top: Some(above).filter(|l| s.stock_top > s.model.top + 0.05 && *l > 0.05), slopes: slopes.map(|l| l.1), chamfers }
+}
+
+/// Whether a cutter went along every wall that something hangs over.
+fn been_under(paths: &[Path], u: &crate::model::Undercut) -> bool {
+    let mut lines: Vec<(P2, P2, f64)> = Vec::new();
+    for q in paths.iter().filter(|q| matches!(q.tool.form, Shape::Under { .. })) {
+        for w in q.moves.windows(2).filter(|w| !matches!(w[1], Move::Rapid(_))) {
+            let (a, b) = (w[0].to(), w[1].to());
+            if (a[2] - u.to).abs() > 0.05 || (b[2] - u.to).abs() > 0.05 {
+                continue;
+            }
+            let seg = match &w[1] {
+                Move::Arc(_, c, cw, _) => arc_seg(a, b, *c, *cw),
+                _ => Seg { a: [a[0], a[1]], b: [b[0], b[1]], bulge: 0.0 },
+            };
+            let n = chords(&seg, 0.01);
+            lines.extend((0..n).map(|k| (seg.at(k as f64 / n as f64), seg.at((k + 1) as f64 / n as f64), q.tool.diameter / 2.0 + q.offset + 0.1)));
+        }
+    }
+    u.hidden().all(|w| lines.iter().any(|l| point_seg(w.0.at(0.5), l.0, l.1) < l.2))
+}
+
+/// The cutter that an undercut needs, in words.
+fn under_tool(u: &crate::model::Undercut) -> String {
+    let (flat, steep) = u.angles();
+    let (wide, high) = (crate::under::width(u), u.height());
+    let most = if wide < 59.0 { format!(", höchstens {wide:.1} mm Durchmesser") } else { String::new() };
+    match () {
+        _ if steep - flat > 0.2 => "Ihre Wände haben verschiedene Winkel, das fräst kein Schritt".into(),
+        _ if steep > 0.0 => format!("Dafür fehlt dir ein Schwalbenschwanzfräser mit {steep:.0}° je Seite{most} und mindestens {high:.1} mm Schneide"),
+        _ => format!("Dafür fehlt dir ein T-Nutfräser{most}, höchstens {high:.1} mm hoch, der {:.1} mm über seinen Hals hinausragt", u.deep()),
+    }
 }
 
 /// The names of the entries that mend something.
@@ -421,6 +456,15 @@ pub fn told(s: &Setup, paths: &[Path], left: &Left, own: &[Value]) -> Vec<String
         let more = if names.len() > SHOWN { format!(" und {} weitere", names.len() - SHOWN) } else { String::new() };
         names.truncate(SHOWN);
         out.insert(k, format!("Nicht fertig gefräst: {}{more}. {help}", names.join("; ")));
+    }
+    for i in &left.undercuts {
+        let u = &s.model.undercuts[*i];
+        let fits = |t: &&Value| library::read(t).is_ok_and(|t| crate::under::fits(u, t.diameter / 2.0, t.form).is_ok());
+        let help = own.iter().find(fits).map_or_else(|| under_tool(u), |t| format!("Dafür gibt es \"Grat- und T-Nut\" mit {}", named(t)));
+        let line = format!("Unter dem Rand nicht gefräst: {}. {help}", crate::under::title(u, s.model.top));
+        if !out.contains(&line) {
+            out.push(line);
+        }
     }
     if let Some(l) = left.top {
         out.push(format!("Das Aufmaß oben steht noch ({l:.2} mm). Dafür gibt es \"Oberfläche fräsen\""));

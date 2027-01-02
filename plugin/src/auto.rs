@@ -3,7 +3,7 @@
 use crate::cam;
 use crate::geom::*;
 use crate::job::{self, Path, Setup, Start, EVERYTHING, INSIDE, OUTSIDE};
-use crate::library::{self, BALL, BULL, DRILL, END, ENGRAVER, FACE, SPOT, V};
+use crate::library::{self, BALL, BULL, DOVETAIL, DRILL, END, ENGRAVER, FACE, SPOT, TSLOT, V};
 use crate::model::{Feature, Kind};
 use crate::{review, text};
 use serde_json::{json, Value};
@@ -356,6 +356,21 @@ impl Bench<'_> {
     }
 }
 
+/// The cutters for these undercuts, each time the one that makes most of them, the strongest first.
+fn under_steps(s: &Setup, tools: &[Value], mut open: Vec<usize>) -> Vec<Value> {
+    let mut left: Vec<&Value> = [DOVETAIL, TSLOT].iter().flat_map(|k| of_kind(tools, k)).collect();
+    let mut out = Vec::new();
+    while !open.is_empty() {
+        let does = |t: &Value, i: usize| library::read(t).is_ok_and(|t| crate::under::fits(&s.model.undercuts[i], t.diameter / 2.0, t.form).is_ok());
+        let count = |t: &Value| open.iter().filter(|i| does(t, **i)).count();
+        let Some(k) = (0..left.len()).rev().max_by_key(|k| count(left[*k])).filter(|k| count(left[*k]) > 0) else { break };
+        let t = left.remove(k);
+        open.retain(|i| !does(t, *i));
+        out.push(step("undercut", "Grat- und T-Nut", t, json!({"auto": true})));
+    }
+    out
+}
+
 const WHOLE_SHEET: &str = "Ganzes Rohteil";
 
 /// The mill that roughs down to the lowest slope and pocket: the main one where it is long enough.
@@ -447,6 +462,10 @@ fn attempt<'a>(s: &'a Setup, tools: &[Value], crew: &Crew, rougher: &Value, poin
             continue;
         }
         b.plan_rest(t, &held, list.iter().any(|i| cleared(&features[*i], size(t, "diameter"))), list.iter().any(|i| !cleared(&features[*i], size(t, "diameter"))));
+    }
+    // Its neck goes through what the steps before have opened.
+    for op in under_steps(s, tools, (0..s.model.undercuts.len()).collect()) {
+        b.add_wanted(op);
     }
     if !balls.is_empty() {
         let value = |t: &Value| library::value(t, &s.material, "step_over").unwrap_or(10.0) / 100.0 * size(t, "diameter");
@@ -625,6 +644,7 @@ pub fn rework(s: &Setup, ops: &[Value], paths: &[Path], left: &review::Left, too
         let pocket = |i: &usize| cleared(&s.model.features[*i], size(t, "diameter"));
         steps.extend(rest_steps(s, t, &held, list.iter().any(pocket), !list.iter().all(pocket)).into_iter().map(placed));
     }
+    steps.extend(under_steps(s, tools, left.undercuts.clone()).into_iter().map(placed));
     if let (Some(cut), true) = (cut, left.open.iter().any(|g| g.edge && s.model.features[g.feature].kind == Kind::Outline)) {
         if let Some(t) = thinner(s, tools, size(&ops[cut]["tool"], "diameter")) {
             steps.push((cut + 1, around(s, t, &ops[cut]["p"])));
