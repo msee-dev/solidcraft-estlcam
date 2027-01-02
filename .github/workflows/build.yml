@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -33,3 +34,32 @@ jobs:
           path: dist/estlcam-cam-*.zip
           archive: false
           if-no-files-found: error
+
+  # SolidCraft looks for updates in the latest release: tag v<version>, one estlcam-cam-<version>.zip.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+          skip-decompress: true
+      # Without a zip of the tag's version, there is no release.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<EOF
+          CAM für Estlcam 13 in SolidCraft (ab 0.78): Teil fräsen, ansehen, Programm speichern.
+
+          **Installieren:** \`estlcam-cam-${TAG#v}.zip\` laden und in SolidCraft unter **Plugins** installieren. Wie es weitergeht, steht im [Handbuch](https://github.com/$GH_REPO/blob/$TAG/docs/handbuch.md) ([PDF](https://github.com/$GH_REPO/raw/$TAG/docs/handbuch.pdf)).
+
+          **Schnittwerte sind gerechnete Startwerte.** Jedes neue Programm in Estlcam ansehen und einmal in der Luft fahren.
+          EOF
+          gh release create "$TAG" "estlcam-cam-${TAG#v}.zip" --verify-tag --title "Estlcam CAM ${TAG#v}" --notes-file notes.md

@@ -8,8 +8,7 @@ Macht aus einem SolidCraft-Modell mit drei Knöpfen ein fertiges Programm für E
 
 ## Installieren
 
-1. Das fertige Zip aus dem neuesten grünen Lauf von [Build](https://github.com/msee-dev/solidcraft-estlcam/actions/workflows/build.yml?query=branch%3Amain) laden:
-   Lauf öffnen, unten bei **Artifacts** auf `estlcam-cam-0.1.0.zip` klicken. GitHub verlangt dafür eine Anmeldung. Selbst bauen geht mit `./build.sh`.
+1. `estlcam-cam-<Version>.zip` aus dem [neuesten Release](https://github.com/msee-dev/solidcraft-estlcam/releases/latest) laden. Selbst bauen geht mit `./build.sh`.
 2. In SolidCraft (ab 0.78) unter **Plugins** das Zip installieren.
 3. Bei der Freigabe zwei Ordner wählen: `gcode` (Programme und Einrichteblatt) und `werkzeuge` (`werkzeuge.csv`).
 4. Dem höheren Rechenaufwand zustimmen. Große 3D-Teile brauchen ihn, ohne Zustimmung startet das Plugin nicht.
@@ -51,7 +50,10 @@ Stehen im [Handbuch](docs/handbuch.md#8-grenzen).
 
 `designs/icons.py` zeichnet die Symbole nach den Regeln in SolidCrafts `crates/look/icons/STYLE_GUIDE.md`.
 
-`.github/workflows/build.yml` testet und baut das Zip bei jedem Push. `./build.sh` braucht Rust mit `wasm32-unknown-unknown`, `wasm-tools` und Python 3. Danach mit SolidCrafts CLI:
+`.github/workflows/build.yml` testet und baut das Zip bei jedem Push und hängt es 90 Tage an den Lauf. Ein Tag `v<Version>` macht daraus ein Release, das
+SolidCraft als Update anbietet. Die Version steht in `plugin/Cargo.toml` und muss zum Tag passen.
+
+`./build.sh` braucht Rust mit `wasm32-unknown-unknown`, `wasm-tools` und Python 3. Danach mit SolidCrafts CLI:
 
 ```sh
 python3 designs/make.py <solidcraft-cli>     # Testteile und aufgezeichnete Antworten
